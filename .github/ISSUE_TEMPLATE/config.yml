@@ -1,8 +1,14 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Feature ideas
+    url: https://github.com/zelavis/zelavis/discussions/categories/ideas
+    about: Propose features and upvote ideas in GitHub Discussions (issues are for bug reports and accepted work).
+  - name: Questions & Q&A
+    url: https://github.com/zelavis/zelavis/discussions/categories/q-a
+    about: Ask usage, self-hosting, or plugin questions in GitHub Discussions.
   - name: Security issue
     url: https://github.com/zelavis/zelavis/security/advisories/new
     about: Please report security issues privately instead of opening a public bug.
-  - name: Contribution guide
+  - name: How to help (no outside PRs)
     url: https://github.com/zelavis/zelavis/blob/main/CONTRIBUTING.md
-    about: Read the project workflow, validation expectations, and contribution rules.
+    about: Bug reports, Discussions, building MIT plugins, and why outside pull requests are not accepted.

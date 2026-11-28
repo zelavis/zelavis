@@ -6,7 +6,8 @@
     "repos/**"
   ],
   "files.exclude": {
-    "repos/**": true
+    "repos/**": true,
+    "**/.DS_Store": true
   },
   "files.watcherExclude": {
     "repos/**": true

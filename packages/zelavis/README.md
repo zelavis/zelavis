@@ -1282,8 +1282,13 @@ separate from hostname and HTTPS configuration.
 
 ## License
 
-Zelavis is licensed under the MIT License (`LICENSE`). Third-party derived
-authentication source files remain under the Apache License, Version 2.0
+The Zelavis Platform is licensed under the GNU Affero General Public License v3.0
+only (`LICENSE`, `AGPL-3.0-only`). The client SDK (`zelavis/sdk*`), authoring
+contracts (`zelavis/service`, `zelavis/recipe`), and their runtime helpers are
+licensed under the MIT License (`LICENSE-MIT`), which also includes an AGPLv3
+Section 7 plugin exception for independent services and plugins. Third-party
+derived authentication source files remain under the Apache License, Version 2.0
 (`LICENSE-APACHE`): each carries its provenance header, `src/auth/upstream.json`
-records them, and `NOTICE` carries the attribution. The package's license is
-therefore `MIT AND Apache-2.0`.
+records them, and `NOTICE` carries the attribution. The package's SPDX expression
+is therefore `AGPL-3.0-only AND MIT AND Apache-2.0`. Commercial licenses without
+AGPL obligations are available via `licensing@zelavis.com`.

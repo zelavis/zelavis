@@ -8,10 +8,7 @@
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
   "ignore": [
-    "@zelavis/example-bun",
-    "@zelavis/example-nextjs",
-    "@zelavis/example-nodejs",
-    "@zelavis/example-plugin-basic",
-    "@zelavis/example-web-fetch"
+    "@zelavis/example-zelavis-demo",
+    "@zelavis/example-plugin-basic"
   ]
 }

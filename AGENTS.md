@@ -20,8 +20,7 @@ Rows marked *(roadmap)* are committed product direction, not shipped behavior. P
 real-time collaboration complete the lifecycle the product positioning claims — plan, build, and
 manage in one self-hosted platform — and self-hosting a team's tickets, roadmap, and discussion is
 a stronger ownership claim than self-hosting a database alone. No implementation exists yet. Do not
-describe either as available in docs, README, dashboard, or marketing copy until it ships;
-`pnotes/TODO.md` lists them as roadmap only.
+describe either as available in docs, README, dashboard, or marketing copy until it ships.
 
 The difference from Firebase/Supabase is depth and ownership: Zelavis is fully self-hostable, runtime-neutral, and built to scale beyond a single database engine. The database layer is the deepest differentiator — `zelavis/db` is a multi-model object store (event-sourced, tenant-aware, one payload projected through document, column, measure, and graph lenses) on a swappable storage engine. SQLite, RocksDB and LMDB drivers ship today, all over the same store logic through an ordered key-value interface. Official Zelavis Apps are locally physically sharded from creation: one logical App database routes stable virtual shard ranges across several SQLite files even when every placement is on one Node. Tenant placement, replication, failover, shard movement, and exceptional Tenant subdivision build on that same topology instead of introducing a second distributed architecture later. The event log is the natural replication stream and `tenant_id` is the normal first partition key. That is the same role Vitess plays for MySQL, but Zelavis is not coupled to any single SQL engine. Replicas do not imply multiple writable owners; multi-writer consistency requires a separate explicit data specification.
 
@@ -103,7 +102,7 @@ paths this file names.
 
 **`.claude/` is forbidden territory for agents.** It holds only what Claude Code itself
 writes for one person: `settings.local.json` and `worktrees/`. Never create, copy, link or
-restore anything else there, in this repository or in `pnotes/`: no skills, references,
+restore anything else there: no skills, references,
 `settings.json`, hooks, commands, agents, `CLAUDE.md` or symlinks, and never "fix" a
 missing skill by adding one. A new skill or reference goes in `.agents/skills/` or
 `.agents/references/`, nowhere else. `pnpm test:repo-rules` (in `pnpm verify`) fails when
@@ -2055,17 +2054,11 @@ focused modules with transactional guarantees.
   routing, access enforcement, runtime lifecycle, and generic
   Fabric/workload/Agent/runtime-driver machinery. It is exported through
   focused `zelavis/*` subpaths and does not own product menus or root authority.
-- `pnotes/` is the ignored, separate private repository holding one file,
-  `pnotes/TODO.md`, the former private roadmap. Never stage or publish its contents in
-  the main repository, and never make public documentation checks or CI depend on it.
-- `pnotes/TODO.md` is being retired (owner, 2026-11-08): it may only shrink. Never add
-  to it or rewrite it. Delete an item once it is done, in the same change. Open work
-  lives in `.agents/plans/` (written with the `zelavis-plan` skill); a leftover from a
-  change becomes an added item in its plan's `## Progress`, or a new plan. When work
-  touches an area the TODO still covers, move its open items into a plan and delete
-  them from the TODO. Never mark an exported contract as operational behavior before
-  its implementation exists. Completed behavior belongs in tests, maintained
-  documentation and Git history.
+- Open work lives in `.agents/plans/` (written with the `zelavis-plan` skill); a
+  leftover from a change becomes an added item in its plan's `## Progress`, or a new
+  plan. Never mark an exported contract as operational behavior before its
+  implementation exists. Completed behavior belongs in tests, maintained documentation
+  and Git history.
 - `packages/zelavis/src/app` owns the built-in App stack exported as `zelavis/app`
   (Project-scoped workloads and email; authentication is `zelavis/auth` in
   `packages/zelavis/src/auth`, and the document-first database is `zelavis/db`). The official Project recipe itself is the `@zelavis/app`
@@ -2073,7 +2066,7 @@ focused modules with transactional guarantees.
   contracts or a private dispatcher.
 - `packages/zelavis/src/platform` owns trusted product-specific control-plane
   and Marketplace services.
-- `packages/zelavis/services/zelavis-ui` is the Fuzor dashboard (`@zelavis/ui`) the runtime package ships; `zelavis-ui-legacy` is the former React dashboard, kept only as reference.
+- `packages/zelavis/services/zelavis-ui` is the Fuzor dashboard (`@zelavis/ui`) the runtime package ships.
 - `packages/zelavis/src/adapters` holds the host, runtime and storage adapters
   (Node, Bun, Agent, Project runtimes), exported through `zelavis/adapters/*`
   subpaths.
@@ -2320,10 +2313,6 @@ Effect v4 remains mandatory for new asynchronous compiler/client/server/dashboar
   editors) is a `fuzor-island` whose module owns its state and cleans up with the page. **React is used only
   where a library needs it**: the Glide Data Grid. Everything else, including Lexical (without its React
   bindings) and CodeMirror, is plain DOM.
-- **The former React Router dashboard** is `packages/zelavis/services/zelavis-ui-legacy`
-  (`@zelavis/ui-legacy`): private, never loaded by a Platform, never published, and no longer part of the
-  dashboard's build. It stays only as the reference for what the new dashboard might lack. Do not fix, extend
-  or depend on it; a feature found there that is missing here is built here.
 - **Fuzor comes from the owner's checkout when one exists** (`FUZOR_DIR`, default `../fuzor` beside this
   repository) and otherwise from the pinned npm release, so the owner always builds against the Fuzor on
   disk while CI and other contributors use the exact published one. Every build rebuilds a stale checkout

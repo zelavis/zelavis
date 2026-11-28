@@ -117,7 +117,7 @@ requirement, an operator `describe` label and a test, and a tool that changes an
 4. Keep defaults ergonomic and authority explicit.
 5. Register a cleanup participant for any new Project-keyed Platform resource.
 6. Update the nearest README and `website/src/content/docs/` when public behavior changes. Open
-   follow-ups go into a plan under `.agents/plans/`; `pnotes/TODO.md` only shrinks.
+   follow-ups go into a plan under `.agents/plans/`.
 7. Add focused tests in `packages/zelavis/test`, including failure, interruption and recovery
    paths for anything stateful.
 

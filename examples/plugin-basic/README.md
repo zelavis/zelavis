@@ -23,12 +23,12 @@ The package command prints the generated ZIP path:
 examples/plugin-basic/dist/example-basic.zip
 ```
 
-## Upload it in the Node.js example
+## Upload it in the Zelavis demo
 
-Start the Node.js example:
+Start the Zelavis demo:
 
 ```bash
-pnpm --filter @zelavis/example-nodejs dev
+pnpm --filter @zelavis/example-zelavis-demo dev
 ```
 
 Open `http://localhost:3000/zelavis/projects/:projectId/marketplace`, then use **Upload service**:

@@ -423,12 +423,20 @@ The repository currently uses protected `main`, repository-level auto-merge, pri
 
 ## Community
 
-- [CONTRIBUTING.md](CONTRIBUTING.md)
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Zelavis is open source, not open contribution (we do not accept outside pull requests; bug reports, Discussions, and plugins are welcome)
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - [SECURITY.md](SECURITY.md)
 
 Maintainers publishing packages should follow the [release workflow](CONTRIBUTING.md#release-workflow) in CONTRIBUTING.md.
 If you use `NPM_TOKEN`, set it in your local shell or CI secret store. Do not commit tokens to this repository.
+
+## License
+
+- **Zelavis Platform** (core, runtime, Fabric, Edge, `zelavis/db`, Agent, CLI, dashboard, `@zelavis/app`, Marketplace, Auth, cloud): **GNU AGPL-3.0-only** ([LICENSE](LICENSE)).
+- **SDK, service/recipe contracts, official services (`zelavis-services/*`), and examples**: **MIT** ([LICENSE-MIT](LICENSE-MIT)).
+- **Plugin exception:** Independent services, plugins, recipes, and frontends using only the public MIT-licensed SDK, HTTP APIs, and manifest contracts may use any license (see [LICENSE-MIT](LICENSE-MIT)).
+- **Derived Auth files:** Third-party derived files in `packages/zelavis/src/auth/` remain under **Apache-2.0** ([packages/zelavis/LICENSE-APACHE](packages/zelavis/LICENSE-APACHE), [packages/zelavis/NOTICE](packages/zelavis/NOTICE)).
+- **Commercial license:** Available without AGPL-3.0-only obligations — contact **licensing@zelavis.com**.
 
 ## Security
 

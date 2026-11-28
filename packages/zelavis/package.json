@@ -3,7 +3,7 @@
   "version": "2.0.0-alpha.47",
   "private": false,
   "description": "Open, self-hostable App Platform and embeddable backend framework.",
-  "license": "MIT AND Apache-2.0",
+  "license": "AGPL-3.0-only AND MIT AND Apache-2.0",
   "author": "Ivan Jeremic",
   "type": "module",
   "bin": {
@@ -193,6 +193,7 @@
   },
   "files": [
     "dist",
+    "LICENSE-MIT",
     "LICENSE-APACHE",
     "NOTICE",
     "services/zelavis-app/package.json",

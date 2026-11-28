@@ -24,7 +24,7 @@ Use this skill for changes in:
 - There is no `CLAUDE.md`; do not add one. Durable project guidance belongs in `AGENTS.md`.
 - Keep `.agents/` synchronized with `AGENTS.md`. When repo guidance affects a specific workflow, update the relevant skill or add a focused reference file.
 - Claude Code reads `AGENTS.md` directly but loads a skill only once it is linked into `~/.claude/skills/` (AGENTS.md § Agent Instruction Source Of Truth). Keep nothing tracked in `.claude/`: no skills, references, hooks or symlinks. A new skill in `.agents/skills/` needs that link on each maintainer's machine.
-- `pnotes/TODO.md` is being retired and may only shrink: delete done items, never add any. Open work goes into `.agents/plans/` (AGENTS.md § Repo Structure).
+- Open work goes into `.agents/plans/` (AGENTS.md § Repo Structure).
 - Repository and process code follows [TigerStyle for TypeScript and Effect v4](../../references/tigerstyle-typescript.md) like any other code; `pnpm check:tigerstyle` and `pnpm test:repo-rules` run in `pnpm verify`.
 - Follow the GitHub Zero-Spend Policy in `AGENTS.md` and [its operations guide](../../references/github-zero-spend.md): public standard Ubuntu CI only, no hosted macOS/ARM build matrices, paid runners, artifact uploads, release archives, or Actions caches without an explicit owner request changing the policy. Omit `cache` and set `package-manager-cache: false` on every `actions/setup-node` step. Use the Mac or disposable VPS environments for additional qualification; never run untrusted public PR code on the everyday Mac or production VPS.
 - Verify live $0 budgets and Stop usage settings before reporting them as configured. Do not add payment methods or paid capacity.

@@ -19,7 +19,7 @@ Do not create version folders yet unless multiple maintained documentation versi
 - one topic per file
 - minimal framework assumptions
 - clear separation between current behavior and future ideas
-- public docs in the website pages tree, private design notes in `pnotes/`
+- public docs in the website pages tree
 
 ## When to introduce version folders
 

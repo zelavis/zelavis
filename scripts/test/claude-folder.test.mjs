@@ -17,9 +17,7 @@ const strays = (directory) => {
   }
 };
 
-for (const where of [".", "pnotes"]) {
-  test(`${where}/.claude holds nothing but Claude Code's own local state`, () => {
-    assert.deepEqual(strays(join(root, where, ".claude")), [],
-      "skills and references belong in .agents/, never in .claude/: remove what is listed");
-  });
-}
+test("./.claude holds nothing but Claude Code's own local state", () => {
+  assert.deepEqual(strays(join(root, ".claude")), [],
+    "skills and references belong in .agents/, never in .claude/: remove what is listed");
+});

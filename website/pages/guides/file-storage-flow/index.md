@@ -22,10 +22,10 @@ That separation keeps uploads portable across platforms while still letting docu
 
 ## 1. Start a runtime with storage
 
-The easiest local setup is the Node example:
+The easiest local setup is the Zelavis demo:
 
 ```bash
-pnpm --filter @zelavis/example-nodejs dev
+pnpm --filter @zelavis/example-zelavis-demo dev
 ```
 
 Open:

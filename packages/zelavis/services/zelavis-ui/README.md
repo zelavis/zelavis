@@ -1,6 +1,6 @@
 # @zelavis/ui, the Zelavis dashboard
 
-The dashboard of every Platform, built with Fuzor: an HTML-first shell, a Swiper Element sidebar, compiled server views and a native database workspace on the Glide Data Grid. Every page is native; the original React dashboard (`zelavis-ui-legacy`) is kept only as a reference and is no part of the build.
+The dashboard of every Platform, built with Fuzor: an HTML-first shell, a Swiper Element sidebar, compiled server views and a native database workspace on the Glide Data Grid. Every page is native.
 
 The package ships its built output only (`dist`, `.fuzor/web/dist-spa`, `.fuzor/dist-backend`, `.fuzor/fuzor-build.json`). An installation never needs Fuzor: the server entry is bundled so it imports only `effect`, which the Platform provides.
 

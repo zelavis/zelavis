@@ -52,10 +52,6 @@ updates:
           - "@assistant-ui/*"
           - "assistant-cloud"
           - "assistant-stream"
-      react-router:
-        patterns:
-          - "react-router"
-          - "@react-router/*"
 
   - package-ecosystem: "github-actions"
     directory: "/"

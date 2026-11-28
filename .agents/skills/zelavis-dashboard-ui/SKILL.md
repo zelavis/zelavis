@@ -7,7 +7,6 @@ description: Use when working on the native Fuzor dashboard in packages/zelavis/
 
 Read `AGENTS.md` first; it is the canonical architecture and workflow guidance.
 The dashboard is `@zelavis/ui` in `packages/zelavis/services/zelavis-ui`.
-The private `zelavis-ui-legacy` package is reference material only.
 
 ## Rendering and lifecycle
 

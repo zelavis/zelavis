@@ -97,11 +97,9 @@ long steps in the background, and keep the machine awake (lid open) while they r
    `wrangler pages deploy dist --project-name zelavis-website --branch main`. The release is
    not finished until `curl -fsS https://zelavis.com/allowlist.json` answers with the
    snapshot's `sequence`; until then say so plainly in every status update.
-10. **Prune the roadmap:** delete completed release items from `pnotes/TODO.md` (it may only
-    shrink; never add to it) and put any open follow-up in a plan under `.agents/plans/`.
+10. **Record follow-ups:** put any open follow-up in a plan under `.agents/plans/`.
     Do not record a release history or validation log anywhere; completed behavior belongs
-    in tests, maintained documentation and Git history. Commit and push private notes
-    separately.
+    in tests, maintained documentation and Git history.
 11. **After publishing:** installed servers offer the version in **Update now**. Optionally
     qualify the published path with real npm acquisition (`ZELAVIS_QUALIFY_UPDATE=npm`,
     below). Tell the owner what to do on their server, if anything. A release that changes the

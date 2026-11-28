@@ -59,8 +59,6 @@ test-results/
 # OS files
 .DS_Store
 Thumbs.db
-# Confidential design notes and implementation roadmap; separate private repository.
-/pnotes/
 /marketplace/
 
 # Optional upstream source checkouts for maintainers and coding agents.

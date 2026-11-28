@@ -59,13 +59,12 @@ Workspaces: `packages/**`, `zelavis-services/**`, `examples/*` and `website`
 - `packages/zelavis/services/*`: first-party services bundled with the Platform.
   - `zelavis-app` is the `@zelavis/app` recipe.
   - `zelavis-ui` is the dashboard.
-  - `zelavis-ui-legacy` is reference only: never fix it or depend on it.
   - The others are `zelavis-auth` and `zelavis-marketplace`.
 - `packages/create-zelavis`: the create bootstrap.
 - `zelavis-services/*`: optional services published to npm on their own release cycle, such as
   the recipes (wordpress, drupal, joomla and others), `ecommerce` and `auth-oidc`.
 - `examples/*`: framework examples. `website/`: public docs. `distribution/`: installer and
-  release staging. `pnotes/`: a private roadmap repository, never published.
+  release staging.
 
 (`AGENTS.md § Repo Structure`)
 
@@ -81,8 +80,6 @@ Workspaces: `packages/**`, `zelavis-services/**`, `examples/*` and `website`
   Platform code, always include `tigerstyle-typescript.md`.
 - For Effect work: `repos/effect/LLMS.md`, `effect-v4-guidance.md`, and the Effect source and
   tests for each API used. Run `pnpm refs:sync` if the checkout is missing.
-- `pnotes/TODO.md`, if present, for open items in the job's area: the plan takes them over and
-  section 6 deletes them from the TODO (`AGENTS.md § Repo Structure`).
 
 ## 4. Rules every decision is held to
 
@@ -188,9 +185,8 @@ Run everything from the repository root, never from a package (`AGENTS.md § Ver
 
 - Update `website/src/content/docs/` and package READMEs when public API or architecture changes.
 - Update `AGENTS.md` and `.agents/` together when durable guidance changes.
-- `pnotes/TODO.md` is being retired and may only shrink: delete items the work completes or the
-  plan takes over, and never add any. Open follow-ups and limits become added items in the plan's
-  `## Progress` (`AGENTS.md § Repo Structure`).
+- Open follow-ups and limits become added items in the plan's `## Progress`
+  (`AGENTS.md § Repo Structure`).
 
 ## 9. Traps
 

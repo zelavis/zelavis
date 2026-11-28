@@ -97,8 +97,9 @@ background cleanup.
 
 Derived third-party Auth files keep the Apache License 2.0 (`LICENSE-APACHE`
 and `NOTICE` in the `zelavis` package, indexed in
-`packages/zelavis/src/auth/upstream.json`), so the package's license is
-`MIT AND Apache-2.0`.
+`packages/zelavis/src/auth/upstream.json`), alongside the Platform's
+`AGPL-3.0-only` license and the MIT-licensed SDK (`LICENSE-MIT`), so the
+package's license is `AGPL-3.0-only AND MIT AND Apache-2.0`.
 
 ## Plugins
 
