@@ -28,8 +28,11 @@ export const CLOUD_POLICY_NAMESPACE = "fabric.cloud-policy.v1";
 export const CLOUD_SCALING_NAMESPACE = "fabric.cloud-scaling.v1";
 const SCALING_KEY = "default";
 const LAST_REQUEST_KEY = "last-request";
+const LAST_RELEASE_KEY = "last-release";
 /** A shortfall must hold this long before a machine is requested: sustained need, not a spike. */
 export const SCALE_OUT_SUSTAIN_MS = 2 * 60_000;
+/** A machine must stay drained and fenced in Fabric this long before automatic scale-in releases it. */
+export const SCALE_IN_SUSTAIN_MS = 10 * 60_000;
 export const MAX_SCALING_MACHINES = 20;
 export const MAX_SCALING_COOLDOWN_MINUTES = 24 * 60;
 const CONNECTION_KEY = "default";
@@ -130,9 +133,14 @@ export const DEFAULT_SCALING: CloudScalingSettings = { consent: false, maxMachin
 export type CloudScaleOutOutcome =
   | "idle" | "no-provider" | "no-consent" | "waiting" | "booting" | "at-limit" | "cooling-down" | "requested" | "failed";
 
+/** Why the last look at drained-and-fenced nodes did or did not release a cloud machine. */
+export type CloudScaleInOutcome =
+  | "idle" | "no-provider" | "no-consent" | "waiting" | "no-owned-machine" | "cooling-down" | "released" | "failed";
+
 export interface CloudScalingStatus {
   readonly settings: CloudScalingSettings;
   readonly last?: { readonly outcome: CloudScaleOutOutcome; readonly at: number };
+  readonly lastScaleIn?: { readonly outcome: CloudScaleInOutcome; readonly nodeId?: string; readonly at: number };
 }
 
 const isScaling = (value: unknown): value is CloudScalingSettings => {
@@ -251,6 +259,8 @@ export function createCloudCapacityController(options: CloudCapacityOptions) {
 
   let shortfallSince: number | undefined;
   let lastLook: { outcome: CloudScaleOutOutcome; at: number } | undefined;
+  const drainedSince = new Map<string, number>();
+  let lastScaleIn: { outcome: CloudScaleInOutcome; nodeId?: string; at: number } | undefined;
 
   const readScaling = integration(() => store.get(CLOUD_SCALING_NAMESPACE, SCALING_KEY)).pipe(
     Effect.flatMap((record) => record === undefined ? Effect.succeed(DEFAULT_SCALING)
@@ -336,14 +346,19 @@ export function createCloudCapacityController(options: CloudCapacityOptions) {
         Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The connection could not be removed.", cause })),
       );
       // Consent belongs to the connection it was given for: a later connection starts without it.
-      yield* Effect.forEach([SCALING_KEY, LAST_REQUEST_KEY], (key) => integration(() => store.delete(CLOUD_SCALING_NAMESPACE, key)), { discard: true }).pipe(
+      yield* Effect.forEach([SCALING_KEY, LAST_REQUEST_KEY, LAST_RELEASE_KEY], (key) => integration(() => store.delete(CLOUD_SCALING_NAMESPACE, key)), { discard: true }).pipe(
         Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The scaling settings could not be removed.", cause })),
       );
       shortfallSince = undefined;
+      drainedSince.clear();
     }),
 
     scaling: (): Effect.Effect<CloudScalingStatus, CloudCapacityError> =>
-      readScaling.pipe(Effect.map((settings) => ({ settings, ...(lastLook ? { last: lastLook } : {}) }))),
+      readScaling.pipe(Effect.map((settings) => ({
+        settings,
+        ...(lastLook ? { last: lastLook } : {}),
+        ...(lastScaleIn ? { lastScaleIn } : {}),
+      }))),
 
     /** Records whether Zelavis may request machines by itself, and within which limits. */
     setScaling: (input: { readonly consent: boolean; readonly maxMachines: number; readonly cooldownMinutes: number; readonly principalId: string }) =>
@@ -366,7 +381,10 @@ export function createCloudCapacityController(options: CloudCapacityOptions) {
         yield* integration(() => store.set(CLOUD_SCALING_NAMESPACE, SCALING_KEY, asValue(settings))).pipe(
           Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The scaling settings could not be stored.", cause })),
         );
-        if (!input.consent) shortfallSince = undefined;
+        if (!input.consent) {
+          shortfallSince = undefined;
+          drainedSince.clear();
+        }
         return settings;
       }),
 
@@ -382,6 +400,8 @@ export function createCloudCapacityController(options: CloudCapacityOptions) {
       const at = now();
       const decide = Effect.gen(function* () {
         if (unplaced <= 0) { shortfallSince = undefined; return "idle" as const; }
+        // Demand cancels pending scale-in watches immediately.
+        drainedSince.clear();
         if ((yield* readRecord) === undefined) return "no-provider" as const;
         const settings = yield* readScaling;
         if (!settings.consent) return "no-consent" as const;
@@ -408,6 +428,64 @@ export function createCloudCapacityController(options: CloudCapacityOptions) {
       });
       const outcome = yield* decide.pipe(Effect.catch(() => Effect.succeed("failed" as const)));
       if (outcome !== "idle") lastLook = { outcome, at };
+      return outcome;
+    }),
+
+    /**
+     * Fabric's drained-and-fenced signal for automatic scale-in.
+     *
+     * Only node ids that Fabric reports as completely drained AND fenced are passed here.
+     * A node that leaves the list resets its clock immediately. Once a node has remained
+     * continuously drained and fenced for `SCALE_IN_SUSTAIN_MS`, with scaling consent enabled
+     * and outside the cooldown window, the controller verifies that the machine belongs to
+     * this Platform's cloud provider (never releasing user-enrolled or adopted servers) and
+     * releases at most one machine per pass, audited as `autoscaler`.
+     */
+    observeDrainedNodes: (drainedAndFencedNodeIds: readonly string[]): Effect.Effect<CloudScaleInOutcome> => Effect.gen(function* () {
+      const at = now();
+      let releasedNodeId: string | undefined;
+      const decide = Effect.gen(function* () {
+        const activeSet = new Set(drainedAndFencedNodeIds.filter((id) => typeof id === "string" && NODE_ID.test(id)));
+        for (const known of [...drainedSince.keys()]) {
+          if (!activeSet.has(known)) drainedSince.delete(known);
+        }
+        if (activeSet.size === 0 || shortfallSince !== undefined) return "idle" as const;
+        if ((yield* readRecord) === undefined) return "no-provider" as const;
+        const settings = yield* readScaling;
+        if (!settings.consent) return "no-consent" as const;
+        for (const id of activeSet) {
+          if (!drainedSince.has(id)) drainedSince.set(id, at);
+        }
+        const matured = [...drainedSince.entries()]
+          .filter(([id, since]) => activeSet.has(id) && at - since >= SCALE_IN_SUSTAIN_MS)
+          .sort((left, right) => left[1] - right[1] || left[0].localeCompare(right[0]))
+          .map(([id]) => id);
+        if (matured.length === 0) return "waiting" as const;
+        const { provider } = yield* connected;
+        yield* audit("autoscaler", "nodes.list");
+        const machines = yield* wrap(() => provider.list());
+        const ownedIds = new Set(machines.map((machine) => machine.id));
+        const target = matured.find((id) => ownedIds.has(id));
+        if (target === undefined) return "no-owned-machine" as const;
+        const cooldownMs = settings.cooldownMinutes * 60_000;
+        const last = yield* integration(() => store.get(CLOUD_SCALING_NAMESPACE, LAST_RELEASE_KEY)).pipe(
+          Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The last release could not be read.", cause })),
+        );
+        const lastAt = typeof last?.value === "number" ? last.value : 0;
+        if (at - lastAt < cooldownMs) return "cooling-down" as const;
+        yield* integration(() => store.set(CLOUD_SCALING_NAMESPACE, LAST_RELEASE_KEY, asValue(at))).pipe(
+          Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The release time could not be stored.", cause })),
+        );
+        yield* audit("autoscaler", "release", { nodeId: target });
+        yield* wrap(() => provider.release(target));
+        drainedSince.delete(target);
+        releasedNodeId = target;
+        return "released" as const;
+      });
+      const outcome = yield* decide.pipe(Effect.catch(() => Effect.succeed("failed" as const)));
+      if (outcome !== "idle") {
+        lastScaleIn = { outcome, ...(releasedNodeId === undefined ? {} : { nodeId: releasedNodeId }), at };
+      }
       return outcome;
     }),
 

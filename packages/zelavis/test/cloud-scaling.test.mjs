@@ -3,6 +3,7 @@ import test from "node:test";
 import { Effect } from "effect";
 import {
   CLOUD_AUDIT_NAMESPACE,
+  SCALE_IN_SUSTAIN_MS,
   SCALE_OUT_SUSTAIN_MS,
   createCloudCapacityController,
 } from "../dist/platform/cloud-capacity.js";
@@ -130,4 +131,43 @@ test("settings are validated, need a connection, and die with it", async () => {
   await run(controller.disconnect("owner"));
   await connect(controller);
   assert.equal((await run(controller.scaling())).settings.consent, false, "a new connection starts without consent");
+});
+
+test("automatic scale-in requires consent, sustained drained-and-fenced status, owned cloud machines, and cooldown", async () => {
+  const { controller, clock, nodes, store } = setup();
+  await connect(controller);
+  nodes.set("node-auto-1", { id: "node-auto-1", provider: "hetzner", state: "ready", labels: {} });
+  nodes.set("node-auto-2", { id: "node-auto-2", provider: "hetzner", state: "ready", labels: {} });
+
+  // Without consent, drained-and-fenced nodes are never released
+  assert.equal(await run(controller.observeDrainedNodes(["node-auto-1"])), "no-consent");
+  await enable(controller, { maxMachines: 2, cooldownMinutes: 15 });
+
+  // Must stay drained and fenced for SCALE_IN_SUSTAIN_MS
+  assert.equal(await run(controller.observeDrainedNodes(["node-auto-1", "node-auto-2"])), "waiting");
+  clock.at += SCALE_IN_SUSTAIN_MS - 1;
+  assert.equal(await run(controller.observeDrainedNodes(["node-auto-1", "node-auto-2"])), "waiting");
+
+  // Leaving the drained-and-fenced list resets that node's timer
+  assert.equal(await run(controller.observeDrainedNodes(["node-auto-2"])), "waiting");
+  clock.at += 1;
+  assert.equal(await run(controller.observeDrainedNodes(["node-auto-1", "node-auto-2"])), "released");
+  assert.equal(nodes.has("node-auto-2"), false, "node-auto-2 stayed drained for the full window and was released");
+  assert.equal(nodes.has("node-auto-1"), true, "node-auto-1 left and re-entered so its timer reset");
+  assert.equal((await run(controller.scaling())).lastScaleIn.nodeId, "node-auto-2");
+
+  const audit = (await store.page(CLOUD_AUDIT_NAMESPACE, { limit: 50 })).records.map((record) => record.value);
+  assert.ok(audit.some((entry) => entry.principalId === "autoscaler" && entry.action === "release" && entry.nodeId === "node-auto-2"));
+
+  // Once node-auto-1 matures (10m), it still waits for the 15m scale-in cooldown
+  clock.at += SCALE_IN_SUSTAIN_MS;
+  assert.equal(await run(controller.observeDrainedNodes(["node-auto-1"])), "cooling-down");
+  clock.at += 5 * 60_000;
+  assert.equal(await run(controller.observeDrainedNodes(["node-auto-1"])), "released");
+  assert.equal(nodes.has("node-auto-1"), false);
+
+  // User-enrolled or adopted nodes not in the cloud provider's list are never released
+  assert.equal(await run(controller.observeDrainedNodes(["adopted-host-1"])), "waiting");
+  clock.at += SCALE_IN_SUSTAIN_MS;
+  assert.equal(await run(controller.observeDrainedNodes(["adopted-host-1"])), "no-owned-machine");
 });

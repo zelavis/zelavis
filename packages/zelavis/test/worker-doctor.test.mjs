@@ -65,3 +65,68 @@ test("a Platform's receipt is refused rather than inspected as a worker", async 
   assert.equal(statusOf(report, "receipt"), "error");
   assert.match(report.checks.find((c) => c.id === "receipt").detail, /Platform is installed/);
 });
+
+test("worker doctor reports active, expiring-soon, and expired Platform trust keys", async () => {
+  const host = new Probe();
+  host.units["zelavis-worker.service"] = { present: true, enabled: true, active: true };
+  host.busy.add(8443);
+  host.files.set(
+    "/var/lib/zelavis-worker/worker/remote-project.json",
+    JSON.stringify({ nodeId: "node-a", port: 8443, trustFile: "trust.json" }),
+  );
+  const nowMs = Date.parse("2026-11-29T00:00:00.000Z");
+
+  // Missing trust file -> error
+  let report = await inspectZelavisWorker({ host, paths, installation, now: () => nowMs });
+  assert.equal(statusOf(report, "trust"), "error");
+  assert.equal(report.healthy, false);
+
+  // Key valid for 180 days -> ok
+  host.files.set("/var/lib/zelavis-worker/worker/trust.json", JSON.stringify({
+    keys: [{
+      keyId: "key-1",
+      publicKeyPem: "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA\n-----END PUBLIC KEY-----",
+      notBefore: "2026-01-01T00:00:00.000Z",
+      notAfter: "2027-06-01T00:00:00.000Z",
+    }],
+  }));
+  report = await inspectZelavisWorker({ host, paths, installation, now: () => nowMs });
+  assert.equal(statusOf(report, "trust"), "ok");
+  assert.equal(report.healthy, true);
+
+  // Key expiring within 30 days (10 days remaining) -> warning, still healthy
+  host.files.set("/var/lib/zelavis-worker/worker/trust.json", JSON.stringify({
+    keys: [{
+      keyId: "key-2",
+      publicKeyPem: "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA\n-----END PUBLIC KEY-----",
+      notBefore: "2026-01-01T00:00:00.000Z",
+      notAfter: "2026-12-09T00:00:00.000Z",
+    }],
+  }));
+  report = await inspectZelavisWorker({ host, paths, installation, now: () => nowMs });
+  assert.equal(statusOf(report, "trust"), "warning");
+  assert.match(report.checks.find((c) => c.id === "trust").detail, /expires in 10 day\(s\)/);
+  assert.equal(report.healthy, true);
+
+  // All keys expired or revoked -> error
+  host.files.set("/var/lib/zelavis-worker/worker/trust.json", JSON.stringify({
+    keys: [
+      {
+        keyId: "key-expired",
+        publicKeyPem: "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA\n-----END PUBLIC KEY-----",
+        notBefore: "2025-01-01T00:00:00.000Z",
+        notAfter: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        keyId: "key-revoked",
+        publicKeyPem: "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA\n-----END PUBLIC KEY-----",
+        notBefore: "2026-01-01T00:00:00.000Z",
+        notAfter: "2027-06-01T00:00:00.000Z",
+      },
+    ],
+    revokedKeyIds: ["key-revoked"],
+  }));
+  report = await inspectZelavisWorker({ host, paths, installation, now: () => nowMs });
+  assert.equal(statusOf(report, "trust"), "error");
+  assert.equal(report.healthy, false);
+});
