@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import { createHmac } from "node:crypto";
 import { integration, present } from "../core/runtime/effect-boundary.js";
 import { mintLeaseCapability } from "../platform/lease-capability.js";
-import { loadPlatformMasterSecret } from "../platform/master-secret.js";
 import type { ZelavisSystemStore } from "../system-store.js";
 
 /**
@@ -60,6 +59,8 @@ export const projectLeaseEnvironmentAt = (configuration: ProjectLeaseConfigurati
   present(Effect.gen(function* () {
     if (node !== configuration.node && node !== configuration.standby) throw new Error(`Node "${node}" is neither of the nodes this Platform lease-guards Projects between.`);
     const successor = node === configuration.node ? configuration.standby : configuration.node;
+    // Persistent Project hosts only inherit variables; custody belongs to the Platform.
+    const { loadPlatformMasterSecret } = yield* integration(() => import("../platform/master-secret.js"));
     const secret = yield* integration(() => loadPlatformMasterSecret(store));
     const token = yield* integration(() => mintLeaseCapability(secret, { scope: projectId, node }));
     return {

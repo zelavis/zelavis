@@ -12,6 +12,43 @@ test("release configuration pins a supported Node runtime", async () => {
   assert.equal(release.operationTrust, undefined, "releases are not signed; there is no trust store");
 });
 
+test("the container builds from the pinned Node and an exact npm release", async () => {
+  const release = JSON.parse(await readFile(new URL("release.json", distribution), "utf8"));
+  const dockerfile = await readFile(new URL("../Dockerfile", distribution), "utf8");
+  assert.match(dockerfile, /^FROM debian:bookworm-slim AS base$/m);
+  assert.ok(dockerfile.includes(`NODE_VERSION=${release.nodeVersion};`));
+  assert.match(dockerfile, /amd64\) node_arch=x64.*arm64\) node_arch=arm64/s);
+  assert.match(dockerfile, /https:\/\/nodejs\.org\/dist\/v.*SHASUMS256\.txt.*sha256sum --check --strict.*tar --no-same-owner/s);
+  assert.match(dockerfile, /--registry=https:\/\/registry\.npmjs\.org --ignore-scripts --omit=dev --omit=optional/);
+  assert.match(dockerfile, /--save-exact.*"zelavis@\$\{ZELAVIS_VERSION\}"/);
+  assert.match(dockerfile, /pkg\.version !== process\.argv\[1\]/);
+  assert.match(dockerfile, /release\.nodeVersion !== process\.versions\.node/);
+  for (const command of dockerfile.replaceAll(/\\\r?\n/g, "").matchAll(/^RUN (.+)$/gm)) {
+    execFileSync("sh", ["-n"], { input: command[1] });
+  }
+  const ignore = await readFile(new URL("../.dockerignore", distribution), "utf8");
+  assert.deepEqual(ignore.trim().split("\n"), ["**", "!Dockerfile", "!.dockerignore"]);
+});
+
+test("the container starts the npm CLI as a fixed non-root user with separate data and key volumes", async () => {
+  const dockerfile = await readFile(new URL("../Dockerfile", distribution), "utf8");
+  const release = JSON.parse(await readFile(new URL("release.json", distribution), "utf8"));
+  assert.match(dockerfile, /groupadd --system --gid 945 zelavis/);
+  assert.match(dockerfile, /useradd --system --uid 945 --gid 945/);
+  assert.ok(dockerfile.includes(`install -d -m 0700 -o zelavis -g zelavis ${release.dataDirectory} /etc/zelavis`));
+  assert.ok(dockerfile.includes(`ZELAVIS_DATA_DIR=${release.dataDirectory}`));
+  assert.match(dockerfile, /^\s*XDG_CONFIG_HOME=\/etc\/zelavis$/m);
+  const volumes = /^VOLUME (.+)$/m.exec(dockerfile);
+  assert.ok(volumes);
+  assert.deepEqual(JSON.parse(volumes[1]), [release.dataDirectory, "/etc/zelavis"]);
+  assert.match(dockerfile, /\/node_modules\/zelavis\/dist\/cli\.js \/usr\/local\/bin\/zelavis/);
+  assert.match(dockerfile, /^EXPOSE 3000$/m);
+  assert.match(dockerfile, /^USER 945:945$/m);
+  assert.match(dockerfile, /^ENTRYPOINT \["\/usr\/bin\/tini", "--", "\/usr\/local\/bin\/zelavis"\]$/m);
+  assert.match(dockerfile, /^CMD \["serve", "--host", "0\.0\.0\.0", "--port", "3000"\]$/m);
+  assert.doesNotMatch(dockerfile, /nginx|caddy|php-fpm|mariadb|systemd|docker\.sock/i);
+});
+
 test("release configuration pins a supported Traefik runtime", async () => {
   const release = JSON.parse(await readFile(new URL("release.json", distribution), "utf8"));
   assert.match(release.traefikVersion, /^3\./);

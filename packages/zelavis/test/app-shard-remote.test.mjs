@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
+import { createFileMasterSecretProvider } from "../dist/adapters/_node-master-secret.js";
 import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
 import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
 import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
@@ -21,7 +22,7 @@ import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { runShardsCommand } from "../dist/cli/shards.js";
 import { virtualRangeFor } from "../dist/db/topology.js";
 import { mintAppShardCapability } from "../dist/platform/app-shard-capability.js";
-import { loadPlatformMasterSecret } from "../dist/platform/master-secret.js";
+import { attachMasterSecretProvider, loadPlatformMasterSecret } from "../dist/platform/master-secret.js";
 
 const run = promisify(execFile);
 const OWNER = { principal: { id: "owner", type: "user", roles: ["owner"], permissions: ["*"] } };
@@ -138,8 +139,10 @@ async function setup(t, { allocate = true, projects = ["sharded"], readLimits, a
   closers.push(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
   process.env.ZELAVIS_APP_SHARDS_URL = `http://127.0.0.1:${server.address().port}/zelavis/api/v1`;
 
+  const masterSecretProvider = createFileMasterSecretProvider(join(root, "config", "master.key"));
   const platform = () => new Zelavis({ adapter: nodeAdapter({
     dataDirectory: join(root, "platform"),
+    masterSecretProvider,
     projects: { remoteDispatch: { localNodeId: "node-a", nodes } },
   }) });
   self.zv = platform();
@@ -160,6 +163,7 @@ async function setup(t, { allocate = true, projects = ["sharded"], readLimits, a
   self.client = self.clientAs();
   assert.equal((await self.call("GET", "/config")).status, 200);
   self.systemStore = createLocalSqliteSystemStore({ filename: join(root, "platform", "system", "zelavis.sqlite") });
+  attachMasterSecretProvider(self.systemStore, masterSecretProvider);
   closers.push(async () => self.systemStore.close?.());
   trust = (await self.systemStore.get("fabric.agent-trust.v1", "platform")).value;
   self.secret = await loadPlatformMasterSecret(self.systemStore);

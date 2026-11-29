@@ -10,10 +10,11 @@ import { promisify } from "node:util";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
+import { createFileMasterSecretProvider } from "../dist/adapters/_node-master-secret.js";
 import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
 import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
 import { mintAppShardCapability } from "../dist/platform/app-shard-capability.js";
-import { loadPlatformMasterSecret } from "../dist/platform/master-secret.js";
+import { attachMasterSecretProvider, loadPlatformMasterSecret } from "../dist/platform/master-secret.js";
 
 const run = promisify(execFile);
 const OWNER = { principal: { id: "owner", type: "user", roles: ["owner"], permissions: ["*"] } };
@@ -32,12 +33,14 @@ const until = async (read, accept, what, deadline = 60_000) => {
 
 test("a Project's shard channel honours only its current writer, reissues after a restart and is cleaned up with the Project", { timeout: 240_000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "zv-shard-routes-"));
+  const masterSecretProvider = createFileMasterSecretProvider(join(root, "config", "master.key"));
   const saved = process.env.ZELAVIS_APP_SHARDS_URL;
   let zv, agent, store;
   t.after(async () => {
     if (saved === undefined) delete process.env.ZELAVIS_APP_SHARDS_URL; else process.env.ZELAVIS_APP_SHARDS_URL = saved;
     await zv?.close();
     await agent?.close();
+    await store?.close?.();
     await rm(root, { recursive: true, force: true });
   });
   const keyFile = join(root, "tls.key"), certFile = join(root, "tls.crt");
@@ -50,6 +53,7 @@ test("a Project's shard channel honours only its current writer, reissues after 
   process.env.ZELAVIS_APP_SHARDS_URL = "http://127.0.0.1:3000/zelavis/api/v1";
   zv = new Zelavis({ adapter: nodeAdapter({
     dataDirectory: join(root, "platform"),
+    masterSecretProvider,
     projects: { remoteDispatch: { localNodeId: "node-a", nodes: { "node-b": { url: agent.address, agentId: "agent-b", caFile: certFile } } } },
   }) });
   const asOwner = async (method, path, body) => {
@@ -58,6 +62,7 @@ test("a Project's shard channel honours only its current writer, reissues after 
   };
   assert.equal((await asOwner("GET", "/config")).status, 200);
   store = createLocalSqliteSystemStore({ filename: join(root, "platform", "system", "zelavis.sqlite") });
+  attachMasterSecretProvider(store, masterSecretProvider);
   trust = (await store.get("fabric.agent-trust.v1", "platform")).value;
   const secret = await loadPlatformMasterSecret(store);
 

@@ -11,6 +11,8 @@ import { join } from "node:path";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
+import { createFileMasterSecretProvider } from "../dist/adapters/_node-master-secret.js";
+import { attachMasterSecretProvider } from "../dist/platform/master-secret.js";
 import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
 import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
 import { createNodeProcessProjectRuntime } from "../dist/adapters/_node-project-runtime.js";
@@ -34,6 +36,7 @@ const until = async (read, accept, what, deadline = 60_000) => {
 
 test("a Project's standby follows its writer, answers 503 until promoted, then serves with everything the writer had", { timeout: 180_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "zv-standby-"));
+  const masterSecretProvider = createFileMasterSecretProvider(join(root, "config", "master.key"));
   const saved = Object.fromEntries(["URL", "NODE", "STANDBY", "TTL_MILLIS"].map((key) => [key, process.env[`ZELAVIS_PROJECT_LEASES_${key}`]]));
   let zv, driverB, agentB, systemStore;
   const server = createServer(async (request, response) => {
@@ -66,7 +69,7 @@ test("a Project's standby follows its writer, answers 503 until promoted, then s
     process.env.ZELAVIS_PROJECT_LEASES_NODE = "node-a";
     process.env.ZELAVIS_PROJECT_LEASES_STANDBY = "node-b";
     process.env.ZELAVIS_PROJECT_LEASES_TTL_MILLIS = "3000";
-    zv = new Zelavis({ adapter: nodeAdapter({ dataDirectory: join(root, "platform") }) });
+    zv = new Zelavis({ adapter: nodeAdapter({ dataDirectory: join(root, "platform"), masterSecretProvider }) });
 
     // The writer: a real App Project on the Platform, under its lease.
     assert.equal((await json("POST", "/projects", { id: "leased", name: "Leased", recipeName: "@zelavis/app", start: true })).status, 201);
@@ -77,6 +80,7 @@ test("a Project's standby follows its writer, answers 503 until promoted, then s
 
     // The standby: the same Project on a second node, with its own directory and agent.
     systemStore = createLocalSqliteSystemStore({ filename: join(root, "platform", "system", "zelavis.sqlite") });
+    attachMasterSecretProvider(systemStore, masterSecretProvider);
     const configuration = projectLeaseConfiguration();
     agentB = createLocalAgentProcessRunner();
     driverB = createNodeProcessProjectRuntime({
@@ -170,6 +174,7 @@ test("a Project's standby follows its writer, answers 503 until promoted, then s
     await driverB?.close();
     await agentB?.close?.();
     await zv?.close();
+    await systemStore?.close?.();
     server.close();
     await rm(root, { recursive: true, force: true });
   }

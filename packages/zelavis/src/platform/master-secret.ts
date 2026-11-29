@@ -147,6 +147,15 @@ export function loadPlatformMasterSecret(
   const activeProvider = provider ?? getMasterSecretProvider(store);
   return present(storePermit(store).withPermit(Effect.gen(function* (): Effect.fn.Return<string, IntegrationFailure> {
     if (!activeProvider) {
+      const fingerprintRecord = yield* integrationValue(store.get(NAMESPACE, FINGERPRINT_KEY));
+      if (fingerprintRecord !== undefined) {
+        return yield* new IntegrationFailure(new MasterSecretCustodyError(
+          "MISSING",
+          "This System Store uses external master-secret custody. Attach its matching MasterSecretProvider before loading the key; Zelavis will not generate a replacement in the System Store.",
+          { location: "external custody (provider not attached)",
+            expectedFingerprint: typeof fingerprintRecord.value === "string" ? fingerprintRecord.value : undefined },
+        ));
+      }
       const existing = yield* integrationValue(store.get(NAMESPACE, LEGACY_KEY));
       if (existing && typeof existing.value === "string") return existing.value;
       const candidate = generateMasterSecret();

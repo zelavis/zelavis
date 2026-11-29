@@ -31,6 +31,8 @@ and [distribution documentation](distribution/README.md).
 Native installers print a one-time bootstrap token. Open the dashboard to use
 the first-run browser wizard, or finish from the terminal with `zelavis setup`.
 
+To run a published npm release in Docker, see the [container guide](distribution/README.md#container-distribution).
+
 ## Product Model
 
 Zelavis starts at a Projects overview. A project is the operational unit the dashboard manages:

@@ -1,6 +1,6 @@
 # Plan: Open Roadmap & Pre-1.0 Backlog
 
-- **Status:** planned
+- **Status:** in progress
 - **Created:** 2026-11-28
 - **Verified-at:** `69cf825305161eb965d8e1f624233cd87a39382e`
 - **Scope:** Distilled open engineering and product themes carried over when retiring `pnotes/TODO.md`. Each item below is a self-contained workstream; before implementing any large workstream, expand it into a focused execution plan with `/zelavis-plan` if needed.
@@ -126,7 +126,7 @@ All items in this backlog follow `AGENTS.md`, `.agents/references/tigerstyle-typ
 - [ ] 9. Linux cgroup & systemd qualification
 - [ ] 10. Operational metrics & alerting
 - [ ] 11. Fleet-scale Edge switching, Pebble ACME & update/enrollment follow-ups
-- [ ] 12. Official container distribution (Dockerfile)
+- [x] 12. Official container distribution (`Dockerfile`, `.dockerignore`, two-volume data/key persistence, contract tests; live npm image qualification follows next npm release)
 - [ ] 13. Project cloning & preview branches
 - [ ] 14. Admin Agent follow-ups, `@zelavis/charts` plugin, media processing & database workspace polish
 - [ ] 15. Zelavis Cloud commercial layer & roadmap pillars (planning, real-time collaboration)

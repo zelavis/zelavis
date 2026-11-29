@@ -247,6 +247,7 @@ test("the deployment backend runtime exposes every member of the driver contract
     async prepare() {}, async start() { return { status: "running" }; }, async startStandby() { return { status: "standby" }; },
     async stop() { return { status: "stopped" }; }, async status() { return { status: "stopped" }; },
     async logs() { return []; }, async destroy() {}, async close() {},
+    async restoreBackup() {},
     async signGatewayAuthority() { return "signed"; },
     async gatewayTarget() { return "http://127.0.0.1:3000"; },
     async fencePrevious() { return true; }, async adopt() {}, async detach() {},

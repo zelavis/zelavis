@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import { integration, present } from "../core/runtime/effect-boundary.js";
 import { mintAppShardCapability } from "../platform/app-shard-capability.js";
-import { loadPlatformMasterSecret } from "../platform/master-secret.js";
 import type { ZelavisSystemStore } from "../system-store.js";
 
 /**
@@ -23,6 +22,8 @@ export const appShardConfiguration = (environment: Readonly<Record<string, strin
 /** What a starting writer is given: where to reach the Platform, and a capability for this Project, this node and this epoch. */
 export const appShardEnvironment = (configuration: AppShardConfiguration, store: ZelavisSystemStore, projectId: string, nodeId: string, epoch: number): Promise<Readonly<Record<string, string>>> =>
   present(Effect.gen(function* () {
+    // Persistent Project hosts only inherit variables; custody belongs to the Platform.
+    const { loadPlatformMasterSecret } = yield* integration(() => import("../platform/master-secret.js"));
     const secret = yield* integration(() => loadPlatformMasterSecret(store));
     const token = yield* integration(() => mintAppShardCapability(secret, { scope: projectId, node: nodeId, epoch }));
     return { ZELAVIS_APP_SHARDS_AUTHORITY: configuration.authority, ZELAVIS_APP_SHARDS_TOKEN: token };

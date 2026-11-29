@@ -33,6 +33,64 @@ published checksums. Then the shared plan installs it. A staged release tree (wh
 plan. Runtime pins live in `release.json`; the Node pin in `install.sh` is kept in
 step with it by a test.
 
+## Container distribution
+
+The repository-root `Dockerfile` builds a Zelavis image from an exact published
+npm version on Linux AMD64 or ARM64. Build from the repository root. Use the
+Dockerfile from the release revision so its private Node pin matches that
+release. Zelavis releases continue to go through npm.
+
+```bash
+export ZELAVIS_VERSION='<exact published version>'
+docker build --build-arg ZELAVIS_VERSION -t "zelavis:$ZELAVIS_VERSION" .
+
+export ZELAVIS_BOOTSTRAP_TOKEN="$(openssl rand -hex 32)"
+docker run -d --name zelavis --stop-timeout 100 \
+  --publish 127.0.0.1:3000:3000 \
+  --mount type=volume,source=zelavis-data,target=/var/lib/zelavis \
+  --mount type=volume,source=zelavis-config,target=/etc/zelavis \
+  --env ZELAVIS_BOOTSTRAP_TOKEN "zelavis:$ZELAVIS_VERSION"
+```
+
+Open `http://127.0.0.1:3000/zelavis/` and claim the first owner with the token
+generated above. The container can be recreated without that environment
+variable after setup. The image runs as UID and GID `945:945`. Docker initializes
+new named volumes with the directory ownership from the image. If using bind
+mounts, create both directories with that ownership and mode `0700` first.
+
+Keep both volumes when replacing a container. `/var/lib/zelavis` contains
+Platform and Project data. The current runtime keeps its owner-only master key
+under `/etc/zelavis/zelavis/keys/` using the Linux XDG configuration path. Keep
+the configuration volume backed up separately with restricted access. Use one
+running container per data volume. Check the release's migration requirements
+before updating. For a release that can open the existing data layout, build the
+new image, stop the old container, and recreate it with both volumes. Releases
+that require an installer-managed migration need that migration before a
+container can use the data.
+
+Debian Bookworm slim supplies CA certificates, archive and download tools,
+Node's runtime libraries, and Tini for signal forwarding and child reaping.
+The image includes the checksum-verified private Node executable and the npm
+release with its production dependencies. The build installs dependencies
+with lifecycle scripts disabled. Recipes acquire their own pinned PHP, Caddy
+and, where supplied for the target architecture, MariaDB. Recipes requiring
+host packages need a worker that provides them.
+
+The default Platform runs trusted native Projects with its embedded,
+process-only Agent. Docker applies limits to the whole Platform container.
+The image ships without a delegated cgroup subtree, systemd, or a host
+operations Agent. Per-Project cgroup enforcement and Docker or microVM
+isolation require a separately managed Agent or worker with the appropriate
+backend and delegation. Where a deployment uses an external local process
+Agent, `ZELAVIS_AGENT_ENDPOINT` names the directory containing its
+`agent.sock`. That Agent needs its usual socket permissions and compatible
+Project paths and networking. Keep the host Docker socket outside the Platform
+container and let the appropriately configured worker own Docker access.
+
+The image exposes the Platform HTTP listener on port 3000. Set up external
+ingress for remote access and configure any direct Project preview port
+publishing separately.
+
 ## Release layout
 
 A release tree (assembled at install time, or staged by `pnpm distribution:stage`)

@@ -111,6 +111,31 @@ test("fresh install stores secret in 0600 external file and only fingerprint in 
   }
 });
 
+test("a reopened System Store requires its external provider and never creates a replacement key", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "zelavis-master-reopen-"));
+  const filename = join(dir, "data", "system", "zelavis.sqlite");
+  const provider = createFileMasterSecretProvider(join(dir, "config", "master.key"));
+  let store = createLocalSqliteSystemStore({ filename });
+  try {
+    attachMasterSecretProvider(store, provider);
+    const secret = await loadPlatformMasterSecret(store);
+    await store.close();
+    store = createLocalSqliteSystemStore({ filename });
+
+    await assert.rejects(loadPlatformMasterSecret(store), (error) =>
+      error instanceof MasterSecretCustodyError && error.code === "MISSING"
+        && /provider/i.test(error.message) && error.message.includes("will not generate"));
+    assert.equal(await store.get("platform", "master-secret"), undefined);
+    assert.equal(await provider.read(), secret);
+
+    attachMasterSecretProvider(store, provider);
+    assert.equal(await loadPlatformMasterSecret(store), secret);
+  } finally {
+    await store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("refuses to start when external master secret is missing or mismatched (never silently regenerates)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "zelavis-master-refuse-"));
   try {
