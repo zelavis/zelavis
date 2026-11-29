@@ -40,6 +40,7 @@ export type SecurityEventKind =
   | "session.reuse_detected"
   | "registration.settings.changed"
   | "bootstrap.owner_created"
+  | "owner.recovered"
   | "mfa.enrolled"
   | "mfa.removed"
   | "mfa.backup_codes_replaced"

@@ -118,7 +118,7 @@ All items in this backlog follow `AGENTS.md`, `.agents/references/tigerstyle-typ
 - [x] 1. Master-secret custody (zero-config OS custody, no silent regeneration, recovery file, rotation)
 - [ ] 2. Enforcing isolation backends (hardened native, Docker/OCI, Firecracker/microVM)
 - [ ] 3. Plugin & extension isolation (worker isolates, sandboxed HTML, bounded SDK discovery & streaming reads)
-- [ ] 4. Local owner recovery CLI
+- [x] 4. Local owner recovery CLI
 - [ ] 5. Real-cloud Alchemy qualification (Hetzner) & automatic scale-in
 - [ ] 6. Follower failover, remote shard movement & partition drills
 - [ ] 7. Workloads phase 2 (jobs, durable schedules, idempotent webhooks, due index)

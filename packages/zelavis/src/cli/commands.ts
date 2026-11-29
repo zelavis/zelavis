@@ -81,6 +81,7 @@ export interface ZelavisCliRuntime {
   install?(args: readonly string[]): Promise<void>;
   doctor?(args: readonly string[]): Promise<void>;
   masterSecret?(args: readonly string[]): Promise<void>;
+  recoverOwner?(args: readonly string[]): Promise<void>;
   createInstallationUninstaller?(options: {
     instance?: string;
     dataDirectory?: string;
@@ -774,6 +775,11 @@ const runCliProgram = Effect.fn("CLI.dispatch")(function* (
     if (args[0] === "master-secret") {
       if (!options.runtime?.masterSecret) return yield* new IntegrationFailure(new Error("Master-secret custody commands require the local host adapter."));
       (yield* integration(() => options.runtime!.masterSecret!(args.slice(1))));
+      return;
+    }
+    if (args[0] === "recover-owner") {
+      if (!options.runtime?.recoverOwner) return yield* new IntegrationFailure(new Error("Owner recovery requires the local host adapter."));
+      (yield* integration(() => options.runtime!.recoverOwner!(args.slice(1))));
       return;
     }
     if (args[0] === "install") {
