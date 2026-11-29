@@ -3,8 +3,10 @@ import { unwrapFailure } from "../core/runtime/effect-boundary.js";
 import type { TaggedFailure } from "../core/runtime/effect-boundary.js";
 import { provideHostPackagesTo } from "./_service-resolution.js";
 import { defineEffectProjectRuntime, type ZelavisRecipeRuntimeContext } from "./project-runtime.js";
-import { Deferred, Effect, Semaphore } from "effect";
+import { Deferred, Effect, Scope, Semaphore } from "effect";
 import { evaluate, integration, present, effectOperations, singleFlight, type EffectOperations } from "../core/runtime/effect-boundary.js";
+import { backupsHost } from "../db/node-backups.js";
+import { InvalidBackup } from "../db/errors.js";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -19,7 +21,7 @@ import type { ZelavisAgentAttachedProcess, ZelavisAgentProcessRunner } from "../
 import { resolveBundledServiceDirectory, linkPlatformPackage } from "./_local-runtime.js";
 import { RECIPE_ARTIFACT_DIRECTORY, digestArtifactDirectory, materializeRecipeArtifact, } from "./_recipe-artifact.js";
 import { prepareManagedRecipeUpdate } from "./_managed-recipe-update.js";
-import { recipeCommands } from "./_recipe-project-runtime.js";
+import { recipeCommands, restoreRecipeBackup } from "./_recipe-project-runtime.js";
 import { parseRecipeManifest } from "../core/recipe/index.js";
 import { restoreNodeProjectRelease } from "./_node-project-release.js";
 /**
@@ -632,6 +634,31 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
         removeRetainedData: Effect.fn("LocalProjects.removeRetainedData")(function* (id, name) {
             const owner = yield* retainedOwner(id);
             if (owner.removeRetainedData) yield* owner.removeRetainedData(id, name);
+        }),
+        restoreBackup: Effect.fn("LocalProjects.restoreBackup")(function* (id, input) {
+            const selected = yield* forProjectId(id);
+            if (!recipeDefinitions.get(id)?.definition.managed || selected === node || selected === serverFrontend) {
+                return yield* Effect.fail(new ZelavisProjectRuntimeError(`Project "${id}" is not a managed app.`));
+            }
+            yield* stopProject(id);
+            const backupsDirectory = join(directory, id, ".zelavis", "integration", "data", "primary", "backups");
+            return yield* Effect.scoped(Effect.gen(function* () {
+                const scope = yield* Scope.Scope;
+                const backups = yield* backupsHost({ directory: backupsDirectory, components: [], scope });
+                return yield* integration(() => backups.restore(input.schedule, input.runId, {
+                    ...(input.recoveryKey === undefined ? {} : { recoveryKey: input.recoveryKey }),
+                    applyToApp: (into) => restoreRecipeBackup({
+                        projectDirectory: join(directory, id),
+                        from: join(into, "app"),
+                        agent: recipeAgent,
+                    }).pipe(
+                        Effect.mapError((error) => {
+                            const cause = unwrapFailure(error);
+                            return new InvalidBackup({ reason: cause instanceof Error ? cause.message : String(cause) });
+                        }),
+                    ),
+                }));
+            }));
         }),
         commitUpgrade: Effect.fn("LocalProjects.commitUpgrade")(function* (id) {
             const selected = effectOperations(yield* forProjectId(id));

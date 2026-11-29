@@ -13,7 +13,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Effect } from "effect";
 
-import { createRecipeProjectRuntime, stageRecipeBackup } from "../dist/adapters/_recipe-project-runtime.js";
+import { createRecipeProjectRuntime, restoreRecipeBackup, stageRecipeBackup } from "../dist/adapters/_recipe-project-runtime.js";
 import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
 import { resolveRequirementCommands } from "../dist/adapters/_recipe-requirements.js";
 import { loopbackPortAccepts } from "../dist/adapters/_loopback-probe.js";
@@ -142,14 +142,14 @@ test("a running WordPress Project is backed up by its recipe: the site as files,
   assert.ok(!dump.includes(password), "the dump holds no credential");
   assert.match(await (await fetch(`${started.url}/index.php`)).text(), /database:1/, "the site served throughout");
 
-  // The dump is a backup only if it restores: the table is lost, and the dump brings it back.
+  // The backup restores into the stopped Project as one operation: site files and database dump.
   await sql("drop table zv_backup_check");
-  await new Promise((resolve, reject) => {
-    const child = spawn(tools.mariadb, ["--protocol=tcp", "-h127.0.0.1", `-P${ports.db}`, "-uwordpress", `-p${password}`, "wordpress"], { stdio: ["pipe", "ignore", "inherit"] });
-    child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`import exited ${code}`))));
-    child.stdin.end(dump);
-  });
+  await writeFile(join(where, "app", "site", "index.php"), "<?php echo 'broken';");
+  await driver.stop("wpb");
+  const restored = await Effect.runPromise(restoreRecipeBackup({ projectDirectory: where, from: into }));
+  assert.deepEqual(restored.restored, ["site", "db"]);
+  const restarted = await driver.start(project);
+  assert.match(await (await fetch(`${restarted.url}/index.php`)).text(), /database:1/);
   assert.equal((await sql("select group_concat(note order by id) from zv_backup_check")).trim(), "kept,also kept");
   await driver.stop("wpb");
   await driver.destroy("wpb");

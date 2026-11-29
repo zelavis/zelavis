@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { RecipeError, RecipeHost, defineRecipe, dumpMariaDb, initializeMariaDb, mariaDbProcess, releaseMariaDb, requireMariaDb, type ProcessPlan, type RecipeContext, type RecipeHostApi } from "zelavis/recipe";
+import { RecipeError, RecipeHost, defineRecipe, dumpMariaDb, initializeMariaDb, mariaDbProcess, releaseMariaDb, requireMariaDb, restoreMariaDb, type ProcessPlan, type RecipeContext, type RecipeHostApi } from "zelavis/recipe";
 
 /**
  * Drupal as a recipe: Caddy, PHP-FPM and a dedicated MariaDB, all started by the Platform. Drupal's own
@@ -194,6 +194,9 @@ export default defineRecipe({
   backup: (context) => Effect.gen(function* () {
     yield* dumpMariaDb(yield* RecipeHost, context, databaseSpec(context), "backup");
     return { path: "backup" };
+  }),
+  restore: (context, from) => Effect.gen(function* () {
+    yield* restoreMariaDb(yield* RecipeHost, context, databaseSpec(context), from.path);
   }),
 
   start: (context) => Effect.sync((): ProcessPlan => {

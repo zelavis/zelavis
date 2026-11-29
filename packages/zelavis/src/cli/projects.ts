@@ -587,7 +587,7 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
     }
     case "backup-runs": {
       const runs = yield* integration(() => client.projects.backupRuns(requireTarget("id"), scheduleFilter === undefined ? undefined : { schedule: scheduleFilter }));
-      print({ runs }, () => runs.length === 0 ? "No backup runs." : runs.map((entry) => `${entry.schedule}\t${entry.runId}\t${entry.status}${entry.bytes === undefined ? "" : `\t${entry.bytes} bytes`}${entry.verified === undefined ? "" : `\tverified ${entry.verified}`}${entry.restoredTo === undefined ? "" : `\trestored to ${entry.restoredTo}`}`).join("\n"));
+      print({ runs }, () => runs.length === 0 ? "No backup runs." : runs.map((entry) => `${entry.schedule}\t${entry.runId}\t${entry.status}${entry.bytes === undefined ? "" : `\t${entry.bytes} bytes`}${entry.verified === undefined ? "" : `\tverified ${entry.verified}`}${entry.restoredTo === undefined ? "" : `\trestored to ${entry.restoredTo}`}${entry.restoredApp === undefined ? "" : `\trestored app (${entry.restoredApp.restored.join(", ")})`}`).join("\n"));
       return;
     }
     case "verify-backup": {
@@ -601,8 +601,11 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
     case "restore-backup": {
       const [schedule, runId] = rest;
       if (!schedule || !runId) throw new Error("projects restore-backup requires a schedule name and a run id.");
-      const run = yield* integration(() => client.projects.restoreBackup(requireTarget("id"), { schedule, runId, ...(recoveryKey === undefined ? {} : { recoveryKey }) }));
-      print({ run }, () => `Restored run ${runId} of ${schedule} to ${run.restoredTo}; open it as a database, or swap it in with the Project stopped.`);
+      const projectId = requireTarget("id");
+      const run = yield* integration(() => client.projects.restoreBackup(projectId, { schedule, runId, ...(recoveryKey === undefined ? {} : { recoveryKey }) }));
+      print({ run }, () => run.restoredApp
+        ? `Restored run ${runId} of ${schedule} into ${projectId} (${run.restoredApp.recipe}: ${run.restoredApp.restored.join(", ") || "no directories"}).`
+        : `Restored run ${runId} of ${schedule} to ${run.restoredTo}; open it as a database, or swap it in with the Project stopped.`);
       return;
     }
     case "storage": {

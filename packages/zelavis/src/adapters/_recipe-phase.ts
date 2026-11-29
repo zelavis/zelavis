@@ -32,9 +32,9 @@ import { provideHostPackagesTo } from "./_service-resolution.js";
  * The model does not limit network access, CPU or memory beyond the deadline and the output caps.
  */
 
-export type RecipePhaseName = "install" | "start" | "stop" | "upgrade" | "backup" | "remove";
+export type RecipePhaseName = "install" | "start" | "stop" | "upgrade" | "backup" | "restore" | "remove";
 
-const PHASES: readonly RecipePhaseName[] = ["install", "start", "stop", "upgrade", "backup", "remove"];
+const PHASES: readonly RecipePhaseName[] = ["install", "start", "stop", "upgrade", "backup", "restore", "remove"];
 const MAX_PROTOCOL_BYTES = 2 * 1024 * 1024;
 const MAX_LINE_BYTES = 1024 * 1024;
 const MAX_LOG_BYTES = 256 * 1024;
@@ -61,6 +61,8 @@ export interface RecipePhaseRequest {
   readonly context: RecipeContext;
   /** The software version a project moves away from, for `upgrade`. */
   readonly previous?: RecipeContext["software"];
+  /** Relative path below the recipe's root where the staged backup to restore from lies, for `restore`. */
+  readonly from?: { readonly path: string };
   /** The names a process plan may use, from the manifest: its requirements and ports. */
   readonly allowed: { readonly commands: readonly string[]; readonly ports: readonly string[]; readonly directories?: readonly string[] };
 }
@@ -68,7 +70,7 @@ export interface RecipePhaseRequest {
 export type RecipePhaseResult =
   | { readonly phase: "start"; readonly plan: ProcessPlan }
   | { readonly phase: "backup"; readonly path: string }
-  | { readonly phase: "install" | "stop" | "upgrade" | "remove" };
+  | { readonly phase: "install" | "stop" | "upgrade" | "restore" | "remove" };
 
 const Secret = Schema.Struct({ secret: Schema.String });
 const Request = Schema.Struct({
@@ -90,6 +92,7 @@ const Request = Schema.Struct({
     ports: Schema.Record(Schema.String, Schema.Number),
   }),
   previous: Schema.optional(Schema.Struct({ version: Schema.String, archive: Schema.String, sha256: Schema.String, maxBytes: Schema.Number })),
+  from: Schema.optional(Schema.Struct({ path: Schema.String })),
   allowed: Schema.Struct({ commands: Schema.Array(Schema.String), ports: Schema.Array(Schema.String), directories: Schema.optional(Schema.Array(Schema.String)) }),
 });
 
@@ -101,7 +104,7 @@ const ChildMessageWire = Schema.Union([
     value: Schema.Union([
       Schema.Struct({ phase: Schema.Literal("start"), plan: PlanValue }),
       Schema.Struct({ phase: Schema.Literal("backup"), path: Schema.String }),
-      Schema.Struct({ phase: Schema.Literals(["install", "stop", "upgrade", "remove"]) }),
+      Schema.Struct({ phase: Schema.Literals(["install", "stop", "upgrade", "restore", "remove"]) }),
     ]),
   }),
   Schema.Struct({ type: Schema.Literal("result"), ok: Schema.Literal(false), operation: Schema.String, message: Schema.String }),
@@ -222,6 +225,7 @@ export const runRecipePhase = (options: RunRecipePhaseOptions): Effect.Effect<Re
       })(),
       commands: options.commands, context: options.context, allowed: options.allowed,
       ...(options.previous === undefined ? {} : { previous: options.previous }),
+      ...(options.from === undefined ? {} : { from: options.from }),
     };
     // The phase may write only below these, so they exist and belong to its user before it starts.
     const prepared = "The project directories could not be prepared.";
@@ -350,6 +354,16 @@ export const runPhaseInChild = (stdin: string): Effect.Effect<void> =>
           return yield* Effect.fail(fail("backup", "The backup path must be relative to the project."));
         }
         send({ type: "result", ok: true, value: { phase: "backup", path: made.path } });
+        return;
+      }
+      case "restore": {
+        if (!definition.restore) return yield* Effect.fail(fail("restore", "This recipe has no restore phase."));
+        const path = request.from?.path;
+        if (typeof path !== "string" || path.length === 0 || path.length > 1024 || path.startsWith("/") || path.includes("\0") || path.split("/").includes("..")) {
+          return yield* Effect.fail(fail("restore", "A restore needs a relative path inside the project."));
+        }
+        yield* run(definition.restore(request.context, { path }));
+        send({ type: "result", ok: true, value: { phase: "restore" } });
         return;
       }
       case "upgrade": {

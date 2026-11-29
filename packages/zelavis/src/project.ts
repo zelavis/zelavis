@@ -46,6 +46,7 @@ import type {
 import type { ProjectStandbyStore } from "./platform/project-standby.js";
 import type { ProjectRouteClaims } from "./core/agent/project-dispatch.js";
 import type { LeaseStore } from "./db/writer-lease.js";
+import type { BackupRun } from "./db/node-backups.js";
 
 export type ZelavisProjectRuntimeStatus =
   | "provisioning"
@@ -476,6 +477,11 @@ export interface ZelavisProjectRuntimeDriver {
   /** Data a migration kept for this Project, and its removal by exact name. */
   retainedData?(projectId: string): Promise<readonly ZelavisProjectRetainedData[]>;
   removeRetainedData?(projectId: string, name: string): Promise<void>;
+  /** Restores a managed app's backup run into its stopped Project (`app/files/<name>` and `app/recipe/`). */
+  restoreBackup?(
+    projectId: string,
+    input: { readonly schedule: string; readonly runId: string; readonly recoveryKey?: string },
+  ): Promise<BackupRun>;
   /** The upgrade was not recorded: put the Project's files back as the earlier recipe left them. */
   abandonUpgrade?(projectId: string): Promise<void>;
   status(projectId: string): Promise<ZelavisProjectRuntimeSnapshot>;
@@ -601,6 +607,15 @@ export interface ZelavisProjectManager {
   retainedData(id: string): Promise<readonly ZelavisProjectRetainedData[]>;
   /** Removes one retained directory by the exact name `retainedData` gave. Irreversible. */
   removeRetainedData(id: string, name: string): Promise<void>;
+  /**
+   * Restores a managed app's backup run into its Project as one operation: stops the Project if it is running,
+   * puts `app/files/<name>` back while stopped, loads `app/recipe/` through the recipe's `restore` phase, and
+   * starts the Project again if it was running.
+   */
+  restoreBackup(
+    id: string,
+    input: { readonly schedule: string; readonly runId: string; readonly recoveryKey?: string },
+  ): Promise<BackupRun>;
   logs(id: string): Promise<readonly ZelavisProjectLogEntry[]>;
   remove(id: string): Promise<boolean>;
   /** See `ZelavisProjectRuntimeDriver.signGatewayAuthority`. */
@@ -2541,6 +2556,58 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                 const remove = runtimeEffects.removeRetainedData;
                 if (remove === undefined) return yield* Effect.fail(new ZelavisProjectValidationError("This Project's runtime keeps no retained data."));
                 yield* remove(projectId, name).pipe(Effect.mapError((error) => error instanceof Error && error._tag === "DataSwapFailure" ? new ZelavisProjectValidationError(error.message) : error));
+            }));
+        }),
+        restoreBackup: Effect.fn("Projects.restoreBackup")(function* (
+            id: Parameters<ZelavisProjectManager["restoreBackup"]>[0],
+            input: Parameters<ZelavisProjectManager["restoreBackup"]>[1],
+        ) {
+            const projectId = yield* evaluate(() => normalizeProjectId(id));
+            yield* clearStartBackoff(projectId);
+            return yield* withProjectLifecycle(projectId, Effect.fn("Projects.restoreBackupTransition")(function* () {
+                const project = yield* requireProject(projectId);
+                yield* evaluate(() => assertProjectIsOperable(project, "restored"));
+                if (project.runtimeUpdate) {
+                    return yield* Effect.fail(new ZelavisProjectConflictError(`Project "${projectId}" has an unfinished update; settle it before restoring a backup.`));
+                }
+                if (!project.recipe.managed || !runtimeEffects.restoreBackup) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${projectId}" is not a managed app.`));
+                }
+                if (project.placement) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${projectId}" is placed on node "${project.placement.nodeId}" and cannot be restored from this host.`));
+                }
+                const wasRunning = project.runtime.status === "running";
+                if (!wasRunning) {
+                    yield* runtimeEffects.stop(projectId);
+                    return yield* runtimeEffects.restoreBackup(projectId, input);
+                }
+                const placement = yield* localPlacementToken(projectId);
+                const hold = Deferred.makeUnsafe<void>();
+                holds.set(projectId, hold);
+                return yield* Effect.gen(function* () {
+                    yield* Effect.sleep(CROSSING_DRAIN_MS);
+                    yield* runtimeEffects.stop(projectId);
+                    const restored = yield* Effect.exit(runtimeEffects.restoreBackup!(projectId, input));
+                    const started = yield* Effect.exit(Effect.gen(function* () {
+                        yield* runtimeEffects.prepare(project, project.recipe);
+                        return yield* runtimeEffects.start(project, placement);
+                    }));
+                    if (Exit.isSuccess(started)) {
+                        yield* write(applySnapshot(project, started.value));
+                    } else {
+                        yield* write({
+                            ...project,
+                            runtime: { driver: runtime.name, status: "failed", error: String(Cause.squash(started.cause)).slice(0, 4000) },
+                            updatedAt: new Date().toISOString(),
+                        });
+                    }
+                    if (Exit.isFailure(restored)) return yield* Effect.failCause(restored.cause);
+                    if (Exit.isFailure(started)) return yield* Effect.failCause(started.cause);
+                    return restored.value;
+                }).pipe(Effect.ensuring(Effect.sync(() => {
+                    if (holds.get(projectId) === hold) holds.delete(projectId);
+                    Deferred.doneUnsafe(hold, Effect.void);
+                })));
             }));
         }),
         switchVersion: Effect.fn("Projects.switchVersion")(function* (id: string, version: string) {

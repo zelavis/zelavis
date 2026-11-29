@@ -75,6 +75,8 @@ export interface BackupRun {
   readonly verifiedAt?: string;
   readonly verified?: boolean;
   readonly restoredTo?: string;
+  /** For a managed app's run restored into its Project: the recipe and the named directories put back. */
+  readonly restoredApp?: { readonly recipe: string; readonly restored: ReadonlyArray<string> };
   /** The last restore drill of this run: restored into a fresh directory and opened. */
   readonly drill?: BackupDrill;
 }
@@ -207,7 +209,14 @@ export interface DatabaseBackupsHost {
   readonly runs: (name?: string) => Promise<ReadonlyArray<BackupRun>>;
   readonly verify: (name: string, runId: string) => Promise<BackupRun>;
   /** Restore a run into an image directory on this host; `recoveryKey` when the host's copy of the key is gone. */
-  readonly restore: (name: string, runId: string, options?: { readonly recoveryKey?: string }) => Promise<BackupRun>;
+  readonly restore: (
+    name: string,
+    runId: string,
+    options?: {
+      readonly recoveryKey?: string;
+      readonly applyToApp?: (into: string) => Effect.Effect<{ readonly recipe: string; readonly restored: ReadonlyArray<string> }, InvalidBackup>;
+    },
+  ) => Promise<BackupRun>;
   /** Drill the schedule's newest good run (or `runId`): restore into a fresh directory, open it, measure, clean up. */
   readonly drill: (name: string, runId?: string) => Promise<BackupRun>;
   /**
@@ -422,9 +431,19 @@ export const backupsHost = (
       return yield* recordRun({ ...(yield* recordedRun(name, runId)), verifiedAt: new Date().toISOString(), verified: ok });
     });
 
-    const restore = (name: string, runId: string, restoreOptions?: { readonly recoveryKey?: string }) =>
-      Effect.flatMap(unpack(name, runId, join(options.directory, "restored", `${name}-${runId}`), restoreOptions?.recoveryKey), (into) =>
-        Effect.flatMap(recordedRun(name, runId), (run) => recordRun({ ...run, restoredTo: into })));
+    const restore = (
+      name: string,
+      runId: string,
+      restoreOptions?: {
+        readonly recoveryKey?: string;
+        readonly applyToApp?: (into: string) => Effect.Effect<{ readonly recipe: string; readonly restored: ReadonlyArray<string> }, InvalidBackup>;
+      },
+    ) => Effect.gen(function* () {
+      const into = yield* unpack(name, runId, join(options.directory, "restored", `${name}-${runId}`), restoreOptions?.recoveryKey);
+      const restoredApp = restoreOptions?.applyToApp ? yield* restoreOptions.applyToApp(into) : undefined;
+      const run = yield* recordedRun(name, runId);
+      return yield* recordRun({ ...run, restoredTo: into, ...(restoredApp === undefined ? {} : { restoredApp }) });
+    });
 
     /** A run decrypted and unpacked into `into`, one folder per component. */
     const unpack = (name: string, runId: string, into: string, recoveryKey?: string) =>

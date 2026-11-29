@@ -10,12 +10,16 @@ import { join } from "node:path";
 import test from "node:test";
 import { Effect, Scope } from "effect";
 
-import { createRecipeProjectRuntime, stageRecipeBackup } from "../dist/adapters/_recipe-project-runtime.js";
+import { createRecipeProjectRuntime, restoreRecipeBackup, stageRecipeBackup } from "../dist/adapters/_recipe-project-runtime.js";
 import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
 import { materializeRecipeArtifact } from "../dist/adapters/_recipe-artifact.js";
-import { dumpMariaDb, parseRecipeManifest } from "../dist/core/recipe/index.js";
+import { dumpMariaDb, parseRecipeManifest, restoreMariaDb } from "../dist/core/recipe/index.js";
 import { backupsHost } from "../dist/db/node-backups.js";
 import { InvalidBackup } from "../dist/db/errors.js";
+import { Zelavis } from "../dist/index.js";
+import { nodeAdapter } from "../dist/adapters/node.js";
+import { createZelavisClient } from "../dist/sdk/fetch.js";
+import { runProjectsCommand } from "../dist/cli/projects.js";
 
 const manifest = {
   contract: 2,
@@ -35,7 +39,7 @@ setInterval(() => {}, 1000);
 // Its "database" is a file in `data/`; the backup phase writes a consistent copy of it below the recipe's root,
 // with a secret it generated, the way a dump reads a database with the application's own credentials.
 const RECIPE = `import { Effect } from "effect";
-import { RecipeHost, defineRecipe } from "zelavis/recipe";
+import { RecipeError, RecipeHost, defineRecipe } from "zelavis/recipe";
 export default defineRecipe({
   install: (context) => Effect.gen(function* () {
     const host = yield* RecipeHost;
@@ -56,7 +60,27 @@ export default defineRecipe({
     yield* host.files.write("backup/dump.sql", "-- dump of " + rows + "\\n-- Dump completed\\n");
     return { path: "backup" };
   }),
+  restore: (context, from) => Effect.gen(function* () {
+    const host = yield* RecipeHost;
+    const dump = yield* host.files.read(from.path + "/dump.sql");
+    const match = /^-- dump of (.+)\\n-- Dump completed\\n$/.exec(dump);
+    if (!match) return yield* Effect.fail(new RecipeError({ operation: "restore", message: "The SQL dump is not valid." }));
+    yield* host.files.write(context.directories.named.data + "/table", match[1]);
+  }),
 });
+`;
+
+const RUNTIME = `import { createRecipeProjectRuntime } from "zelavis/adapters/project-runtime";
+export function createProjectRuntime(context) {
+  return createRecipeProjectRuntime({
+    name: "acme-managed",
+    description: "Acme managed runtime",
+    directory: context.directory,
+    packageDirectory: context.packageDirectory,
+    agent: context.agent,
+    recipes: context.recipes,
+  });
+}
 `;
 
 async function managedProject(t) {
@@ -81,7 +105,7 @@ async function managedProject(t) {
   await driver.prepare(record, record.recipe);
   await driver.start(record);
   const state = JSON.parse(readFileSync(join(data, "recipe-state.json"), "utf8"));
-  return { base, project, port: state.ports.web };
+  return { base, project, port: state.ports.web, driver, runner, record };
 }
 
 /** Every file below `root`, relative, with its inode and modification time: what "not written" means. */
@@ -158,10 +182,10 @@ test("an app run is drilled where it was made and on a machine that holds only t
 });
 
 // The shared helper every MariaDB recipe's backup phase uses, against a host that records what it is asked to run.
-function fakeHost(code = 0) {
+function fakeHost(code = 0, existingFiles = new Set()) {
   const runs = [];
   const host = {
-    files: { read: () => Effect.succeed(""), exists: () => Effect.succeed(false), write: () => Effect.void, mkdir: () => Effect.void, remove: () => Effect.void },
+    files: { read: () => Effect.succeed(""), exists: (path) => Effect.succeed(existingFiles.has(path)), write: () => Effect.void, mkdir: () => Effect.void, remove: () => Effect.void },
     run: (input) => Effect.sync(() => { runs.push(input); return { code, stdout: "", stderr: code === 0 ? "" : "Access denied for user" }; }),
     secret: (name) => Effect.succeed({ secret: name }),
     progress: () => Effect.void,
@@ -205,4 +229,211 @@ test("a dump that fails is a failed backup, in the tool's own words", async () =
   assert.match(failure.message, /could not be dumped: Access denied/);
   const refused = await Effect.runPromise(Effect.flip(dumpMariaDb(host, context(false), spec, "../app")));
   assert.match(refused.message, /plain directory name/);
+});
+
+test("the database dump is restored by its own client, with the application's password in the environment", async () => {
+  const { host, runs } = fakeHost(0, new Set(["restore/database.sql"]));
+  await Effect.runPromise(restoreMariaDb(host, context(false), spec, "restore"));
+  assert.equal(runs.length, 1);
+  const [restore] = runs;
+  assert.equal(restore.command, "mariadb");
+  assert.ok(restore.args.includes("--port=13306") && restore.args.includes("--user=wordpress") && restore.args.includes("--database=wordpress"));
+  assert.ok(restore.args.includes("--execute=source /srv/p/.zelavis/server/restore/database.sql"));
+  assert.deepEqual(restore.env, { MYSQL_PWD: { secret: "db-password" } });
+  assert.ok(!restore.args.some((arg) => typeof arg !== "string" || arg.includes("password")));
+});
+
+test("in the container method the dump is copied into the container, imported and removed", async () => {
+  const { host, runs } = fakeHost(0, new Set(["restore/database.sql"]));
+  await Effect.runPromise(restoreMariaDb(host, context(true), spec, "restore"));
+  assert.deepEqual(runs.map((run) => run.args.slice(0, 2)), [
+    ["cp", "/srv/p/.zelavis/server/restore/database.sql"],
+    ["exec", "--env"],
+    ["exec", "zv-p1-database"],
+  ]);
+  assert.ok(runs[1].args.includes("mariadb") && runs[1].args.includes("--port=3306") && runs[1].args.includes("--execute=source /tmp/zelavis-restore.sql"));
+});
+
+test("restoreMariaDb refuses missing dumps, invalid directory names, and reports import failures", async () => {
+  const { host: missingHost } = fakeHost(0, new Set());
+  const missing = await Effect.runPromise(Effect.flip(restoreMariaDb(missingHost, context(false), spec, "restore")));
+  assert.equal(missing.operation, "restore");
+  assert.match(missing.message, /No database dump was found/);
+
+  const { host: failedHost } = fakeHost(2, new Set(["restore/database.sql"]));
+  const failed = await Effect.runPromise(Effect.flip(restoreMariaDb(failedHost, context(false), spec, "restore")));
+  assert.equal(failed.operation, "restore");
+  assert.match(failed.message, /could not be restored: Access denied/);
+
+  const refused = await Effect.runPromise(Effect.flip(restoreMariaDb(failedHost, context(false), spec, "../app")));
+  assert.match(refused.message, /plain directory name/);
+});
+
+test("restoreRecipeBackup puts app/files/<name> back with the Project stopped, loads app/recipe/ through the recipe, and rolls back on failure", async (t) => {
+  const { base, project, driver, runner, record } = await managedProject(t);
+  const into = join(base, "staged-restore");
+  await mkdir(into);
+  await Effect.runPromise(stageRecipeBackup({ projectDirectory: project, into }));
+
+  // Refuses while the Project is running.
+  await assert.rejects(
+    Effect.runPromise(restoreRecipeBackup({ projectDirectory: project, from: into, agent: runner })),
+    /is running; stop it before restoring/,
+  );
+
+  // Stop the Project and mutate its files and data.
+  await driver.stop(record.id);
+  await writeFile(join(project, "app", "site", "index.html"), "corrupted site");
+  await writeFile(join(project, "app", "site", "extra.txt"), "leftover file");
+  await writeFile(join(project, "app", "data", "table"), "corrupted rows");
+  await writeFile(join(project, "app", "cache", "page"), "newer cache");
+
+  // If the recipe's restore phase fails, the replaced files/<name> directories are rolled back.
+  const brokenBackup = join(base, "broken-restore");
+  await mkdir(brokenBackup);
+  await Effect.runPromise(stageRecipeBackup({ projectDirectory: project, into: brokenBackup }));
+  await writeFile(join(brokenBackup, "files", "site", "index.html"), "broken backup site");
+  await writeFile(join(brokenBackup, "recipe", "dump.sql"), "not a valid dump");
+  await assert.rejects(
+    Effect.runPromise(restoreRecipeBackup({ projectDirectory: project, from: brokenBackup, agent: runner })),
+    /The SQL dump is not valid/,
+  );
+  assert.equal(await readFile(join(project, "app", "site", "index.html"), "utf8"), "corrupted site", "files/site was rolled back when recipe restore failed");
+  assert.equal(await readFile(join(project, "app", "site", "extra.txt"), "utf8"), "leftover file");
+
+  // Now run the good restore.
+  const outcome = await Effect.runPromise(restoreRecipeBackup({ projectDirectory: project, from: into, agent: runner }));
+  assert.deepEqual(outcome, { recipe: "@acme/managed@1.0.0", restored: ["site", "data"] });
+  assert.equal(await readFile(join(project, "app", "site", "index.html"), "utf8"), "the site");
+  await assert.rejects(readFile(join(project, "app", "site", "extra.txt"), "utf8"), /ENOENT/, "files added after the backup are gone");
+  assert.equal(await readFile(join(project, "app", "data", "table"), "utf8"), "rows");
+  assert.equal(await readFile(join(project, "app", "cache", "page"), "utf8"), "newer cache", "unmarked directories are untouched");
+  assert.ok(!(await readdir(join(project, ".zelavis", "server"))).includes("restore"), "the recipe's restore staging is removed");
+});
+
+test("one-step managed app backup restore works end-to-end across HTTP, SDK and CLI on a running or stopped Project", async (t) => {
+  const base = await mkdtemp(join(tmpdir(), "zv-managed-restore-e2e-"));
+  const offsite = join(base, "offsite");
+  await mkdir(offsite, { recursive: true });
+  const recipeDir = join(base, "platform", "services", "@acme", "managed");
+  await mkdir(join(recipeDir, "dist"), { recursive: true });
+  await writeFile(
+    join(recipeDir, "package.json"),
+    JSON.stringify({
+      name: "@acme/managed",
+      version: "1.0.0",
+      type: "module",
+      exports: { ".": "./dist/index.mjs" },
+      zelavis: {
+        kind: "app",
+        namespace: "acmemanaged",
+        capabilities: ["app:project", "app:managed"],
+        project: {
+          runtimeKinds: ["native"],
+          runtime: "./dist/runtime.mjs",
+          managed: { adminTitle: "Acme Admin", adminPath: "/admin" },
+          install: manifest,
+        },
+        marketplace: { title: "Acme Managed", summary: "Managed app fixture" },
+      },
+    }),
+  );
+  await writeFile(join(recipeDir, "dist", "index.mjs"), "export function register() {}\n");
+  await writeFile(join(recipeDir, "dist", "recipe.mjs"), RECIPE);
+  await writeFile(join(recipeDir, "dist", "runtime.mjs"), RUNTIME);
+
+  const bootstrapToken = "b".repeat(48);
+  const zv = new Zelavis({
+    bootstrap: { token: bootstrapToken },
+    adapter: nodeAdapter({
+      dataDirectory: join(base, "platform"),
+      edge: false,
+      services: { directories: [base] },
+      projects: {
+        recipeRuntimes: { "@acme/managed": {} },
+      },
+    }),
+  });
+  t.after(async () => {
+    await zv.close().catch(() => undefined);
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const fetch = (input, init) => {
+    const url = new URL(String(input), "http://zv.test");
+    return zv.fetch(new Request(url, init));
+  };
+  const claimResponse = await fetch("http://zv.test/zelavis/api/v1/auth/bootstrap", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      bootstrapToken,
+      username: "owner",
+      password: "OwnerPassword!2026",
+    }),
+  });
+  assert.equal(claimResponse.status, 201);
+  const accessToken = (await claimResponse.json()).tokens.accessToken;
+  const client = createZelavisClient({
+    baseUrl: "http://zv.test",
+    rootPath: "/zelavis",
+    headers: { authorization: `Bearer ${accessToken}` },
+    fetch,
+  });
+
+  const project = await client.projects.create({
+    id: "shop",
+    name: "Shop",
+    recipeName: "@acme/managed",
+    start: true,
+  });
+  assert.equal(project.runtime.status, "running");
+
+  const schedule = await client.projects.createBackupSchedule("shop", {
+    name: "nightly",
+    cron: "0 3 * * *",
+    keep: 3,
+    target: { kind: "directory", path: offsite },
+  });
+  assert.match(schedule.recoveryKey, /^[A-Za-z0-9_-]{43}$/);
+
+  const backupRun = await client.projects.runBackup("shop", "nightly");
+  assert.equal(backupRun.status, "ok", backupRun.error);
+
+  const projectRoot = join(base, "platform", "projects", "shop");
+  // Mutate the live managed app's files and database after the backup was taken.
+  await writeFile(join(projectRoot, "app", "site", "index.html"), "mutated after backup");
+  await writeFile(join(projectRoot, "app", "data", "table"), "mutated rows");
+
+  // 1. Restore via SDK while the Project is running: stops the app, restores files + recipe dump, and starts it back up.
+  const sdkRestored = await client.projects.restoreBackup("shop", {
+    schedule: "nightly",
+    runId: backupRun.runId,
+  });
+  assert.deepEqual(sdkRestored.restoredApp, { recipe: "@acme/managed@1.0.0", restored: ["site", "data"] });
+  assert.equal(await readFile(join(projectRoot, "app", "site", "index.html"), "utf8"), "the site");
+  assert.equal(await readFile(join(projectRoot, "app", "data", "table"), "utf8"), "rows");
+  assert.equal((await client.projects.get("shop")).runtime.status, "running", "the running Project was started back up");
+
+  // 2. Mutate again, stop the Project, and restore via CLI while the Project is stopped.
+  await writeFile(join(projectRoot, "app", "site", "index.html"), "mutated while stopped");
+  await writeFile(join(projectRoot, "app", "data", "table"), "mutated rows 2");
+  await client.projects.stop("shop");
+  assert.equal((await client.projects.get("shop")).runtime.status, "stopped");
+
+  const originalFetch = globalThis.fetch;
+  const originalLog = console.log;
+  const cliLines = [];
+  globalThis.fetch = fetch;
+  console.log = (line) => cliLines.push(String(line));
+  try {
+    await runProjectsCommand(["restore-backup", "shop", "nightly", backupRun.runId, "--url", "http://zv.test/zelavis", "--token", accessToken]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.log = originalLog;
+  }
+  assert.match(cliLines.join("\n"), /Restored run .+ of nightly into shop \(@acme\/managed@1\.0\.0: site, data\)\./);
+  assert.equal(await readFile(join(projectRoot, "app", "site", "index.html"), "utf8"), "the site");
+  assert.equal(await readFile(join(projectRoot, "app", "data", "table"), "utf8"), "rows");
+  assert.equal((await client.projects.get("shop")).runtime.status, "stopped", "a stopped Project stays stopped after restore");
 });

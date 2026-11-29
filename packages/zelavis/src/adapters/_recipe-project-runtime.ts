@@ -10,8 +10,10 @@ import {
   type PlanController, type PlanHostApi, type RecipeContext, type RecipeManifest,
 } from "../core/recipe/index.js";
 import { evaluate, integration, unwrapFailure, type EffectOperations } from "../core/runtime/effect-boundary.js";
-import { objectFields, optional, recordOf, isString, isFiniteNumber, isBoolean, isUnknown, parseJson } from "../core/json-validation.js";
+import { objectFields, optional, recordOf, arrayOf, isString, isFiniteNumber, isBoolean, isUnknown, parseJson } from "../core/json-validation.js";
 import type { ZelavisAgentProcessRunner } from "../core/agent/process-command.js";
+import { createLocalAgentProcessRunner } from "./_agent-process-runner.js";
+import { loopbackPortAccepts } from "./_loopback-probe.js";
 import { ZelavisProjectRuntimeError } from "../project.js";
 import type { ZelavisProjectLogEntry, ZelavisProjectRecipeLock, ZelavisProjectRecord, ZelavisProjectRuntimeDriver, ZelavisProjectRuntimeUpdate } from "../project.js";
 import { defineEffectProjectRuntime } from "./project-runtime.js";
@@ -311,6 +313,238 @@ export const stageRecipeBackup = (input: { readonly projectDirectory: string; re
     };
     yield* integration(() => writeFile(join(input.into, "recipe.json"), `${JSON.stringify(summary, null, 2)}\n`, { mode: 0o600 })).pipe(Effect.mapError(asRuntimeError));
     return summary;
+  });
+
+const backupDirectoryEntryRecord = objectFields<{ readonly name: string; readonly backup?: "files" | "recipe"; readonly captured: string | null }>({
+  name: isString,
+  backup: optional((value): value is "files" | "recipe" => value === "files" || value === "recipe"),
+  captured: (value): value is string | null => value === null || (typeof value === "string" && !value.split("/").includes("..")),
+});
+
+const recipeBackupSummaryRecord = objectFields<RecipeBackupSummary>({
+  format: (value): value is "zelavis.recipe-backup.v1" => value === "zelavis.recipe-backup.v1",
+  recipe: isString,
+  software: isString,
+  method: isString,
+  directories: arrayOf(backupDirectoryEntryRecord),
+  createdAt: isString,
+});
+
+const chownTree = (target: string, owner: Account): Effect.Effect<void, ZelavisProjectRuntimeError> =>
+  Effect.gen(function* () {
+    if (owner.uid === undefined || owner.gid === undefined) return;
+    const { uid, gid } = owner;
+    yield* integration(() => chown(target, uid, gid)).pipe(Effect.mapError(asRuntimeError));
+    const entries = yield* integration(() => readdir(target, { recursive: true, withFileTypes: true })).pipe(Effect.orElseSucceed(() => []));
+    for (const entry of entries) {
+      yield* integration(() => chown(join(entry.parentPath, entry.name), uid, gid)).pipe(Effect.mapError(asRuntimeError));
+    }
+  });
+
+/**
+ * Restore a managed app's own data from `from` (an `app/` component directory written by `stageRecipeBackup`) into its
+ * stopped Project as one atomic operation: puts each `files/<name>` directory back into `app/` while the Project is
+ * stopped (keeping a rollback copy until the whole restore succeeds), then loads `recipe/` through the recipe's
+ * `restore` phase (starting only the recipe's `database` process when its plan declares one, and stopping it again
+ * before returning). If any step fails, the replaced `files/<name>` directories are rolled back.
+ */
+export const restoreRecipeBackup = (input: {
+  readonly projectDirectory: string;
+  readonly from: string;
+  readonly user?: string;
+  readonly agent?: ZelavisAgentProcessRunner;
+}): Effect.Effect<{ readonly recipe: string; readonly restored: ReadonlyArray<string> }, ZelavisProjectRuntimeError> =>
+  Effect.gen(function* () {
+    const projectDirectory = resolve(input.projectDirectory);
+    const fromDirectory = resolve(input.from);
+    const id = basename(projectDirectory);
+    const layout = recipeLayout(dirname(projectDirectory));
+    const where = layout.paths(id);
+    const packageDirectory = join(where.zelavis, "recipe", "package");
+    const text = yield* integration(() => readFile(join(packageDirectory, "package.json"), "utf8")).pipe(
+      Effect.mapError(() => failure("The Project has no frozen recipe to restore with.")));
+    const identity = yield* evaluate(() => parseJson(text, objectFields<{ name?: unknown; version?: unknown }>({ name: isUnknown, version: isUnknown }))).pipe(
+      Effect.mapError(() => failure("The frozen recipe's package.json is not valid JSON.")));
+    const install = yield* evaluate(() => parseJson(text, packageRecord).zelavis?.project?.install).pipe(
+      Effect.mapError(() => failure("The frozen recipe's package.json is not valid JSON.")));
+    if (install === undefined) return yield* Effect.fail(failure("The frozen recipe declares no zelavis.project.install."));
+    const parsed = yield* evaluate(() => parseRecipeManifest(install)).pipe(Effect.mapError(asRuntimeError));
+    const state = yield* integration(() => readFile(where.state, "utf8")).pipe(
+      Effect.flatMap((stateText) => evaluate(() => parseJson(stateText, stateRecord))),
+      Effect.mapError(() => failure(`Project "${id}" has no recipe state.`)),
+    );
+    if (!state.installed) return yield* Effect.fail(failure(`Project "${id}" is not installed yet, so it cannot be restored into.`));
+
+    const activeController = input.agent ? controllersByAgent.get(input.agent)?.get(id) : undefined;
+    if (activeController && (yield* activeController.running)) {
+      return yield* Effect.fail(failure(`Project "${id}" is running; stop it before restoring its backup.`));
+    }
+    for (const port of parsed.ports.filter((entry) => entry.protocol === "http")) {
+      const portNumber = state.ports[port.name];
+      if (portNumber !== undefined && (yield* loopbackPortAccepts(portNumber))) {
+        return yield* Effect.fail(failure(`Project "${id}" is running; stop it before restoring its backup.`));
+      }
+    }
+
+    const summaryText = yield* integration(() => readFile(join(fromDirectory, "recipe.json"), "utf8")).pipe(
+      Effect.mapError(() => failure("This backup holds no managed application data (app/recipe.json is missing).")));
+    const summary = yield* evaluate(() => parseJson(summaryText, recipeBackupSummaryRecord, "app backup summary")).pipe(Effect.mapError(asRuntimeError));
+    if (typeof identity.name === "string" && summary.recipe !== identity.name && !summary.recipe.startsWith(`${identity.name}@`)) {
+      return yield* Effect.fail(failure(`This backup was made by ${summary.recipe}, not ${identity.name}.`));
+    }
+
+    const directories = parsed.directories ?? [];
+    for (const directory of directories) {
+      const entry = summary.directories.find((item) => item.name === directory.name);
+      if (directory.backup === "files") {
+        if (!entry || entry.captured !== `files/${directory.name}`) {
+          return yield* Effect.fail(failure(`The backup does not hold the Project's "${directory.name}" files.`));
+        }
+        const info = yield* integration(() => stat(join(fromDirectory, "files", directory.name))).pipe(Effect.orElseSucceed(() => undefined));
+        if (!info || !info.isDirectory()) {
+          return yield* Effect.fail(failure(`The backup's "files/${directory.name}" directory is missing.`));
+        }
+      } else if (directory.backup === "recipe") {
+        if (!entry || entry.captured !== "recipe") {
+          return yield* Effect.fail(failure(`The backup does not hold the Project's "${directory.name}" recipe data.`));
+        }
+        const info = yield* integration(() => stat(join(fromDirectory, "recipe"))).pipe(Effect.orElseSucceed(() => undefined));
+        if (!info || !info.isDirectory()) {
+          return yield* Effect.fail(failure("The backup's \"recipe\" directory is missing."));
+        }
+      }
+    }
+
+    const owner = yield* resolveAccount(input.user);
+    const named = layout.namedDirectories(id, state, parsed);
+    const rollbackRoot = join(where.zelavis, `.restore-rollback-${randomBytes(6).toString("hex")}`);
+    yield* integration(() => mkdir(rollbackRoot, { recursive: true, mode: 0o700 })).pipe(Effect.mapError(asRuntimeError));
+    const swapped: Array<{ readonly target: string; readonly backup: string; readonly hadPrevious: boolean }> = [];
+    const restored: string[] = [];
+
+    const rollbackFiles = Effect.gen(function* () {
+      for (const entry of [...swapped].reverse()) {
+        yield* integration(() => rm(entry.target, { recursive: true, force: true })).pipe(Effect.orElseSucceed(() => undefined));
+        if (entry.hadPrevious) {
+          yield* integration(() => rename(entry.backup, entry.target)).pipe(Effect.orElseSucceed(() => undefined));
+        }
+      }
+    });
+
+    yield* Effect.gen(function* () {
+      for (const directory of directories) {
+        if (directory.backup !== "files") continue;
+        const target = named[directory.name];
+        if (target === undefined) continue;
+        const source = join(fromDirectory, "files", directory.name);
+        const staged = `${target}.restoring-${randomBytes(4).toString("hex")}`;
+        const backup = join(rollbackRoot, directory.name);
+        yield* integration(() => mkdir(dirname(target), { recursive: true, mode: 0o700 })).pipe(Effect.mapError(asRuntimeError));
+        yield* integration(() => rm(staged, { recursive: true, force: true })).pipe(Effect.mapError(asRuntimeError));
+        yield* integration(() => cp(source, staged, { recursive: true, verbatimSymlinks: true })).pipe(Effect.mapError(asRuntimeError));
+        yield* chownTree(staged, owner);
+        const hadPrevious = yield* integration(() => stat(target)).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
+        if (hadPrevious) {
+          yield* integration(() => rename(target, backup)).pipe(Effect.mapError(asRuntimeError));
+        }
+        yield* integration(() => rename(staged, target)).pipe(Effect.mapError(asRuntimeError));
+        swapped.push({ target, backup, hadPrevious });
+        restored.push(directory.name);
+      }
+
+      if (directories.some((directory) => directory.backup === "recipe")) {
+        const method = parsed.methods.find((candidate) => candidate.id === state.method && candidate.driver === "js");
+        const software = parsed.software.find((candidate) => candidate.version === state.software);
+        if (!method || method.driver !== "js" || !software) {
+          return yield* Effect.fail(failure("The recipe no longer offers this Project's install method and software version."));
+        }
+        const root = layout.rootOf(id, parsed);
+        const stagedRestore = join(root, "restore");
+        yield* integration(() => rm(stagedRestore, { recursive: true, force: true })).pipe(Effect.mapError(asRuntimeError));
+        yield* integration(() => cp(join(fromDirectory, "recipe"), stagedRestore, { recursive: true, verbatimSymlinks: true })).pipe(Effect.mapError(asRuntimeError));
+        yield* chownTree(stagedRestore, owner);
+
+        yield* Effect.gen(function* () {
+          const modulePath = resolve(packageDirectory, method.entry);
+          const areas = layout.areasOf(id, parsed);
+          const phaseContext = layout.context({ id }, state, parsed, software, method, owner);
+          const allowed = layout.allowedNames(id, state, parsed);
+          const credentials = owner.uid !== undefined && owner.gid !== undefined ? { uid: owner.uid, gid: owner.gid } : {};
+
+          const startResult = yield* runRecipePhase({
+            phase: "start", module: modulePath, root, secretsDirectory: where.secrets,
+            ...(areas.length > 0 ? { areas } : {}),
+            commands: state.commands, context: phaseContext, allowed, timeoutMs: PHASE_TIMEOUT_MS, progress: () => Effect.void,
+            ...credentials,
+          }).pipe(Effect.mapError(asRuntimeError));
+          if (startResult.phase !== "start") return yield* Effect.fail(failure("The start phase returned no process plan."));
+
+          const databaseProcess = startResult.plan.processes.find((process) => process.name === "database");
+          const runRestorePhase = runRecipePhase({
+            phase: "restore", module: modulePath, root, secretsDirectory: where.secrets,
+            ...(areas.length > 0 ? { areas } : {}),
+            commands: state.commands, context: phaseContext, from: { path: "restore" }, allowed,
+            timeoutMs: BACKUP_PHASE_TIMEOUT_MS, progress: () => Effect.void,
+            ...credentials,
+          }).pipe(Effect.mapError(asRuntimeError));
+
+          if (databaseProcess === undefined) {
+            yield* runRestorePhase;
+          } else {
+            yield* integration(() => rm(layout.socketDirectory(state), { recursive: true, force: true })).pipe(Effect.mapError(asRuntimeError));
+            yield* integration(() => mkdir(layout.socketDirectory(state), { recursive: true, mode: 0o700 })).pipe(Effect.mapError(asRuntimeError));
+            if (owner.uid !== undefined && owner.gid !== undefined) {
+              const { uid, gid } = owner;
+              yield* integration(() => chown(layout.socketDirectory(state), uid, gid)).pipe(Effect.mapError(asRuntimeError));
+            }
+            const ownRunner = input.agent === undefined
+              ? createLocalAgentProcessRunner({ stateDirectory: join(dirname(projectDirectory), ".agent-processes") })
+              : undefined;
+            const runner = input.agent ?? ownRunner!;
+            const secretOf = (name: string) =>
+              SECRET_NAME.test(name)
+                ? integration(() => readFile(join(where.secrets, name), "utf8")).pipe(
+                    Effect.mapError(() => new RecipeError({ operation: "restore", message: `The secret "${name}" does not exist.` })))
+                : Effect.fail(new RecipeError({ operation: "restore", message: "A secret name is not valid." }));
+            const host = makeAgentPlanHost({
+              runner, workloadId: id, cwd: () => root, commands: () => state.commands, ports: state.ports,
+              placement: () => undefined as never,
+              baseEnvironment: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, LANG: "C.UTF-8" },
+              resolveSecret: secretOf,
+              onOutput: () => {},
+              onStartFailure: () => {},
+            });
+            const controller = yield* makePlanController.pipe(Effect.provideService(PlanHost, host));
+            const stopDatabase = Effect.gen(function* () {
+              yield* controller.stop.pipe(Effect.orElseSucceed(() => undefined));
+              yield* runRecipePhase({
+                phase: "stop", module: modulePath, root, secretsDirectory: where.secrets,
+                ...(areas.length > 0 ? { areas } : {}),
+                commands: state.commands, context: phaseContext, allowed, timeoutMs: PHASE_TIMEOUT_MS, progress: () => Effect.void,
+                ...credentials,
+              }).pipe(Effect.orElseSucceed(() => undefined));
+              if (ownRunner) yield* integration(() => ownRunner.close()).pipe(Effect.orElseSucceed(() => undefined));
+            });
+            yield* controller.reconcile({ processes: [databaseProcess] }).pipe(
+              Effect.mapError(asRuntimeError),
+              Effect.andThen(runRestorePhase),
+              Effect.ensuring(stopDatabase),
+            );
+          }
+        }).pipe(
+          Effect.ensuring(integration(() => rm(stagedRestore, { recursive: true, force: true })).pipe(Effect.orElseSucceed(() => undefined))),
+        );
+
+        for (const directory of directories) {
+          if (directory.backup === "recipe") restored.push(directory.name);
+        }
+      }
+    }).pipe(
+      Effect.onError(() => rollbackFiles),
+      Effect.ensuring(integration(() => rm(rollbackRoot, { recursive: true, force: true })).pipe(Effect.orElseSucceed(() => undefined))),
+    );
+
+    return { recipe: summary.recipe, restored };
   });
 
 /**

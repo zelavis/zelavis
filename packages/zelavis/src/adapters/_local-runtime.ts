@@ -1951,6 +1951,7 @@ export function createLocalServiceSources(
           recipePackageDirectory: (name: string, version?: string) =>
             present(Effect.gen(function* () {
     return (marketplace?.localPackages.get(name) && (!version || JSON.parse(readFileSync(join(marketplace.localPackages.get(name)!, "package.json"), "utf8")).version === version) ? marketplace.localPackages.get(name) : undefined) ??
+            discovered.find((entry) => entry.manifest?.name === name && (!version || entry.manifest?.version === version))?.packageDir ??
             (input.systemStore
               ? (yield* integrationValue(installedPackageDirectory(input.systemStore, name, version)))
               : undefined) ??

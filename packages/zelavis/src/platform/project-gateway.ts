@@ -523,9 +523,37 @@ export function createProjectForwarder(
         `Project "${options.projectId}" was not found.`,
       ));
     }
-    // A Project placed on another node has no runtime URL here: its Agent verifies a signed request and forwards it.
+    // AProject placed on another node has no runtime URL here: its Agent verifies a signed request and forwards it.
     const remote = yield* integration(() => projects.remoteRoute?.(project.id));
     if (remote) return yield* forwardRemote(project.id, remote, options);
+    const managedRestoreMatch = options.request.method === "POST" && project.recipe.managed
+      ? /^zelavis\/api\/v1\/database\/maintenance\/backup-schedules\/([^/]+)\/runs\/([^/]+)\/restore$/.exec(options.wildcardPath.replace(/^\/+/, ""))
+      : null;
+    if (managedRestoreMatch) {
+      if (!options.permissions.includes("database.restore")) {
+        return { status: 403, body: { error: "Missing required permissions: database.restore." } };
+      }
+      const rawText = yield* integration(() => options.request.clone().text()).pipe(Effect.orElseSucceed(() => ""));
+      const parsedBody = rawText.trim() === ""
+        ? ({} as Record<string, unknown>)
+        : yield* evaluate(() => parseJsonObject(rawText)).pipe(Effect.orElseSucceed(() => ({} as Record<string, unknown>)));
+      const recoveryKey = typeof parsedBody.recoveryKey === "string" ? parsedBody.recoveryKey : undefined;
+      const schedule = decodeURIComponent(managedRestoreMatch[1]!);
+      const runId = decodeURIComponent(managedRestoreMatch[2]!);
+      const restored = yield* Effect.result(integration(() => projects.restoreBackup(project.id, {
+        schedule,
+        runId,
+        ...(recoveryKey === undefined ? {} : { recoveryKey }),
+      })));
+      if (restored._tag === "Failure") {
+        const error = unwrapFailure(restored.failure);
+        if (error instanceof Error && (error.name === "InvalidBackup" || error.name === "ZelavisProjectRuntimeError" || error.name === "ZelavisProjectValidationError")) {
+          return { status: 400, headers: { "cache-control": "no-store" }, body: { error: error.message } };
+        }
+        return yield* Effect.fail(error);
+      }
+      return { status: 200, headers: { "cache-control": "no-store" }, body: restored.success };
+    }
     if (project.runtime.status !== "running" || !project.runtime.url) {
       return {
         status: 409,

@@ -459,6 +459,7 @@ export const PROJECT_DRIVER_MEMBER_ROUTING = {
   prepareData: "descriptor",
   retainedData: "project-id",
   removeRetainedData: "project-id",
+  restoreBackup: "project-id",
   fencePrevious: "placement",
   adopt: "every-driver",
   detach: "every-driver",
@@ -632,6 +633,11 @@ export function createDeploymentBackendProjectRuntime(options: {
     removeRetainedData: Effect.fn("BackendProjects.removeRetainedData")(function* (id: string, name: string) {
       const remove = effectOperations(yield* forProjectId(id)).removeRetainedData;
       if (remove) yield* remove(id, name);
+    }),
+    restoreBackup: Effect.fn("BackendProjects.restoreBackup")(function* (id: string, input: Parameters<NonNullable<ZelavisProjectRuntimeDriver["restoreBackup"]>>[1]) {
+      const restore = effectOperations(yield* forProjectId(id)).restoreBackup;
+      if (!restore) return yield* Effect.fail(new ZelavisProjectRuntimeError("This backend cannot restore a managed app's backup."));
+      return yield* restore(id, input);
     }),
     commitUpgrade: Effect.fn("BackendProjects.commitUpgrade")(function* (id: string) {
       const commit = effectOperations(yield* forProjectId(id)).commitUpgrade;

@@ -216,6 +216,8 @@ export interface RecipeDefinition {
   readonly upgrade?: (context: RecipeContext, previous: RecipeContext["software"])
     => Effect.Effect<void, RecipeError, RecipeHost>;
   readonly backup?: Phase<{ readonly path: string }>;
+  readonly restore?: (context: RecipeContext, from: { readonly path: string })
+    => Effect.Effect<void, RecipeError, RecipeHost>;
   readonly remove?: Phase<void>;
 }
 

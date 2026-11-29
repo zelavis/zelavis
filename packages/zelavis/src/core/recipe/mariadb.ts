@@ -170,6 +170,41 @@ export const dumpMariaDb = (host: RecipeHostApi, context: RecipeContext, spec: M
 });
 
 /**
+ * Loads a logical dump written by `dumpMariaDb` back into the application's database, for the recipe's `restore`
+ * phase: run by the client of the same build that runs the database (`mariadb`, or the container image's own),
+ * reading `database.sql` from `from` (relative to the recipe's root) with the application's own credentials in
+ * the environment.
+ */
+export const restoreMariaDb = (host: RecipeHostApi, context: RecipeContext, spec: MariaDbSpec, from: string) => Effect.gen(function* () {
+  if (!/^[a-z][a-z0-9-]{0,63}$/.test(from)) return yield* Effect.fail(refuse("restore", "A dump is read from a plain directory name below the recipe's root."));
+  if (!(yield* host.files.exists(`${from}/database.sql`))) {
+    return yield* Effect.fail(refuse("restore", `No database dump was found at ${from}/database.sql.`));
+  }
+  const { root } = context.directories;
+  const options = ["--default-character-set=utf8mb4", `--user=${spec.user}`, "--protocol=TCP", "--host=127.0.0.1"];
+  const image = databaseContainer(context);
+  const failed = (step: string, result: { readonly stdout: string; readonly stderr: string }) =>
+    Effect.fail(refuse("restore", `${step}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`));
+  if (image !== undefined) {
+    const inside = "/tmp/zelavis-restore.sql";
+    const copied = yield* host.run({ command: "docker", timeoutMs: DUMP_TIMEOUT_MS, args: ["cp", `${root}/${from}/database.sql`, `${containerName(context)}:${inside}`] });
+    if (copied.code !== 0) return yield* failed("The database dump could not be copied into its container", copied);
+    const restored = yield* host.run({
+      command: "docker", timeoutMs: DUMP_TIMEOUT_MS, env: { MYSQL_PWD: { secret: "db-password" } },
+      args: ["exec", "--env", "MYSQL_PWD", containerName(context), "mariadb", ...options, "--port=3306", `--database=${spec.name}`, `--execute=source ${inside}`],
+    });
+    yield* host.run({ command: "docker", timeoutMs: 60_000, args: ["exec", containerName(context), "rm", "-f", inside] });
+    if (restored.code !== 0) return yield* failed("The database could not be restored", restored);
+    return;
+  }
+  const restored = yield* host.run({
+    command: "mariadb", timeoutMs: DUMP_TIMEOUT_MS, env: { MYSQL_PWD: { secret: "db-password" } },
+    args: [...options, `--port=${context.ports.db}`, `--database=${spec.name}`, `--execute=source ${root}/${from}/database.sql`],
+  });
+  if (restored.code !== 0) return yield* failed("The database could not be restored", restored);
+});
+
+/**
  * After the Project's processes have been stopped (a stop, or its removal): a container whose client was
  * killed before it could stop it (a stop during the image's first initialization) is removed here, so the
  * name, the port and the data directory are free. Nothing to do for the method that runs the program itself.

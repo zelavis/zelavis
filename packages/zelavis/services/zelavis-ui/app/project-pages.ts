@@ -20,6 +20,7 @@ import { contentScreen } from "./content-pages.ts";
 import { tenantsScreen } from "./tenants-pages.ts";
 import { crossTenantIndexesScreen } from "./cross-tenant-indexes-page.ts";
 import { databaseImagesScreen } from "./database-images-page.ts";
+import { backupSchedulesPanel } from "./backup-schedules-panel.ts";
 import { shardsScreen } from "./shards-page.ts";
 import { registrationSettingsCard } from "./registration-settings.ts";
 import { activeProjectDomainUrl, projectDomainsScreen, readProjectDomains } from "./project-domains-page.ts";
@@ -77,7 +78,7 @@ export const projectPagesScreen = Effect.fn("ui.projectPages")(function*(context
   if (section === "agents") return empty("No agents connected", "The dashboard shell is ready for the agent service boundary.");
   if (section === "frontend") return empty("No frontend selected", "This Project serves a placeholder to visitors. A frontend can be a static site or an application that brings its own server.");
   if (section === "backend") return scoped ? backendScreen(context, base, scoped, hosted !== undefined) : notRunning();
-  if (hosted && MANAGED_SECTIONS[section]) return yield* managedScreen(context, project, section, hosted);
+  if (hosted && MANAGED_SECTIONS[section]) return yield* managedScreen(context, project, section, hosted, scoped);
   if (!scoped) return notRunning();
   context.projectNavigation(project, scoped);
   if (section === "users") return yield* usersScreen(context, scoped);
@@ -374,10 +375,28 @@ const settingsScreen = Effect.fn("ui.projectSettings")(function*(context: Screen
     resourceNotice("Global settings moved", "Appearance, runtime services, root path, and server-wide preferences are available from the footer dropdown."));
 });
 
-const managedScreen = Effect.fn("ui.managedSection")(function*(context: ScreenContext, project: Project, section: string, hosted: Record<string, unknown>) {
+const managedBackupsScreen = Effect.fn("ui.managedBackups")(function*(context: ScreenContext, project: Project, scoped: Config | undefined) {
+  if (!scoped) return notRunning();
+  const act = (effect: Effect.Effect<unknown, unknown>, done: (result: unknown) => string) =>
+    context.run(effect as Effect.Effect<unknown, never>, result => { setFlash(done(result)); context.refresh(); });
+  const offsite = yield* backupSchedulesPanel(
+    `${scoped.api.basePath}/database/maintenance/backup-schedules`,
+    `${scoped.api.basePath}/database/maintenance/backup-runs`,
+    act,
+    { managedApp: project.name },
+  );
+  return page(
+    flashNotice("Backups updated"),
+    resourceNotice("Application backups", "Each run captures the application's files and its recipe database dump while the app keeps serving, packed and encrypted with the schedule's own key (AES-256-GCM). Restoring a run stops the app, puts its files back, loads its database dump through the recipe, and starts the app again."),
+    ...offsite,
+  );
+});
+
+const managedScreen = Effect.fn("ui.managedSection")(function*(context: ScreenContext, project: Project, section: string, hosted: Record<string, unknown>, scoped: Config | undefined) {
   const [title, detail] = MANAGED_SECTIONS[section];
   if (section === "setup") return yield* setupScreen(context, project);
   if (section === "updates") return yield* managedUpdatesScreen(context, project);
+  if (section === "backups") return yield* managedBackupsScreen(context, project, scoped);
   const site = siteUrl(project as unknown as Record<string, unknown>, context.url);
   const admin = typeof hosted.adminPath === "string" && section === "admin" && site
     ? [node("a", { class: "primary", href: `${site.replace(/\/$/, "")}${hosted.adminPath}`, target: "_blank", rel: "noreferrer" }, `Open ${label(hosted.adminTitle, "App Admin")}`)]
