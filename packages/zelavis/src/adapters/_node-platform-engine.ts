@@ -26,7 +26,7 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
     return { dataDirectory: resolve(configuration.dataDirectory), host: configuration.host,
       servicesDirectory: typeof configuration.servicesDirectory === "string" ? resolve(configuration.servicesDirectory) : undefined,
       custody: configuration.custody as { ownerSession: string; endpoint: string; token: string; preserveOnShutdown: boolean } | undefined,
-      installation: configuration.installation as { prefix: string; instance: string; edge: boolean } | undefined,
+      installation: configuration.installation as { prefix: string; instance: string; edge: boolean; configDirectory?: string } | undefined,
       enrollmentEndpoint: configuration.enrollmentEndpoint as { url: string; fingerprint: string } | undefined };
   });
   const frontend = yield* integration(() => resolveBundledFrontend({ bundledDirectory: name => {

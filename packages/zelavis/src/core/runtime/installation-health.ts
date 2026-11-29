@@ -132,6 +132,16 @@ export const inspectZelavisInstallationProgram = Effect.fn("Installation.inspect
     const badOwner = permissions?.expectedUid !== undefined && permissions.uid !== permissions.expectedUid;
     return { status: !permissions || badOwner || owner.active && owner.installationRoot !== paths.prefix ? "error" : "ok", detail: `${paths.dataDirectory}: ${permissions ? `uid ${permissions.uid}, expected ${permissions.expectedUid ?? "unknown"}` : "absent"}; ${owner.active ? `owned by PID ${owner.pid} (${owner.installationRoot ?? "unidentified installation"})` : "no live Platform owner"}.` };
   })));
+  (yield* check("master-secret", () => Effect.gen(function* () {
+    const keyPath = `${paths.configDirectory}/master.key`;
+    const present = yield* integration(() => host.exists(keyPath));
+    if (!present) {
+      return { status: "warning", detail: `${keyPath}: absent (will be created on install/start, or provided by ZELAVIS_MASTER_SECRET).` };
+    }
+    const permissions = yield* integration(() => host.dataOwner(keyPath, receipt?.mode === "system" ? scope.account : undefined));
+    const badOwner = permissions?.expectedUid !== undefined && permissions.uid !== permissions.expectedUid;
+    return { status: badOwner ? "error" : "ok", detail: `${keyPath}: present outside data directory${permissions ? ` (uid ${permissions.uid}, expected ${permissions.expectedUid ?? "unknown"})` : ""}; secret contents not inspected.` };
+  })));
   const port = receipt?.port ?? 3000;
   (yield* check(`port:${port}`, () => Effect.gen(function* () {
     const available = (yield* integration(() => host.portAvailable(port)));

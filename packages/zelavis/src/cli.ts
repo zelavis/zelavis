@@ -10,6 +10,7 @@ import { resolveCliDataDirectory } from "./cli/data-directory.js";
 import { describeInstallation } from "./cli/installation.js";
 import { runCli, type ZelavisCliServeOptions } from "./cli/index.js";
 import { runInstallationDoctor } from "./cli/install/doctor.js";
+import { runMasterSecretCommand } from "./cli/master-secret.js";
 import { runReleaseInstall } from "./cli/install/index.js";
 import { createNodeInstallationUninstaller } from "./adapters/node.js";
 import { shutdownOnSignals } from "./runtimes/node.js";
@@ -92,7 +93,7 @@ const serveFor = (installationPath: string | undefined) => (options: ZelavisCliS
       authorizedInitial: true,
       configuration: { servicesDirectory: options.servicesDirectory,
         ...(options.enrollment ? { enrollment: options.enrollment } : {}),
-        ...(installed ? { installation: { prefix: installed.prefix, instance: installed.instance, edge: installed.edge } } : {}) },
+        ...(installed ? { installation: { prefix: installed.prefix, instance: installed.instance, edge: installed.edge, configDirectory: installed.configDirectory } } : {}) },
       ...(catalog ? { select: catalog.select, versions: catalog.list() } : {}),
       resolve: (selected, configuration, selectedEnvironment) => catalog ? catalog.resolve(selected, "platform", configuration, selectedEnvironment) : evaluate(() => {
         if (selected.version !== initial.version || selected.digest !== initial.digest) throw new Error("Checkout execution cannot select another installed engine.");
@@ -128,6 +129,7 @@ const main = Effect.gen(function* () {
         if (!installationPath) return yield* new IntegrationFailure(new Error("The running CLI path could not be resolved."));
         yield* integration(() => runInstallationDoctor(args, installationPath));
       })),
+      masterSecret: runMasterSecretCommand,
       createInstallationUninstaller({ dataDirectory, instance }) {
         if (!installationPath) {
           throw new Error("The running Zelavis installation path could not be resolved.");

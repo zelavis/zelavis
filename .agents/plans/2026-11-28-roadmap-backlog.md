@@ -115,7 +115,7 @@ All items in this backlog follow `AGENTS.md`, `.agents/references/tigerstyle-typ
 
 ## Progress
 
-- [ ] 1. Master-secret custody (zero-config OS custody, no silent regeneration, recovery file, rotation)
+- [x] 1. Master-secret custody (zero-config OS custody, no silent regeneration, recovery file, rotation)
 - [ ] 2. Enforcing isolation backends (hardened native, Docker/OCI, Firecracker/microVM)
 - [ ] 3. Plugin & extension isolation (worker isolates, sandboxed HTML, bounded SDK discovery & streaming reads)
 - [ ] 4. Local owner recovery CLI

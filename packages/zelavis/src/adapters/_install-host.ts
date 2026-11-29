@@ -271,6 +271,15 @@ export function createNodeInstallHost(options: { invokingPath?: string } = {}): 
           );
           return created ? `First-run bootstrap token: ${token}\nEnter it in the dashboard setup wizard or run: zelavis setup` : undefined;
         }
+        case "master-secret": {
+          if (yield* integration(() => host.exists(action.path))) return undefined;
+          const secret = randomBytes(32).toString("hex");
+          const created = yield* integration(() => writeFile(action.path, `${secret}\n`, { mode: 0o600, flag: "wx" }).then(() => true)).pipe(
+            Effect.catch((failure) => codeOf(failure) === "EEXIST" ? Effect.succeed(false) : Effect.fail(failure)),
+          );
+          if (created) yield* integration(() => chmod(action.path, 0o600));
+          return undefined;
+        }
         case "agent-environment": {
           const content = (yield* integration(() => host.read(action.path))) ?? "";
           const variable = action.variable ?? "ZELAVIS_AGENT_ENDPOINT";

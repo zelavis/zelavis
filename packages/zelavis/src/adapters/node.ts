@@ -7,7 +7,8 @@ import { databaseComponent, directoryComponent, sqliteFileComponent, type Backup
 import { InvalidBackup } from "../db/errors.js";
 import { systemStoreComponent } from "../platform/platform-backups.js";
 import { join, resolve } from "node:path";
-import { loadPlatformMasterSecret } from "../platform/master-secret.js";
+import { attachMasterSecretProvider, loadPlatformMasterSecret, type MasterSecretProvider } from "../platform/master-secret.js";
+import { createNodeMasterSecretProvider } from "./_node-master-secret.js";
 import { createZelavisEdgePreviews } from "../edge/previews.js";
 import { createAuthoritativeDnsTxtResolver } from "./_node-authoritative-dns.js";
 export { namecheapRegistrar, createNamecheapRegistrar } from "./_registrar-namecheap.js";
@@ -220,7 +221,9 @@ export interface NodeAdapterOptions {
   /** Fixed local HTTP listener used by the operator's external TLS terminator. */
   externalProjectDomainTarget?: string;
   /** Installer-selected host authority, never inferred from an HTTP request. */
-  installation?: { prefix: string; instance: string; edge: boolean };
+  installation?: { prefix: string; instance: string; edge: boolean; configDirectory?: string };
+  /** Override the OS-native master-secret custody provider (defaults to zero-config OS custody). */
+  masterSecretProvider?: MasterSecretProvider;
   /** Where machines enroll and the pin to use; published for operators when the host serves one. */
   enrollmentEndpoint?: { url: string; fingerprint: string };
   /**
@@ -313,7 +316,16 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
         options.systemStore === false
           ? undefined
           : createLocalSqliteSystemStore({ filename: systemStoreFilename });
-      if (systemStore) stores.add(systemStore);
+      if (systemStore) {
+        stores.add(systemStore);
+        attachMasterSecretProvider(
+          systemStore,
+          options.masterSecretProvider ?? createNodeMasterSecretProvider({
+            dataDirectory,
+            ...(options.installation?.configDirectory ? { configDirectory: options.installation.configDirectory } : {}),
+          }),
+        );
+      }
 
       // One Platform backups host captures the System Store, private Auth data and services database.
       // The identity database (Platform users' Auth data) is separate from the System Store and from every Project's

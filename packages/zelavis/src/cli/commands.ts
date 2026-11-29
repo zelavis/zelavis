@@ -80,6 +80,7 @@ export interface ZelavisCliRuntime {
   serve(options: ZelavisCliServeOptions): Promise<void>;
   install?(args: readonly string[]): Promise<void>;
   doctor?(args: readonly string[]): Promise<void>;
+  masterSecret?(args: readonly string[]): Promise<void>;
   createInstallationUninstaller?(options: {
     instance?: string;
     dataDirectory?: string;
@@ -768,6 +769,11 @@ const runCliProgram = Effect.fn("CLI.dispatch")(function* (
       }
       if (!options.runtime?.doctor) return yield* new IntegrationFailure(new Error("Doctor requires the local host adapter."));
       (yield* integration(() => options.runtime!.doctor!(args.slice(1))));
+      return;
+    }
+    if (args[0] === "master-secret") {
+      if (!options.runtime?.masterSecret) return yield* new IntegrationFailure(new Error("Master-secret custody commands require the local host adapter."));
+      (yield* integration(() => options.runtime!.masterSecret!(args.slice(1))));
       return;
     }
     if (args[0] === "install") {

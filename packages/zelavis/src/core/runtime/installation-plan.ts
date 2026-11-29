@@ -14,6 +14,7 @@ export type ZelavisInstallAction =
   | { readonly kind: "link"; readonly target: string; readonly path: string; readonly atomic?: boolean }
   | { readonly kind: "write"; readonly path: string; readonly content: string; readonly mode: number; readonly ifAbsent?: boolean; readonly atomic?: boolean }
   | { readonly kind: "bootstrap"; readonly path: string; readonly dataDirectory?: string; readonly public?: boolean }
+  | { readonly kind: "master-secret"; readonly path: string }
   | { readonly kind: "agent-environment"; readonly path: string; readonly endpoint: string; readonly variable?: "ZELAVIS_HOST_OPERATIONS_ENDPOINT" }
   | { readonly kind: "command"; readonly command: string; readonly args: readonly string[]; readonly ignoreFailure?: boolean }
   | { readonly kind: "remove"; readonly path: string; readonly recursive?: boolean }
@@ -416,6 +417,8 @@ export const planZelavisReleaseInstallProgram = Effect.fn("Installation.planZela
     }
     addStep(steps, "config-directory", "Create configuration directory", { kind: "mkdir", path: paths.configDirectory, mode: 0o755 });
     addStep(steps, "bootstrap", "Generate first-owner token only when the environment file is absent (0600)", { kind: "bootstrap", path: `${paths.configDirectory}/zelavis.env` });
+    addStep(steps, "master-secret", "Generate Platform master secret outside the data directory when absent (0600)", { kind: "master-secret", path: `${paths.configDirectory}/master.key` });
+    command("master-secret-owner", "Grant the Platform service account ownership of the master secret", "chown", [`${scope.account}:${scope.account}`, `${paths.configDirectory}/master.key`]);
     addStep(steps, "host-agent-environment", "Configure the separate privileged operation broker", { kind: "agent-environment", path: `${paths.configDirectory}/zelavis.env`, endpoint: `${scope.directory}/host-agent/agent`, variable: "ZELAVIS_HOST_OPERATIONS_ENDPOINT" });
     {
       // Do not expose the existing first-owner token in a plan or dry-run.
@@ -443,6 +446,7 @@ export const planZelavisReleaseInstallProgram = Effect.fn("Installation.planZela
   if (input.user) {
     addStep(steps, "config-directory", "Create private user configuration", { kind: "mkdir", path: paths.configDirectory, mode: 0o700 });
     addStep(steps, "bootstrap", "Generate first-owner token and record user data location (0600)", { kind: "bootstrap", path: `${paths.configDirectory}/zelavis.env`, dataDirectory: paths.dataDirectory, public: input.public });
+    addStep(steps, "master-secret", "Generate Platform master secret outside the data directory when absent (0600)", { kind: "master-secret", path: `${paths.configDirectory}/master.key` });
   }
   if (!input.system) recordOwnership("receipt");
   const runtime = { schemaVersion: 1, version, instance: scope.instance, prefix: paths.prefix, dataDirectory: paths.dataDirectory, configDirectory: paths.configDirectory, port, host: input.public ? "0.0.0.0" : "127.0.0.1", edge: input.system && !scope.named };
