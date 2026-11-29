@@ -121,7 +121,7 @@ All items in this backlog follow `AGENTS.md`, `.agents/references/tigerstyle-typ
 - [x] 4. Local owner recovery CLI
 - [ ] 5. Real-cloud Alchemy qualification (Hetzner) & automatic scale-in
 - [ ] 6. Follower failover, remote shard movement & partition drills
-- [ ] 7. Workloads phase 2 (jobs, durable schedules, idempotent webhooks, due index)
+- [x] 7. Workloads phase 2 (jobs, durable schedules, idempotent webhooks, due index)
 - [x] 8. One-step managed app backup restore
 - [ ] 9. Linux cgroup & systemd qualification
 - [ ] 10. Operational metrics & alerting

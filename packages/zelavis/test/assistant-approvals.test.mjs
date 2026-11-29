@@ -27,6 +27,7 @@ function setup({ withApprovals = true, failStop = false } = {}) {
     start: async (id) => { calls.push(["start", id]); },
     stop: async (id) => { calls.push(["stop", id]); if (failStop) throw new Error("driver refused"); },
     restart: async (id) => { calls.push(["restart", id]); },
+    upgrade: async (id) => { calls.push(["upgrade", id]); },
     remove: async (id) => { calls.push(["remove", id]); return true; },
   };
   const store = createMemorySystemStore();
@@ -261,4 +262,20 @@ test("requests of one thread are not visible to, or decidable from, another", as
   assert.equal((await approvals.listForThread("thread-b")).length, 0);
   assert.equal(await approvals.get("thread-b", approval.id), undefined);
   assert.equal((await approvals.listForThread("thread-a")).length, 1);
+});
+
+test("upgrade_project requires approval and runs upgrade when approved", async () => {
+  const { box, calls } = setup();
+  const asked = await request(box, operator, "upgrade_project", "p1", "t1");
+  assert.equal(asked.ok, false);
+  assert.equal(asked.refusal.code, "approval_required");
+  assert.equal(asked.refusal.approval.label, "Upgrade Project p1");
+  assert.deepEqual(calls, []);
+  const decided = await box.resolveApproval(operator, {
+    approvalId: asked.refusal.approval.id,
+    threadId: "t1",
+    decision: "approve",
+  });
+  assert.equal(decided.ok, true);
+  assert.deepEqual(calls, [["upgrade", "p1"]]);
 });

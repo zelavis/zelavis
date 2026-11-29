@@ -30,6 +30,8 @@ import {
   type AssistantApprovalStore,
 } from "./assistant-approvals.js";
 import { redactSecrets, redactText } from "./assistant-redaction.js";
+import { isPlatformLogLevel, type PlatformLog, type PlatformLogLevel } from "./core/runtime/platform-log.js";
+import type { ZelavisDiagnosticsControl } from "./diagnostics.js";
 import type { ZelavisProjectManager } from "./project.js";
 import type { ZelavisSystemStore } from "./system-store.js";
 
@@ -826,7 +828,277 @@ export function createProjectDatabaseTools(
     })),
     describe: ({ projectId, collection }) => `Reading ${collection} in ${projectId}`,
   };
-  return [listCollections, readCollection];
+
+  const collectionSchema: AssistantTool<{
+    projectId: string; collection: string;
+  }> = {
+    name: "collection_schema",
+    description: "Read the schema versions and field definitions of one collection (table) in a Project's database.",
+    parameters: {
+      type: "object",
+      properties: {
+        projectId: { type: "string" },
+        collection: { type: "string" },
+      },
+      required: ["projectId", "collection"],
+      additionalProperties: false,
+    },
+    advertisedPermissions: ["project.view"],
+    access: (args) => {
+      const { projectId } = readProjectId(args, ["collection"]);
+      const input = args as { collection?: unknown };
+      const parsed = {
+        projectId,
+        collection: readName(input.collection, "collection"),
+      };
+      return { ...viewOf(projectId), parsed };
+    },
+    execute: ({ projectId, collection }, { principal }) => present(Effect.gen(function* () {
+      const body = (yield* integrationValue(readFromProject(reader, {
+        projectId, principal, method: "GET",
+        path: `zelavis/api/v1/database/schemas/${encodeURIComponent(collection)}`,
+        query: new URLSearchParams({ tenantId: APP_TENANT }),
+      })));
+      const schemas = Array.isArray(body?.schemas) ? body.schemas : [];
+      return { collection, schemas };
+    })),
+    describe: ({ projectId, collection }) => `Reading schema of ${collection} in ${projectId}`,
+  };
+
+  const searchCollection: AssistantTool<{
+    projectId: string; collection: string; search: string; limit: number;
+  }> = {
+    name: "search_collection",
+    description: `Full-text search up to ${MAX_ROWS} records in one collection (table) in a Project's database.`,
+    parameters: {
+      type: "object",
+      properties: {
+        projectId: { type: "string" },
+        collection: { type: "string" },
+        search: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: MAX_ROWS },
+      },
+      required: ["projectId", "collection", "search"],
+      additionalProperties: false,
+    },
+    advertisedPermissions: ["project.view"],
+    access: (args) => {
+      const { projectId } = readProjectId(args, ["collection", "search", "limit"]);
+      const input = args as { collection?: unknown; search?: unknown; limit?: unknown };
+      if (typeof input.search !== "string" || !input.search.trim() || input.search.length > 256) {
+        throw new AssistantToolArgumentError("search must be a non-empty string of at most 256 characters.");
+      }
+      const limit = input.limit === undefined ? 10 : input.limit;
+      if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > MAX_ROWS) {
+        throw new AssistantToolArgumentError(`limit must be an integer from 1 to ${MAX_ROWS}.`);
+      }
+      const parsed = {
+        projectId,
+        collection: readName(input.collection, "collection"),
+        search: input.search.trim(),
+        limit: limit as number,
+      };
+      return { ...viewOf(projectId), parsed };
+    },
+    execute: ({ projectId, collection, search, limit }, { principal }) => present(Effect.gen(function* () {
+      const body = (yield* integrationValue(readFromProject(reader, {
+        projectId, principal, method: "POST",
+        path: `zelavis/api/v1/database/documents/${encodeURIComponent(collection)}/query`,
+        body: { tenantId: APP_TENANT, search, limit },
+      })));
+      const documents = Array.isArray(body?.documents) ? body.documents : [];
+      return {
+        collection,
+        search,
+        records: documents.slice(0, limit).map((d: { id?: unknown; data?: unknown }) => ({
+          id: d.id, data: d.data,
+        })),
+      };
+    })),
+    describe: ({ projectId, collection }) => `Searching ${collection} in ${projectId}`,
+  };
+
+  const listTimeSeries: AssistantTool<{ projectId: string }> = {
+    name: "list_time_series",
+    description: "List the time series in a Project's database.",
+    parameters: {
+      type: "object",
+      properties: { projectId: { type: "string" } },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+    advertisedPermissions: ["project.view"],
+    access: (args) => {
+      const parsed = readProjectId(args);
+      return { ...viewOf(parsed.projectId), parsed };
+    },
+    execute: ({ projectId }, { principal }) => present(Effect.gen(function* () {
+      const body = (yield* integrationValue(readFromProject(reader, {
+        projectId, principal, method: "GET",
+        path: "zelavis/api/v1/database/timeseries/series",
+        query: new URLSearchParams({ tenantId: APP_TENANT }),
+      })));
+      const series = Array.isArray(body?.series) ? body.series : [];
+      return {
+        series: series.slice(0, MAX_COLLECTIONS),
+        ...(series.length > MAX_COLLECTIONS ? { truncated: true } : {}),
+      };
+    })),
+    describe: ({ projectId }) => `Listing time series in ${projectId}`,
+  };
+
+  const readTimeSeries: AssistantTool<{
+    projectId: string; series: string; start?: number; end?: number; limit: number;
+  }> = {
+    name: "read_time_series",
+    description: `Read up to ${MAX_ROWS} points from one time series in a Project's database.`,
+    parameters: {
+      type: "object",
+      properties: {
+        projectId: { type: "string" },
+        series: { type: "string" },
+        start: { type: "number" },
+        end: { type: "number" },
+        limit: { type: "integer", minimum: 1, maximum: MAX_ROWS },
+      },
+      required: ["projectId", "series"],
+      additionalProperties: false,
+    },
+    advertisedPermissions: ["project.view"],
+    access: (args) => {
+      const { projectId } = readProjectId(args, ["series", "start", "end", "limit"]);
+      const input = args as { series?: unknown; start?: unknown; end?: unknown; limit?: unknown };
+      const limit = input.limit === undefined ? 10 : input.limit;
+      if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > MAX_ROWS) {
+        throw new AssistantToolArgumentError(`limit must be an integer from 1 to ${MAX_ROWS}.`);
+      }
+      if (input.start !== undefined && (typeof input.start !== "number" || !Number.isFinite(input.start))) {
+        throw new AssistantToolArgumentError("start must be a finite timestamp in milliseconds.");
+      }
+      if (input.end !== undefined && (typeof input.end !== "number" || !Number.isFinite(input.end))) {
+        throw new AssistantToolArgumentError("end must be a finite timestamp in milliseconds.");
+      }
+      const parsed = {
+        projectId,
+        series: readName(input.series, "series"),
+        ...(input.start !== undefined ? { start: input.start } : {}),
+        ...(input.end !== undefined ? { end: input.end } : {}),
+        limit: limit as number,
+      };
+      return { ...viewOf(projectId), parsed };
+    },
+    execute: ({ projectId, series, start, end, limit }, { principal }) => present(Effect.gen(function* () {
+      const body = (yield* integrationValue(readFromProject(reader, {
+        projectId, principal, method: "POST",
+        path: `zelavis/api/v1/database/timeseries/${encodeURIComponent(series)}/range`,
+        body: {
+          tenantId: APP_TENANT,
+          ...(start !== undefined ? { start } : {}),
+          ...(end !== undefined ? { end } : {}),
+          limit,
+          order: "desc",
+        },
+      })));
+      const points = Array.isArray(body?.points) ? body.points : [];
+      return { series, points: points.slice(0, limit) };
+    })),
+    describe: ({ projectId, series }) => `Reading time series ${series} in ${projectId}`,
+  };
+
+  return [listCollections, readCollection, collectionSchema, searchCollection, listTimeSeries, readTimeSeries];
+}
+
+const MAX_SERVER_LOG_ENTRIES = 50;
+
+/**
+ * Read-only server-level tools for inspecting Platform logs and running
+ * processes. Each tool carries the same system-scoped permission requirement
+ * as its `/runtime/*` HTTP endpoint.
+ */
+export function createServerReadTools(options: {
+  readonly platformLog?: () => PlatformLog | undefined;
+  readonly diagnostics?: () => ZelavisDiagnosticsControl | undefined;
+}): readonly AssistantTool<any>[] {
+  const serverLogs: AssistantTool<{
+    level?: PlatformLogLevel;
+    source?: string;
+    correlationId?: string;
+    limit: number;
+  }> = {
+    name: "server_logs",
+    description: `Read up to ${MAX_SERVER_LOG_ENTRIES} recent entries from the Platform's server log, optionally filtered by level, source or error reference.`,
+    systemWide: true,
+    parameters: {
+      type: "object",
+      properties: {
+        level: { type: "string", enum: ["debug", "info", "warn", "error"] },
+        source: { type: "string" },
+        correlationId: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: MAX_SERVER_LOG_ENTRIES },
+      },
+      additionalProperties: false,
+    },
+    advertisedPermissions: ["server.logs.read"],
+    access: (args) => {
+      const input = readObject(args);
+      requireOnly(input, ["level", "source", "correlationId", "limit"]);
+      if (input.level !== undefined && !isPlatformLogLevel(input.level)) {
+        throw new AssistantToolArgumentError("level must be debug, info, warn or error.");
+      }
+      if (input.source !== undefined && (typeof input.source !== "string" || !input.source.trim() || input.source.length > 120)) {
+        throw new AssistantToolArgumentError("source must be a non-empty string of at most 120 characters.");
+      }
+      if (input.correlationId !== undefined && (typeof input.correlationId !== "string" || !/^[0-9a-f]{1,64}$/.test(input.correlationId))) {
+        throw new AssistantToolArgumentError("correlationId must be hexadecimal.");
+      }
+      const limit = input.limit === undefined ? 20 : input.limit;
+      if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > MAX_SERVER_LOG_ENTRIES) {
+        throw new AssistantToolArgumentError(`limit must be an integer from 1 to ${MAX_SERVER_LOG_ENTRIES}.`);
+      }
+      return {
+        permissions: ["server.logs.read"],
+        scope: { type: "system" },
+        parsed: {
+          ...(input.level !== undefined ? { level: input.level } : {}),
+          ...(input.source !== undefined ? { source: input.source.trim() } : {}),
+          ...(input.correlationId !== undefined ? { correlationId: input.correlationId } : {}),
+          limit: limit as number,
+        },
+      };
+    },
+    execute: (query) => present(Effect.gen(function* () {
+      const log = options.platformLog?.();
+      if (!log) throw new Error("This runtime keeps no server log.");
+      return log.read(query);
+    })),
+    describe: ({ correlationId, level }) =>
+      correlationId ? `Reading server log for reference ${correlationId}` : level ? `Reading ${level} server logs` : "Reading server logs",
+  };
+
+  const serverProcesses: AssistantTool<Record<string, never>> = {
+    name: "server_processes",
+    description: "List the Platform's running Zelavis processes and any duplicate command diagnostics.",
+    systemWide: true,
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    advertisedPermissions: ["server.debug.read"],
+    access: (args) => {
+      const input = readObject(args);
+      requireOnly(input, []);
+      return {
+        permissions: ["server.debug.read"],
+        scope: { type: "system" },
+        parsed: {},
+      };
+    },
+    execute: () => present(Effect.gen(function* () {
+      const diag = options.diagnostics?.();
+      if (!diag) throw new Error("Process diagnostics are unavailable on this installation.");
+      return yield* integrationValue(diag.processes());
+    })),
+    describe: () => "Reading server processes",
+  };
+
+  return [serverLogs, serverProcesses];
 }
 
 /**
@@ -906,6 +1178,13 @@ export function createProjectLifecycleTools(
       permission: "project.runtime.manage",
       verb: "Restart",
       run: (id) => manager().restart(id),
+    }),
+    lifecycle({
+      name: "upgrade_project",
+      description: "Ask to upgrade a Project to its current recipe and engine version. A person must approve it.",
+      permission: "project.runtime.manage",
+      verb: "Upgrade",
+      run: (id) => manager().upgrade(id),
     }),
     lifecycle({
       name: "delete_project",

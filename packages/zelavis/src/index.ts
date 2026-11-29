@@ -131,6 +131,7 @@ import {
   createProjectDatabaseTools,
   createProjectLifecycleTools,
   createProjectReadTools,
+  createServerReadTools,
 } from "./assistant-tools.js";
 import { createAssistantApprovalStore } from "./assistant-approvals.js";
 import { createAssistantTurnLimiter } from "./assistant-limits.js";
@@ -4505,6 +4506,8 @@ function resolvePlatformEndpointGroup(
   projectDomains?: ProjectDomainController,
   edgeDns?: EdgeDnsController,
   registrar?: RegistrarController,
+  platformLog?: PlatformLog,
+  diagnostics?: ZelavisDiagnosticsControl,
 ): Promise<ZelavisEndpointGroup<any>> {
   return present(Effect.gen(function* () {
   // The Assistant reaches a Project through the same forwarder as the Gateway,
@@ -4525,6 +4528,10 @@ function resolvePlatformEndpointGroup(
         tools: [
           ...createProjectReadTools(() => projects),
           createPlatformStatusTool(() => projects),
+          ...createServerReadTools({
+            platformLog: () => platformLog,
+            diagnostics: () => diagnostics,
+          }),
           ...createProjectDatabaseTools(assistantProjectReader),
           ...createProjectLifecycleTools(() => projects),
         ],
@@ -7774,6 +7781,8 @@ export function zelavis(
             projectDomains,
             edgeDns,
             registrar,
+            platformLog,
+            options.diagnostics,
           ),
         );
         const productServices = [

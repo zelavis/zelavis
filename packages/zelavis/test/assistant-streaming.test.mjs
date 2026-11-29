@@ -165,7 +165,7 @@ test("a failing model ends the stream with a safe error event", async () => {
   assert.equal(saved.thread.messages.length, 0, "a failed turn saves nothing");
 });
 
-test("cancelling the stream aborts the model call", async () => {
+test("cancelling the stream aborts the model call and persists the partial reply", async () => {
   let aborted;
   const model = {
     name: "m",
@@ -182,6 +182,10 @@ test("cancelling the stream aborts the model call", async () => {
   assert.match(new TextDecoder().decode(first.value), /partial/);
   await reader.cancel();
   assert.equal(await Promise.race([aborted, new Promise((r) => setTimeout(() => r("timeout"), 2000))]), true);
+  const saved = await (await call(owner, `/threads/${created.thread.id}`)).json();
+  assert.equal(saved.thread.messages.length, 2);
+  assert.equal(saved.thread.messages[0].content, "hi");
+  assert.equal(saved.thread.messages[1].content, "partial");
 });
 
 test("tool activity is described in operator language, refusals included, and saved with the reply", async () => {
