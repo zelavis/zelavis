@@ -69,7 +69,9 @@ import type {
   ZelavisProjectSetupValue,
   ZelavisProjectVersions,
   ZelavisProjectRetainedData,
+  ZelavisProjectUpdatePolicy,
 } from "../project.js";
+export type { ZelavisProjectUpdatePolicy };
 import type { ZelavisProjectIsolationIntent } from "../project-isolation.js";
 import type {
   ZelavisEdgeAdapterStatus,
@@ -1527,6 +1529,10 @@ export interface ZelavisProjectsClient {
    * `project.upgrade.state === "running"` so callers can poll `list()` or `get(projectId)`.
    */
   upgrade(projectId: string, input?: { readonly recipeName?: string; readonly engineVersion?: string; readonly restart?: boolean; readonly async?: boolean; readonly dataLayoutOnly?: boolean }): Promise<ZelavisProjectRecord>;
+  /** Reads the Project's automatic recipe update policy (`manual` by default). Needs `project.view`. */
+  updatePolicy(projectId: string): Promise<ZelavisProjectUpdatePolicy>;
+  /** Configures the Project's automatic recipe update policy (`manual` or `auto` with `channel` and optional UTC `window`). Needs `project.runtime.manage`. */
+  setUpdatePolicy(projectId: string, policy: ZelavisProjectUpdatePolicy): Promise<ZelavisProjectUpdatePolicy>;
   logs(projectId: string): Promise<readonly ZelavisProjectLogEntry[]>;
   remove(projectId: string): Promise<{ readonly deleted: boolean }>;
   recipes(): Promise<readonly ZelavisProjectRecipeSummary[]>;
@@ -3029,6 +3035,13 @@ function createProjectsClient(
         body: input ?? {},
       })))).project;
   })),
+    updatePolicy: (projectId) =>
+      json<{ policy: ZelavisProjectUpdatePolicy }>(projectPath(projectId, "update-policy")).then((result) => result.policy),
+    setUpdatePolicy: (projectId, policy) =>
+      json<{ policy: ZelavisProjectUpdatePolicy }>(projectPath(projectId, "update-policy"), {
+        method: "PUT",
+        body: policy,
+      }).then((result) => result.policy),
     logs: (projectId) =>
       present(Effect.gen(function* () {
     return ((yield* integrationValue(json<{ logs: readonly ZelavisProjectLogEntry[] }>(projectPath(projectId, "logs"))))).logs;

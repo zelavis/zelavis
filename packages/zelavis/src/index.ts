@@ -286,7 +286,10 @@ import {
 } from "./domain-binding.js";
 import {
   createProjectManager,
+  DEFAULT_PROJECT_UPDATE_POLICY,
+  isAutoUpdateEligible,
   isCanonicalProjectId,
+  normalizeProjectUpdatePolicy,
   ZelavisProjectConflictError,
   ZelavisProjectIsolationError,
   ZelavisProjectNotFoundError,
@@ -297,7 +300,20 @@ import {
   type ZelavisProjectRuntimeDriver,
   type ZelavisProjectManager,
   type ZelavisProjectRecord,
+  type ZelavisProjectUpdateChannel,
+  type ZelavisProjectUpdateMode,
+  type ZelavisProjectUpdatePolicy,
+  type ZelavisProjectUpdateWindow,
 } from "./project.js";
+export {
+  DEFAULT_PROJECT_UPDATE_POLICY,
+  isAutoUpdateEligible,
+  normalizeProjectUpdatePolicy,
+  type ZelavisProjectUpdateChannel,
+  type ZelavisProjectUpdateMode,
+  type ZelavisProjectUpdatePolicy,
+  type ZelavisProjectUpdateWindow,
+};
 import {
   ZelavisHostOperationForbiddenError,
   ZelavisHostOperationNotFoundError,
@@ -6467,6 +6483,77 @@ function resolvePlatformEndpointGroup(
                   ...(input.engineVersion !== undefined ? { engineVersion: input.engineVersion as string } : {}),
                 })),
               },
+            };
+          }).pipe(Effect.catch(error => Effect.succeed(projectErrorResponse(unwrapFailure(error)))))),
+        },
+        {
+          id: "runtime.projects.updatePolicy.read",
+          spec: {
+            operationId: "getProjectUpdatePolicy",
+            summary: "Read a Project's automatic recipe update policy",
+            tags: ["projects"],
+            responses: {
+              200: { description: "Project update policy" },
+              404: { description: "No such Project" },
+            },
+          },
+          method: "GET",
+          path: "/projects/:projectId/update-policy",
+          access: {
+            permissions: ["project.view"],
+            scope: { type: "project", projectIdParam: "projectId" },
+          },
+          handler: ({ params }: { params: Record<string, string> }) => present(Effect.gen(function* () {
+            if (!projects) return unavailableProjectsResponse();
+            return {
+              status: 200,
+              body: { policy: yield* integration(() => projects.updatePolicy(params.projectId ?? "")) },
+            };
+          }).pipe(Effect.catch(error => Effect.succeed(projectErrorResponse(unwrapFailure(error)))))),
+        },
+        {
+          id: "runtime.projects.updatePolicy.set",
+          spec: {
+            operationId: "setProjectUpdatePolicy",
+            summary: "Configure a Project's automatic recipe update policy",
+            tags: ["projects"],
+            requestBody: {
+              required: true,
+              schema: {
+                type: "object",
+                required: ["mode"],
+                properties: {
+                  mode: { type: "string", enum: ["manual", "auto"] },
+                  channel: { type: "string", enum: ["patch", "minor"] },
+                  window: {
+                    type: "object",
+                    required: ["startHourUtc", "endHourUtc"],
+                    properties: {
+                      startHourUtc: { type: "integer", minimum: 0, maximum: 23 },
+                      endHourUtc: { type: "integer", minimum: 0, maximum: 23 },
+                    },
+                  },
+                },
+              },
+            },
+            responses: {
+              200: { description: "Saved Project update policy" },
+              400: { description: "Invalid update policy" },
+              404: { description: "No such Project" },
+            },
+          },
+          method: "PUT",
+          path: "/projects/:projectId/update-policy",
+          access: {
+            permissions: ["project.runtime.manage"],
+            scope: { type: "project", projectIdParam: "projectId" },
+          },
+          handler: ({ body, params }: { body: unknown; params: Record<string, string> }) => present(Effect.gen(function* () {
+            if (!projects) return unavailableProjectsResponse();
+            const policy = yield* evaluate(() => normalizeProjectUpdatePolicy(body));
+            return {
+              status: 200,
+              body: { policy: yield* integration(() => projects.setUpdatePolicy(params.projectId ?? "", policy)) },
             };
           }).pipe(Effect.catch(error => Effect.succeed(projectErrorResponse(unwrapFailure(error)))))),
         },

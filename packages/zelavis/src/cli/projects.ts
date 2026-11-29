@@ -5,7 +5,7 @@ import { decodeSetRegistrationSettingsInput } from "../auth/registration/policy.
 import { decodeSetAccountAccessInput } from "../auth/access/access.js";
 import { decodeRoleDefinitionInput } from "../auth/roles/catalogue.js";
 import { decodeEmailSettingsInput } from "../app/email/contracts.js";
-import type { ZelavisProjectRecord } from "../project.js";
+import { normalizeProjectUpdatePolicy, type ZelavisProjectRecord } from "../project.js";
 import { createZelavisClient, type CreateInvitationInput, type ZelavisTenantBackup, type ZelavisTenantRestoreMode } from "../sdk/fetch.js";
 
 const usage =
@@ -178,7 +178,7 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
   if (after !== undefined && untilConsistent) throw new Error("--until-consistent starts an export; it takes no --after.");
   if (confirm !== undefined && !["delete-tenant", "delete-image", "delete-backup-schedule"].includes(action)) throw new Error("--confirm is only supported by projects delete-tenant, delete-image and delete-backup-schedule.");
   if (durability !== undefined && action !== "storage") throw new Error("--durability is only supported by projects storage.");
-  const dataActions = ["create-backup-schedule", "set-registration-settings", "set-auth-method-settings", "set-passkey-settings", "configure-oauth-connection", "set-mfa-policy", "set-email-settings", "set-account-access", "invite", "create-role", "update-role"];
+  const dataActions = ["create-backup-schedule", "set-registration-settings", "set-auth-method-settings", "set-passkey-settings", "configure-oauth-connection", "set-mfa-policy", "set-email-settings", "set-account-access", "invite", "create-role", "update-role", "set-update-policy"];
   if (data !== undefined && !dataActions.includes(action)) throw new Error(`--data is only supported by projects ${dataActions.join(", ")}.`);
   if (recoveryKey !== undefined && action !== "restore-backup") throw new Error("--recovery-key is only supported by projects restore-backup.");
   if (scheduleFilter !== undefined && action !== "backup-runs") throw new Error("--schedule is only supported by projects backup-runs.");
@@ -434,6 +434,21 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
       if (!engineVersion) throw new Error("projects switch-version requires --engine-version <exact version>.");
       const project = yield* integration(() => client.projects.switchVersion(requireTarget("id"), engineVersion!));
       print({ project }, () => `Selected ${line(project)}`);
+      return;
+    }
+    case "update-policy":
+    case "set-update-policy": {
+      const projectId = requireTarget("id");
+      const policy = action === "update-policy"
+        ? yield* integration(() => client.projects.updatePolicy(projectId))
+        : yield* Effect.gen(function* () {
+          if (data === undefined) throw new Error("projects set-update-policy requires --data JSON.");
+          const input = normalizeProjectUpdatePolicy(JSON.parse(data));
+          return yield* integration(() => client.projects.setUpdatePolicy(projectId, input));
+        });
+      print(policy, () => policy.mode === "manual"
+        ? "Update policy: manual"
+        : `Update policy: auto (${policy.channel ?? "patch"})${policy.window ? ` window ${policy.window.startHourUtc}:00-${policy.window.endHourUtc}:00 UTC` : ""}`);
       return;
     }
     case "get":

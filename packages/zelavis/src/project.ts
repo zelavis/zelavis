@@ -219,10 +219,112 @@ export interface ZelavisProjectUpgradeStatus {
   readonly dataMigration?: ZelavisProjectDataMigration;
 }
 
+export type ZelavisProjectUpdateMode = "manual" | "auto";
+export type ZelavisProjectUpdateChannel = "patch" | "minor";
+export interface ZelavisProjectUpdateWindow {
+  /** Inclusive UTC start hour (0..23). */
+  readonly startHourUtc: number;
+  /** Exclusive UTC end hour (0..23, unequal to startHourUtc; wraps past midnight when endHourUtc < startHourUtc). */
+  readonly endHourUtc: number;
+}
+export interface ZelavisProjectUpdatePolicy {
+  readonly mode: ZelavisProjectUpdateMode;
+  /** Semver boundary for automatic recipe updates when `mode === "auto"`; defaults to `"patch"`. Never crosses major versions. */
+  readonly channel?: ZelavisProjectUpdateChannel;
+  /** Optional UTC hour window during which automatic updates may run. */
+  readonly window?: ZelavisProjectUpdateWindow;
+  readonly updatedAt?: string;
+}
+
+export const DEFAULT_PROJECT_UPDATE_POLICY: ZelavisProjectUpdatePolicy = Object.freeze({ mode: "manual" });
+
+export function normalizeProjectUpdatePolicy(input: unknown, updatedAt?: string): ZelavisProjectUpdatePolicy {
+  if (!isObjectRecord(input)) {
+    throw new ZelavisProjectValidationError("Update policy must be a JSON object.");
+  }
+  for (const key of Object.keys(input)) {
+    if (key !== "mode" && key !== "channel" && key !== "window" && key !== "updatedAt") {
+      throw new ZelavisProjectValidationError(`Unknown update policy field "${key}".`);
+    }
+  }
+  const mode = input.mode;
+  if (mode !== "manual" && mode !== "auto") {
+    throw new ZelavisProjectValidationError('Update policy mode must be "manual" or "auto".');
+  }
+  if (mode === "manual") {
+    if (input.channel !== undefined || input.window !== undefined) {
+      throw new ZelavisProjectValidationError("channel and window apply only when mode is \"auto\".");
+    }
+    return { mode: "manual", ...(updatedAt ? { updatedAt } : typeof input.updatedAt === "string" ? { updatedAt: input.updatedAt } : {}) };
+  }
+  const channel = input.channel === undefined ? "patch" : input.channel;
+  if (channel !== "patch" && channel !== "minor") {
+    throw new ZelavisProjectValidationError('Update policy channel must be "patch" or "minor".');
+  }
+  let window: ZelavisProjectUpdateWindow | undefined;
+  if (input.window !== undefined && input.window !== null) {
+    if (!isObjectRecord(input.window)) {
+      throw new ZelavisProjectValidationError("Update policy window must be { startHourUtc, endHourUtc }.");
+    }
+    for (const key of Object.keys(input.window)) {
+      if (key !== "startHourUtc" && key !== "endHourUtc") {
+        throw new ZelavisProjectValidationError(`Unknown update policy window field "${key}".`);
+      }
+    }
+    const startHourUtc = input.window.startHourUtc;
+    const endHourUtc = input.window.endHourUtc;
+    if (
+      typeof startHourUtc !== "number" || !Number.isInteger(startHourUtc) || startHourUtc < 0 || startHourUtc > 23 ||
+      typeof endHourUtc !== "number" || !Number.isInteger(endHourUtc) || endHourUtc < 0 || endHourUtc > 23 ||
+      startHourUtc === endHourUtc
+    ) {
+      throw new ZelavisProjectValidationError("window.startHourUtc and window.endHourUtc must be distinct integers from 0 to 23.");
+    }
+    window = { startHourUtc, endHourUtc };
+  }
+  return {
+    mode: "auto",
+    channel,
+    ...(window ? { window } : {}),
+    ...(updatedAt ? { updatedAt } : typeof input.updatedAt === "string" ? { updatedAt: input.updatedAt } : {}),
+  };
+}
+
+const STABLE_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+/** Whether `targetVersion` is eligible for automatic recipe upgrade from `currentVersion` under `policy` at `nowUtcHour`. */
+export function isAutoUpdateEligible(
+  currentVersion: string,
+  targetVersion: string,
+  policy: ZelavisProjectUpdatePolicy | undefined,
+  nowUtcHour: number,
+): boolean {
+  if (!policy || policy.mode !== "auto") return false;
+  if (policy.window) {
+    const { startHourUtc, endHourUtc } = policy.window;
+    const inWindow = startHourUtc < endHourUtc
+      ? nowUtcHour >= startHourUtc && nowUtcHour < endHourUtc
+      : nowUtcHour >= startHourUtc || nowUtcHour < endHourUtc;
+    if (!inWindow) return false;
+  }
+  const currentMatch = STABLE_SEMVER.exec(currentVersion);
+  const targetMatch = STABLE_SEMVER.exec(targetVersion);
+  if (!currentMatch || !targetMatch) return false;
+  const curMajor = Number(currentMatch[1]), curMinor = Number(currentMatch[2]), curPatch = Number(currentMatch[3]);
+  const tgtMajor = Number(targetMatch[1]), tgtMinor = Number(targetMatch[2]), tgtPatch = Number(targetMatch[3]);
+  if (tgtMajor !== curMajor) return false;
+  if ((policy.channel ?? "patch") === "minor") {
+    return tgtMinor > curMinor || (tgtMinor === curMinor && tgtPatch > curPatch);
+  }
+  return tgtMinor === curMinor && tgtPatch > curPatch;
+}
+
 export interface ZelavisProjectRecord extends ZelavisProjectDescriptor {
   /** Derived Edge ingress state, never the Agent's private runtime target. */
   preview?: ZelavisProjectPreview;
   capabilities: ZelavisProjectDriverCapabilities;
+  /** Opt-in automatic recipe update policy; defaults to `{ mode: "manual" }` when unset. */
+  updatePolicy?: ZelavisProjectUpdatePolicy;
   /** Whether a newer recipe is available for this Project. Derived on every read. */
   recipeStatus?: ZelavisProjectRecipeStatus;
   /** Recipe upgrades this Project has been through, oldest first, most recent ten. */
@@ -602,6 +704,8 @@ export interface ZelavisProjectManager {
    * without changing its recipe.
    */
   upgrade(id: string, input?: { recipeName?: string; engineVersion?: string; restart?: boolean; async?: boolean; dataLayoutOnly?: boolean }): Promise<ZelavisProjectRecord>;
+  updatePolicy(id: string): Promise<ZelavisProjectUpdatePolicy>;
+  setUpdatePolicy(id: string, input: ZelavisProjectUpdatePolicy): Promise<ZelavisProjectUpdatePolicy>;
   switchVersion(id: string, version: string): Promise<ZelavisProjectRecord>;
   /** Data an upgrade's migration kept beside this Project's live data. */
   retainedData(id: string): Promise<readonly ZelavisProjectRetainedData[]>;
@@ -1207,6 +1311,8 @@ export interface ZelavisProjectManagerOptions {
      * pass, and it would enforce nothing.
      */
     autoReconcile?: boolean;
+    /** Clock source for evaluating automatic update maintenance windows during reconciliation. */
+    now?: () => Date;
 }
 
 const makeProjectManager = Effect.fn("Projects.make")(function* (options: ZelavisProjectManagerOptions): Effect.fn.Return<ZelavisProjectManager, TaggedFailure> {
@@ -1504,9 +1610,13 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         const capabilities = runtime.capabilities(descriptor);
         const isolation = assessIsolation(descriptor);
         const history = readStoredRecipeHistory(rawRecord);
+        const updatePolicy = rawRecord.updatePolicy !== undefined
+            ? normalizeProjectUpdatePolicy(rawRecord.updatePolicy)
+            : undefined;
         const project: ZelavisProjectRecord = {
             ...descriptor,
             recipeStatus: recipeStatusOf(recipe),
+            ...(updatePolicy ? { updatePolicy } : {}),
             ...(history.length ? { recipeHistory: history } : {}),
             capabilities,
             ...(isolation ? { isolation } : {}),
@@ -1563,6 +1673,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
      * Project clears it; a Project held by placement records nothing, since it never tried to start.
      */
     const startBackoff = new Map<string, { failures: number; nextAttemptAt: number }>();
+    const autoUpdateBackoff = new Map<string, { failures: number; nextAttemptAt: number }>();
     /**
      * Lease-guarded Projects whose writer this Platform session started (here, on another node, or by following a
      * promotion). When such a writer dies, recovering it is its standby's: see `standbyRecovers`. A writer an earlier
@@ -2247,7 +2358,27 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
             lifecycleScope,
         );
     });
+    const maybeAutoUpdateProject = Effect.fn("Projects.maybeAutoUpdateProject")(function* (project: ZelavisProjectRecord) {
+        if (closing || project.ownerProjectId || project.deletion || project.runtimeUpdate || isUpgradeRunning(project.id)) return;
+        const policy = project.updatePolicy;
+        if (!policy || policy.mode !== "auto") return;
+        const status = project.recipeStatus;
+        if (status?.state !== "upgradeAvailable") return;
+        const currentDate = options.now?.() ?? new Date();
+        if (!isAutoUpdateEligible(project.recipe.version, status.version, policy, currentDate.getUTCHours())) return;
+        const backoff = autoUpdateBackoff.get(project.id);
+        if (backoff && currentDate.getTime() < backoff.nextAttemptAt) return;
+        const outcome = yield* Effect.result(manager.upgrade(project.id, { restart: true }));
+        if (outcome._tag === "Success") {
+            autoUpdateBackoff.delete(project.id);
+        } else {
+            const failures = (autoUpdateBackoff.get(project.id)?.failures ?? 0) + 1;
+            const wait = Math.min(START_BACKOFF_BASE_MS * 2 ** Math.min(failures - 1, 10), START_BACKOFF_MAX_MS);
+            autoUpdateBackoff.set(project.id, { failures, nextAttemptAt: currentDate.getTime() + wait });
+        }
+    });
     const reconcileFleet = Effect.fn("Projects.reconcileFleet")(function* () {
+                yield* refreshRecipes();
                 const existing = (yield* store.list(PROJECTS_NAMESPACE));
                 const placement = (yield* resolvePlacementDecisions(existing));
                 (yield* mapWithConcurrency(existing, startupConcurrency, Effect.fn("Projects.transition")(function* (record: ZelavisSystemStoreRecord) {
@@ -2293,6 +2424,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                             (yield* Effect.catch(manager.stop(project.id), Effect.fn("Projects.recover")(function* () { return undefined; })));
                         }
                         if (!placement.blocked.has(project.id) && !placement.elsewhere.has(project.id)) {
+                            yield* maybeAutoUpdateProject(project);
                             yield* scheduleAutoMigration(project);
                         }
                         return;
@@ -2341,6 +2473,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                             return;
                         }
                     }
+                    yield* maybeAutoUpdateProject(project);
                     yield* scheduleAutoMigration(project);
                 })));
             });
@@ -2613,6 +2746,27 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         switchVersion: Effect.fn("Projects.switchVersion")(function* (id: string, version: string) {
             yield* evaluate(() => { if (!isExactVersion(version)) throw new ZelavisProjectValidationError("Engine selection requires an exact version."); });
             return yield* manager.upgrade(id, { engineVersion: version });
+        }),
+        updatePolicy: Effect.fn("Projects.updatePolicy")(function* (id: string) {
+            const project = yield* requireProject(id);
+            return project.updatePolicy ?? DEFAULT_PROJECT_UPDATE_POLICY;
+        }),
+        setUpdatePolicy: Effect.fn("Projects.setUpdatePolicy")(function* (id: string, input: ZelavisProjectUpdatePolicy) {
+            const projectId = yield* evaluate(() => normalizeProjectId(id));
+            const updatedAt = (options.now?.() ?? new Date()).toISOString();
+            const policy = yield* evaluate(() => normalizeProjectUpdatePolicy(input, updatedAt));
+            return yield* withProjectLifecycle(projectId, () => Effect.gen(function* () {
+                const project = yield* requireProject(projectId);
+                yield* evaluate(() => assertProjectIsOperable(project, "configured"));
+                const { updatePolicy: _previous, ...rest } = project;
+                const saved = yield* write({
+                    ...rest,
+                    ...(policy.mode === "manual" ? {} : { updatePolicy: policy }),
+                    updatedAt,
+                });
+                autoUpdateBackoff.delete(projectId);
+                return saved.updatePolicy ?? ({ mode: "manual" as const, updatedAt });
+            }));
         }),
         create: Effect.fn("Projects.create")(function* (input: Parameters<ZelavisProjectManager["create"]>[0]) {
             const name = yield* evaluate(() => normalizeProjectName(input.name));
