@@ -331,8 +331,8 @@ importers:
         specifier: ^0.67.4
         version: 0.67.5
       '@harperfast/rocksdb-js':
-        specifier: 2.13.0
-        version: 2.13.0
+        specifier: 2.15.0
+        version: 2.15.0
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.6
@@ -2021,60 +2021,63 @@ packages:
   '@harperfast/extended-iterable@1.0.3':
     resolution: {integrity: sha512-sSAYhQca3rDWtQUHSAPeO7axFIUJOI6hn1gjRC5APVE1a90tuyT8f5WIgRsFhhWA7htNkju2veB9eWL6YHi/Lw==}
 
-  '@harperfast/rocksdb-js-darwin-arm64@2.13.0':
-    resolution: {integrity: sha512-yRx+utB68AMebyFee8hUPPhleM9KEO36X+AH5AUk1JAaAdcMDQRWtxKqmuKYo2nGrpD5l/axcx7CHlrQLakaug==}
+  '@harperfast/extended-iterable@1.0.5':
+    resolution: {integrity: sha512-4ScXlphaKEa49RpHmqwATq9QI9aUTdWVYDlJkzxhsD7ShJP+pHCYLznMO9n/wREY8jPjRZ59wLJY6HM5yB5Gkw==}
+
+  '@harperfast/rocksdb-js-darwin-arm64@2.15.0':
+    resolution: {integrity: sha512-h7QX0ru5//VZdl0bhEOfB/IJuAFXuxTRB1g0b08mKGZ939ywafaIATDJKZXPkzmr4l5DVNeqVopd4MMwLmTrLQ==}
     engines: {node: ^22.18.0 || >=24.0.0}
     cpu: [arm64]
     os: [darwin]
 
-  '@harperfast/rocksdb-js-darwin-x64@2.13.0':
-    resolution: {integrity: sha512-MrzB1ZQ8H3DM8O8Mv1CFC0ouN2NHC26NFlwOBeTJR5E7b0ImVemAQuT99P7R4IWlttMcZIomqGDSE2TlB4od9A==}
+  '@harperfast/rocksdb-js-darwin-x64@2.15.0':
+    resolution: {integrity: sha512-YP4Yuw9M1omMbHOhfK0CbIO7hwaSiCzX2DkkgMxoi6+IEBmrmQSkVt5u5caNLxv79/Yr8nTz2T5VxoTvIpVhhQ==}
     engines: {node: ^22.18.0 || >=24.0.0}
     cpu: [x64]
     os: [darwin]
 
-  '@harperfast/rocksdb-js-linux-arm64-glibc@2.13.0':
-    resolution: {integrity: sha512-QCc3FA+C04xvVm/iTjVPB2jmToG3yjYA3Q9LnKzyZ6nn4iWr+PQwQQCKF62/qPsy4+pJWSpRMjUa71/Q+Puy1Q==}
+  '@harperfast/rocksdb-js-linux-arm64-glibc@2.15.0':
+    resolution: {integrity: sha512-U0OKcnQSuHwum9XTTHu/SRoASwYzbpJPoQe9C9u9j+AagZfah2X8oNE2IW8psbmVfVQ4rM4ccNbrMdC0PHXlMQ==}
     engines: {node: ^22.18.0 || >=24.0.0}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@harperfast/rocksdb-js-linux-arm64-musl@2.13.0':
-    resolution: {integrity: sha512-/mHSVpSudnYpDU4DWdMYz3zSH/2Zqx8dAHg1vHIUjSXpTQ2v3qdzCNCfiI844lymo6fI+5Ob1sAVtZ5cMlb29A==}
+  '@harperfast/rocksdb-js-linux-arm64-musl@2.15.0':
+    resolution: {integrity: sha512-YLMUdMeWADq3LcHhupLWAbE9wjt5hZQMh2SGMDZ/vc4BsYqkMxlL2iSCbVvplOllSHe8jqwg0T8uT3pVSGnJwg==}
     engines: {node: ^22.18.0 || >=24.0.0}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@harperfast/rocksdb-js-linux-x64-glibc@2.13.0':
-    resolution: {integrity: sha512-6DD7X5NQDDa/Eh2dvxgGombTOr847MgbMHlnqlNbbHZ8/3WdK1XejrOttU+XEa1VrBtxLaiVRCdLsQV4nLrlyQ==}
+  '@harperfast/rocksdb-js-linux-x64-glibc@2.15.0':
+    resolution: {integrity: sha512-7Y3W06tHj9hMiRUryoSh5OhYYlJiWT+F4zP9Y+5aaOndhQHj+rtxDaGnqBue7t1OPTW2DVhxjK/xeVIl5JRSNw==}
     engines: {node: ^22.18.0 || >=24.0.0}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@harperfast/rocksdb-js-linux-x64-musl@2.13.0':
-    resolution: {integrity: sha512-MO8DS0PlklwlATyya/OMthwSr78mhoOu43sea1TMIZqrHkmOv71jhCOD7el8XuNz9JO5k8FYNnYBk7E/j4uqyA==}
+  '@harperfast/rocksdb-js-linux-x64-musl@2.15.0':
+    resolution: {integrity: sha512-wUePC3tF5Gr6MzF4FGcJ5qlTZU5WojLluK02JwlaRXOTIJca+eVdWEpHAme7XPWRcAOLxe1APOWJkNdzuP7+mg==}
     engines: {node: ^22.18.0 || >=24.0.0}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@harperfast/rocksdb-js-win32-arm64@2.13.0':
-    resolution: {integrity: sha512-8PPHKMmfLvt+qcDjI9sSDcnB9zuINLYa4klA06WtgILCFXOixeK8MJhP1U2MLDdZ849TkWnofZPh8U2klKRkig==}
+  '@harperfast/rocksdb-js-win32-arm64@2.15.0':
+    resolution: {integrity: sha512-qJ6dCMYQCtrt16PbeR34ZcMrcDzc3Ngm2QYTPG1S1rcHdD7D03r/WeVDj6hDwzfKcgUBgiNoq/duLU0K21iu7A==}
     engines: {node: ^22.18.0 || >=24.0.0}
     cpu: [arm64]
     os: [win32]
 
-  '@harperfast/rocksdb-js-win32-x64@2.13.0':
-    resolution: {integrity: sha512-e1oMbn1HDUwzv04sQftR56l9XKhUcwbOM9ZWIBTPgWW+9LldTRGKqAf9UaOb8bfCi3atKTuMOGpYMKLMSBiT0A==}
+  '@harperfast/rocksdb-js-win32-x64@2.15.0':
+    resolution: {integrity: sha512-FJ6qIjuvP+rGuzgLWUcriE5b3LcZqNFqP7JXgebOBSo8sEqvRwaf+FycyYBvBK3iYZ3GV9beYS6tixQNJxrvRw==}
     engines: {node: ^22.18.0 || >=24.0.0}
     cpu: [x64]
     os: [win32]
 
-  '@harperfast/rocksdb-js@2.13.0':
-    resolution: {integrity: sha512-dtWsJH8pYe+hoU0n7t8dR+6iRjut5HvyrQPjgfPjk/Ysw0HNqo/1zVv/xsnApRZXT7h6w3t+aBdkZ4zQ8BbMhg==}
+  '@harperfast/rocksdb-js@2.15.0':
+    resolution: {integrity: sha512-rWf9dGKTPzg1HNxZW/U5TcI1pWaJCmpRQZsL59Kcmg7TIKql6POz+ISUNCb/7lFXkBpz+zEmDUc9mxAfHxez2g==}
     engines: {node: ^22.18.0 || >=24.0.0}
     hasBin: true
 
@@ -2745,8 +2748,18 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
+  '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.7':
+    resolution: {integrity: sha512-2zPHLn+MuGJ6GP/5jDrwa9Jy0CI+D3Ibpvopf5SFfmc1G9gdofR4uB7YrJAAp4vodn/7iDOciyv8bgkRPLw7cA==}
+    cpu: [arm64]
+    os: [darwin]
+
   '@msgpackr-extract/msgpackr-extract-darwin-x64@3.0.4':
     resolution: {integrity: sha512-zExlW9zUJKZH/tOtVMttwjKa4Xm/3KcNjnE3dPN92uCktwavMxpgCA3MoJK/DOnTWsQgo224OaST27/mPNAf+w==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@msgpackr-extract/msgpackr-extract-darwin-x64@3.0.7':
+    resolution: {integrity: sha512-of1miwFfEdgs5nythewsEoocfpbjzUf8PC996YDe3kAyv0ZJiMJs5NXlYhE6IdjxfNEPqUXj/BYBnpD8kRdfeQ==}
     cpu: [x64]
     os: [darwin]
 
@@ -2755,8 +2768,18 @@ packages:
     cpu: [arm64]
     os: [linux]
 
+  '@msgpackr-extract/msgpackr-extract-linux-arm64@3.0.7':
+    resolution: {integrity: sha512-jcRydYARTW0gX5idJhxV7m3KkRUD7KtZLYFF1ZY18HrPqpGY0TCqPUTJCwka2kVfVOwfKs3ZmlPSmQb4S6xj7w==}
+    cpu: [arm64]
+    os: [linux]
+
   '@msgpackr-extract/msgpackr-extract-linux-arm@3.0.4':
     resolution: {integrity: sha512-Tg3yX65f5GbtXLkrYEHE5oibZG9epyYWas7FogTTEJeDEF9JlXJzKgXaNhT3UXlTOeA+AfZpYZYZ0uPj7Cfquw==}
+    cpu: [arm]
+    os: [linux]
+
+  '@msgpackr-extract/msgpackr-extract-linux-arm@3.0.7':
+    resolution: {integrity: sha512-aDPbiEkFHs3H68705JKxJ15IT41wFdvDhba1pL8ygfdoshboL5dsXtiu76/CqhLWYneE+9hwBE+0abqNOiQ4Bw==}
     cpu: [arm]
     os: [linux]
 
@@ -2765,8 +2788,18 @@ packages:
     cpu: [x64]
     os: [linux]
 
+  '@msgpackr-extract/msgpackr-extract-linux-x64@3.0.7':
+    resolution: {integrity: sha512-A9xOmARctmUvHrBj5GGzGAigsZFnqE4kld5oprX3PyPbkVALV4jwBc17gPZrhSOvnXQc81hE9K7S2hDUCgialA==}
+    cpu: [x64]
+    os: [linux]
+
   '@msgpackr-extract/msgpackr-extract-win32-x64@3.0.4':
     resolution: {integrity: sha512-CmCXPQrkbwExx3j946/PtHWHbYJiCRBRDl4BlkRQcJB/YOwQxJRTpoo7aTsortjgoJ1x7opzTSxn7C+ASSLVjQ==}
+    cpu: [x64]
+    os: [win32]
+
+  '@msgpackr-extract/msgpackr-extract-win32-x64@3.0.7':
+    resolution: {integrity: sha512-PRBiOqK4mcR0rvm6nybO7pSOYRR2Zza0+43UK2IvbVGelzMqZViiZJmOWGuWOX678QKESO6YrHx36z43nSS6iQ==}
     cpu: [x64]
     os: [win32]
 
@@ -7455,11 +7488,15 @@ packages:
     resolution: {integrity: sha512-4kmO/MdyUIkLIvTPr8VHLil4AtoKIoniWPIEk5+CDy0xnWC84azhSFmuJ7PxZdsYtiP5kEeQsORAVIeMgxT+Hw==}
     hasBin: true
 
+  msgpackr-extract@3.0.7:
+    resolution: {integrity: sha512-/dOQboWnkR1cjm88XyH/cGSivECGgyQu3814+bNUAq5wACQC8Ya/CViB9WApvWJ5Hya/JJQQmUeBFOZj8MLjGA==}
+    hasBin: true
+
   msgpackr@1.12.1:
     resolution: {integrity: sha512-4EUH9tQHnMmEgzW/MdAP0KIfa1T9AF+htl0ffe2n5vb2EKn9y2co8ccpgWko6S52Jy1PQZKwRnx5/KkYjtd9MQ==}
 
-  msgpackr@2.1.0:
-    resolution: {integrity: sha512-p/pBCVO63CsvvpkomUnNNag6+n38rULuDA6HHe70o2gtC8ODI52foF/4ko2qQcp6OiErJXTmrZeXmsGGHsIQNQ==}
+  msgpackr@2.1.4:
+    resolution: {integrity: sha512-TvP18sX5U3MXoHHSUZen/FagaNTEJObyb8OlnJcNbqN6Ux/oCwYJrHhCOzi31bItyW/Efz1IDnRDKQ23j4ZuvA==}
 
   nanoid@3.3.19:
     resolution: {integrity: sha512-Y2tUNy4ouw6tq5oDSKeQYGOyhkUBhNOcGV/02KC+6kd9eDGqdZd++mjMiIDilrBYvjEnCYvVtsuHCuP+okSfug==}
@@ -10538,44 +10575,46 @@ snapshots:
 
   '@harperfast/extended-iterable@1.0.3': {}
 
-  '@harperfast/rocksdb-js-darwin-arm64@2.13.0':
+  '@harperfast/extended-iterable@1.0.5': {}
+
+  '@harperfast/rocksdb-js-darwin-arm64@2.15.0':
     optional: true
 
-  '@harperfast/rocksdb-js-darwin-x64@2.13.0':
+  '@harperfast/rocksdb-js-darwin-x64@2.15.0':
     optional: true
 
-  '@harperfast/rocksdb-js-linux-arm64-glibc@2.13.0':
+  '@harperfast/rocksdb-js-linux-arm64-glibc@2.15.0':
     optional: true
 
-  '@harperfast/rocksdb-js-linux-arm64-musl@2.13.0':
+  '@harperfast/rocksdb-js-linux-arm64-musl@2.15.0':
     optional: true
 
-  '@harperfast/rocksdb-js-linux-x64-glibc@2.13.0':
+  '@harperfast/rocksdb-js-linux-x64-glibc@2.15.0':
     optional: true
 
-  '@harperfast/rocksdb-js-linux-x64-musl@2.13.0':
+  '@harperfast/rocksdb-js-linux-x64-musl@2.15.0':
     optional: true
 
-  '@harperfast/rocksdb-js-win32-arm64@2.13.0':
+  '@harperfast/rocksdb-js-win32-arm64@2.15.0':
     optional: true
 
-  '@harperfast/rocksdb-js-win32-x64@2.13.0':
+  '@harperfast/rocksdb-js-win32-x64@2.15.0':
     optional: true
 
-  '@harperfast/rocksdb-js@2.13.0':
+  '@harperfast/rocksdb-js@2.15.0':
     dependencies:
-      '@harperfast/extended-iterable': 1.0.3
-      msgpackr: 2.1.0
+      '@harperfast/extended-iterable': 1.0.5
+      msgpackr: 2.1.4
       ordered-binary: 1.6.3
     optionalDependencies:
-      '@harperfast/rocksdb-js-darwin-arm64': 2.13.0
-      '@harperfast/rocksdb-js-darwin-x64': 2.13.0
-      '@harperfast/rocksdb-js-linux-arm64-glibc': 2.13.0
-      '@harperfast/rocksdb-js-linux-arm64-musl': 2.13.0
-      '@harperfast/rocksdb-js-linux-x64-glibc': 2.13.0
-      '@harperfast/rocksdb-js-linux-x64-musl': 2.13.0
-      '@harperfast/rocksdb-js-win32-arm64': 2.13.0
-      '@harperfast/rocksdb-js-win32-x64': 2.13.0
+      '@harperfast/rocksdb-js-darwin-arm64': 2.15.0
+      '@harperfast/rocksdb-js-darwin-x64': 2.15.0
+      '@harperfast/rocksdb-js-linux-arm64-glibc': 2.15.0
+      '@harperfast/rocksdb-js-linux-arm64-musl': 2.15.0
+      '@harperfast/rocksdb-js-linux-x64-glibc': 2.15.0
+      '@harperfast/rocksdb-js-linux-x64-musl': 2.15.0
+      '@harperfast/rocksdb-js-win32-arm64': 2.15.0
+      '@harperfast/rocksdb-js-win32-x64': 2.15.0
 
   '@hono/node-server@1.19.17(hono@4.13.18)':
     dependencies:
@@ -11273,19 +11312,37 @@ snapshots:
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.4':
     optional: true
 
+  '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.7':
+    optional: true
+
   '@msgpackr-extract/msgpackr-extract-darwin-x64@3.0.4':
+    optional: true
+
+  '@msgpackr-extract/msgpackr-extract-darwin-x64@3.0.7':
     optional: true
 
   '@msgpackr-extract/msgpackr-extract-linux-arm64@3.0.4':
     optional: true
 
+  '@msgpackr-extract/msgpackr-extract-linux-arm64@3.0.7':
+    optional: true
+
   '@msgpackr-extract/msgpackr-extract-linux-arm@3.0.4':
+    optional: true
+
+  '@msgpackr-extract/msgpackr-extract-linux-arm@3.0.7':
     optional: true
 
   '@msgpackr-extract/msgpackr-extract-linux-x64@3.0.4':
     optional: true
 
+  '@msgpackr-extract/msgpackr-extract-linux-x64@3.0.7':
+    optional: true
+
   '@msgpackr-extract/msgpackr-extract-win32-x64@3.0.4':
+    optional: true
+
+  '@msgpackr-extract/msgpackr-extract-win32-x64@3.0.7':
     optional: true
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
@@ -16562,13 +16619,25 @@ snapshots:
       '@msgpackr-extract/msgpackr-extract-win32-x64': 3.0.4
     optional: true
 
+  msgpackr-extract@3.0.7:
+    dependencies:
+      node-gyp-build-optional-packages: 5.2.2
+    optionalDependencies:
+      '@msgpackr-extract/msgpackr-extract-darwin-arm64': 3.0.7
+      '@msgpackr-extract/msgpackr-extract-darwin-x64': 3.0.7
+      '@msgpackr-extract/msgpackr-extract-linux-arm': 3.0.7
+      '@msgpackr-extract/msgpackr-extract-linux-arm64': 3.0.7
+      '@msgpackr-extract/msgpackr-extract-linux-x64': 3.0.7
+      '@msgpackr-extract/msgpackr-extract-win32-x64': 3.0.7
+    optional: true
+
   msgpackr@1.12.1:
     optionalDependencies:
       msgpackr-extract: 3.0.4
 
-  msgpackr@2.1.0:
+  msgpackr@2.1.4:
     optionalDependencies:
-      msgpackr-extract: 3.0.4
+      msgpackr-extract: 3.0.7
 
   nanoid@3.3.19: {}
 
