@@ -217,7 +217,7 @@
   "devDependencies": {
     "@effect/language-service": "^0.87.5",
     "@effect/tsgo": "^0.67.4",
-    "@harperfast/rocksdb-js": "2.13.0",
+    "@harperfast/rocksdb-js": "2.15.0",
     "@types/node": "^26.6.6",
     "@zelavis/app": "workspace:*",
     "@zelavis/auth": "workspace:*",
