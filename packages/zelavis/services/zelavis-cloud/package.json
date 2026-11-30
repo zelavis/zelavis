@@ -22,7 +22,7 @@
     "test": "pnpm run build && node --test \"test/**/*.test.mjs\""
   },
   "devDependencies": {
-    "@distilled.cloud/hetzner": "1.0.0-rc.13",
+    "@distilled.cloud/hetzner": "1.0.0-rc.20",
     "@effect/platform-node": "4.0.0",
     "@types/node": "^26.6.4",
     "alchemy": "2.0.0-beta.81",
