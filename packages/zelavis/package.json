@@ -224,7 +224,7 @@
     "@zelavis/marketplace": "workspace:*",
     "@zelavis/ui": "workspace:*",
     "h3-js": "^4.5.0",
-    "lmdb": "^3.5.9",
+    "lmdb": "^3.5.11",
     "typescript": "^7.0.2",
     "usearch": "^2.26.4"
   },
@@ -240,7 +240,7 @@
   "peerDependencies": {
     "@harperfast/rocksdb-js": "^2.9.1",
     "h3-js": "^4.5.0",
-    "lmdb": "^3.5.9",
+    "lmdb": "^3.5.11",
     "usearch": "^2.15.0"
   },
   "peerDependenciesMeta": {

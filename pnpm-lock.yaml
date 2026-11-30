@@ -352,8 +352,8 @@ importers:
         specifier: ^4.5.0
         version: 4.5.0
       lmdb:
-        specifier: ^3.5.9
-        version: 3.5.9
+        specifier: ^3.5.11
+        version: 3.5.11
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -2676,38 +2676,38 @@ packages:
     resolution: {integrity: sha512-tSpxA3Zn0DKJ2n/YBnYAgiDY+MNvkmzAHrD8R9PKrpGaZ+wz1jQEmE1vGn1cqh8dJyWK0NzPAA8sf1cqa+RmAg==}
     engines: {node: ^12.16.0 || >=13.7.0}
 
-  '@lmdb/lmdb-darwin-arm64@3.5.9':
-    resolution: {integrity: sha512-7HlQ5rJEQca3zSyng5H80Fo97GngLUvJ2yyMbK+qpJAeTxA2jNSiu6D3jx9z5i2OwXDAEteGp0nk/nPqxd0W+g==}
+  '@lmdb/lmdb-darwin-arm64@3.5.11':
+    resolution: {integrity: sha512-8+e3UduMy9VLY6dFV4eFZC7pfz9MbA3cDJqQ31IcekeUp97KYG+5CkMvpRA3vYFRcRch4px59JmmNsdCkP0upA==}
     cpu: [arm64]
     os: [darwin]
 
-  '@lmdb/lmdb-darwin-x64@3.5.9':
-    resolution: {integrity: sha512-gJdFwr0R3N3uvaIFo+o3MeUT6XaSYu25DNdlzNfDLUhVfAAER6Fjp0XH7ZfZL0J3pxoPSDjrmcieKMxm4Sj4Sg==}
+  '@lmdb/lmdb-darwin-x64@3.5.11':
+    resolution: {integrity: sha512-0bj2iJwSqAsH0uU7gZqbHt6S0R2YP6DSXxQqBJiD0c1tQu+luiHDgg14bNYkfCz6npNx9sTxD1ncXLKwrUuWtA==}
     cpu: [x64]
     os: [darwin]
 
-  '@lmdb/lmdb-linux-arm64@3.5.9':
-    resolution: {integrity: sha512-VShMWLawShzTBjXfOI6aE5LcTadIU6rUONPTSdJxTHIKqLJJEPGzafHylblWruaLvd/M34mHDaRUtdy7yqW7Uw==}
+  '@lmdb/lmdb-linux-arm64@3.5.11':
+    resolution: {integrity: sha512-J91Pk0CvvH67zN3wNpju8Hf9nsNZ46lja70YYOabmauc2XbofKk89QMj1WZ5Vv/zMB2hAxylknqebiTROlqBXA==}
     cpu: [arm64]
     os: [linux]
 
-  '@lmdb/lmdb-linux-arm@3.5.9':
-    resolution: {integrity: sha512-hlA0lA3kzUTwdPuIXz93c/dlt5VI7/XhWnTQ8gMfiFv7s2c0HJijaokqdiwwpptrKDEG71muxdAoOHb9Kww7Rg==}
+  '@lmdb/lmdb-linux-arm@3.5.11':
+    resolution: {integrity: sha512-o8thad4v8S5pRV0/0CFBzsgvYnrlADLfMvKWoOFz5Ru5v0WiPFmO+9DZ09cbhl8p40owSLRCj/hvfvDIvKnqWQ==}
     cpu: [arm]
     os: [linux]
 
-  '@lmdb/lmdb-linux-x64@3.5.9':
-    resolution: {integrity: sha512-joXo6JZ4LK1+DDDG9QCybBbTVzgNMAqzCcYFr5Jvkj4K8KeGQ9C1DZTyDzm6xAIT+WE+ww+uf3aEgAi9zGkCcw==}
+  '@lmdb/lmdb-linux-x64@3.5.11':
+    resolution: {integrity: sha512-CzSR9ZCliHich4RdPpCnUZQFfk7GvHVV+mWGSaFTaVwe5rnbYF5Rm/L+uvBMFXNg6EoFj9eNGpU2aOc2TLpo5w==}
     cpu: [x64]
     os: [linux]
 
-  '@lmdb/lmdb-win32-arm64@3.5.9':
-    resolution: {integrity: sha512-XjHtT/OLrBhJa7lySlLRSV0hvWnsZn/Y2kCLqN2u/Ho7uLuUQWOWsKrOomHHRV/jJwKHEqPiAur8zBLvcko4Aw==}
+  '@lmdb/lmdb-win32-arm64@3.5.11':
+    resolution: {integrity: sha512-f2XGku0H2JSz7WRVC2RTNPIDr0mBmmoCaBadYe2wBHUtWIBjd+sOjEHL4vtwRrWEIXrkvrvsP3DPRfnK5Xv8ow==}
     cpu: [arm64]
     os: [win32]
 
-  '@lmdb/lmdb-win32-x64@3.5.9':
-    resolution: {integrity: sha512-UP0dMDLQ9z8V7VcasGsd9zvHdwwsYT2tQ7u37h5sGzoyLB+S3UHPEzj9lssH7JqF/U8kB3IwJGkYwLTOkoEzNw==}
+  '@lmdb/lmdb-win32-x64@3.5.11':
+    resolution: {integrity: sha512-h9LtmYO5cFH3zpilcoT/vjBhhrtMdVrINZqi4TzkDcGNwsJJNvGIVAL0nR1ce4fL0KcDMfj3uvgBMc5eGG84FQ==}
     cpu: [x64]
     os: [win32]
 
@@ -7136,8 +7136,8 @@ packages:
   lines-and-columns@1.2.4:
     resolution: {integrity: sha512-7ylylesZQ/PV29jhEDl3Ufjo6ZX7gCqJr5F7PKrqc93v7fzSymt1BpwEU8nAUXs8qzzvqhbjhK5QZg6Mt/HkBg==}
 
-  lmdb@3.5.9:
-    resolution: {integrity: sha512-4vgmIHlEPN3a764suer0WhAVq/OhoetrVHXdA/Ed1iWa1NMtUcf8ITDp1D23VOlhHvKFADA4BuC+P3MHdp8QGQ==}
+  lmdb@3.5.11:
+    resolution: {integrity: sha512-Eb0mC3qpaLsIlxwNyiIqtVT8vd9Cws2xNA5mGq/hpgYgGO5unMSf9uK3MSRxxbDgh92JlESyiqN4wVY+1G173w==}
     hasBin: true
 
   locate-path@3.0.0:
@@ -9006,8 +9006,8 @@ packages:
     resolution: {integrity: sha512-4Nsy8K5Tr6SPDH9jhKJOHf7ChDrc1zufZTVSF7x72hwuEXBqxqk9G6cK+K2NRUtB3iELRJqjXb4JPDMBjMTl2Q==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
 
-  weak-lru-cache@1.2.2:
-    resolution: {integrity: sha512-DEAoo25RfSYMuTGc9vPJzZcZullwIqRDSI9LOy+fkCJPi6hykCnfKaXTuPBDuXAUcqHXyOgFtHNp/kB2FjYHbw==}
+  weak-lru-cache@1.2.3:
+    resolution: {integrity: sha512-pF0uTATIDYJFeEX4GDD5zjOe2jU9EJbBRcpcGPonUcao7eSp2hl6VA0b2Ims9jisMX33x6zgnozvaBCEsXNGPw==}
 
   webidl-conversions@8.0.1:
     resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
@@ -11194,25 +11194,25 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@lmdb/lmdb-darwin-arm64@3.5.9':
+  '@lmdb/lmdb-darwin-arm64@3.5.11':
     optional: true
 
-  '@lmdb/lmdb-darwin-x64@3.5.9':
+  '@lmdb/lmdb-darwin-x64@3.5.11':
     optional: true
 
-  '@lmdb/lmdb-linux-arm64@3.5.9':
+  '@lmdb/lmdb-linux-arm64@3.5.11':
     optional: true
 
-  '@lmdb/lmdb-linux-arm@3.5.9':
+  '@lmdb/lmdb-linux-arm@3.5.11':
     optional: true
 
-  '@lmdb/lmdb-linux-x64@3.5.9':
+  '@lmdb/lmdb-linux-x64@3.5.11':
     optional: true
 
-  '@lmdb/lmdb-win32-arm64@3.5.9':
+  '@lmdb/lmdb-win32-arm64@3.5.11':
     optional: true
 
-  '@lmdb/lmdb-win32-x64@3.5.9':
+  '@lmdb/lmdb-win32-x64@3.5.11':
     optional: true
 
   '@manypkg/find-root@3.1.0':
@@ -16014,22 +16014,22 @@ snapshots:
 
   lines-and-columns@1.2.4: {}
 
-  lmdb@3.5.9:
+  lmdb@3.5.11:
     dependencies:
       '@harperfast/extended-iterable': 1.0.3
       msgpackr: 1.12.1
       node-addon-api: 6.1.0
       node-gyp-build-optional-packages: 5.2.2
       ordered-binary: 1.6.3
-      weak-lru-cache: 1.2.2
+      weak-lru-cache: 1.2.3
     optionalDependencies:
-      '@lmdb/lmdb-darwin-arm64': 3.5.9
-      '@lmdb/lmdb-darwin-x64': 3.5.9
-      '@lmdb/lmdb-linux-arm': 3.5.9
-      '@lmdb/lmdb-linux-arm64': 3.5.9
-      '@lmdb/lmdb-linux-x64': 3.5.9
-      '@lmdb/lmdb-win32-arm64': 3.5.9
-      '@lmdb/lmdb-win32-x64': 3.5.9
+      '@lmdb/lmdb-darwin-arm64': 3.5.11
+      '@lmdb/lmdb-darwin-x64': 3.5.11
+      '@lmdb/lmdb-linux-arm': 3.5.11
+      '@lmdb/lmdb-linux-arm64': 3.5.11
+      '@lmdb/lmdb-linux-x64': 3.5.11
+      '@lmdb/lmdb-win32-arm64': 3.5.11
+      '@lmdb/lmdb-win32-x64': 3.5.11
 
   locate-path@3.0.0:
     dependencies:
@@ -18328,7 +18328,7 @@ snapshots:
     dependencies:
       xml-name-validator: 5.0.0
 
-  weak-lru-cache@1.2.2: {}
+  weak-lru-cache@1.2.3: {}
 
   webidl-conversions@8.0.1: {}
 
