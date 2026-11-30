@@ -384,8 +384,8 @@ importers:
   packages/zelavis/services/zelavis-cloud:
     devDependencies:
       '@distilled.cloud/hetzner':
-        specifier: 1.0.0-rc.13
-        version: 1.0.0-rc.13(effect@4.0.0)
+        specifier: 1.0.0-rc.20
+        version: 1.0.0-rc.20(effect@4.0.0)
       '@effect/platform-node':
         specifier: 4.0.0
         version: 4.0.0(effect@4.0.0)(redis@6.3.0)
@@ -1582,6 +1582,11 @@ packages:
     peerDependencies:
       effect: ^4.0.0
 
+  '@distilled.cloud/core@1.0.0-rc.20':
+    resolution: {integrity: sha512-uoZ8W5QhxcSyyM6/XZzRJCKc55FC4fZfXWX2ypx8AOIC4PTOtdyDZ3fswGpVp/SRiC4ua0HYGhAgFA8Ub7Ot5Q==}
+    peerDependencies:
+      effect: ^4.1.2
+
   '@distilled.cloud/doppler@1.0.0-rc.13':
     resolution: {integrity: sha512-GgOEUCc4Bx0C+lYNfZ4OqaA3ULvqDUQTJC8gobSh1L0jfrWclv/kRcSr43v4IXyStld+saUvDfDZgeGzlE74OA==}
     peerDependencies:
@@ -1601,6 +1606,11 @@ packages:
     resolution: {integrity: sha512-FvqofgMypNkeZbnjGjWMZqvqGd9GxcMzdbi/6JrbcPaHMJG+CCBGt/mAa7mLlEovzwVaGCsBnOXJ6rP5pZjB4Q==}
     peerDependencies:
       effect: ^4.0.0
+
+  '@distilled.cloud/hetzner@1.0.0-rc.20':
+    resolution: {integrity: sha512-rbVXGKnwvCJ3xPohNYvMNJ4ZFC7Jwxm7OkDanBsitOZezpLBr9UlnRs1324IqwzoHIgc1ipvS6tz8ZY8D5STRg==}
+    peerDependencies:
+      effect: ^4.1.2
 
   '@distilled.cloud/infisical@1.0.0-rc.13':
     resolution: {integrity: sha512-Zz8ksA/Y8UUUnWag2UBxB5WYA6wLqOS78ugWJ3cOr9Ot+4bC0NJYWanq35uFInozLXWhun84USU2wOI+mdwQUQ==}
@@ -10124,6 +10134,10 @@ snapshots:
       effect: 4.0.0
       graphql: 16.11.0
 
+  '@distilled.cloud/core@1.0.0-rc.20(effect@4.0.0)':
+    dependencies:
+      effect: 4.0.0
+
   '@distilled.cloud/doppler@1.0.0-rc.13(effect@4.0.0)':
     dependencies:
       '@distilled.cloud/core': 1.0.0-rc.13(effect@4.0.0)
@@ -10142,6 +10156,11 @@ snapshots:
   '@distilled.cloud/hetzner@1.0.0-rc.13(effect@4.0.0)':
     dependencies:
       '@distilled.cloud/core': 1.0.0-rc.13(effect@4.0.0)
+      effect: 4.0.0
+
+  '@distilled.cloud/hetzner@1.0.0-rc.20(effect@4.0.0)':
+    dependencies:
+      '@distilled.cloud/core': 1.0.0-rc.20(effect@4.0.0)
       effect: 4.0.0
 
   '@distilled.cloud/infisical@1.0.0-rc.13(effect@4.0.0)':
