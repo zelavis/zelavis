@@ -49,8 +49,9 @@ const usable = (scoped: Config, name: string, hosted: boolean) => { const entry 
 export const handlesProjectPath = (context: ScreenContext) => {
   if (!context.projectId) return false;
   const [, , , section, rest] = context.path.split("/");
-  // Tables use the server view; operator pages are native screens here.
+  // Tables and Domains use compiled Fuzor server views; operator pages are native screens here.
   if (section === "database") return rest === "tenants" || rest === "cross-tenant-indexes" || rest === "images" || rest === "shards";
+  if (section === "domains" && !rest) return false;
   return !section || !LEGACY_SECTIONS.has(section);
 };
 

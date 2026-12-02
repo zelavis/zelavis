@@ -17,7 +17,7 @@ const documents = [{ id: "row-a", version: 1, data: { title: "Server A", count: 
 const project = { id: "view-lab", name: "View laboratory", recipe: { name: "@zelavis/app" }, runtime: { status: "running" } };
 const api = "/zelavis/api/v1", proxy = `${api}/runtime/projects/view-lab/proxy${api}`;
 const fixtureService = { name: "@fixture/page", scope: "extension", status: "installed", apiPath: `${api}/plugins/fixture`, menus: [{ title: "Fixture page", path: "/fixture/page", page: { src: `${api}/runtime/service-page-assets/%40fixture%2Fpage/dist/dashboard.html` } }] };
-let schemas = [{ collection: "articles", version: 1, active: true, fields: [{ name: "title", field: { _tag: "TextField", label: "Article title", required: true } }, { name: "count", field: { _tag: "IntegerField", label: "Article count", required: false } }] }];
+let schemas = [{ collection: "articles", version: 1, active: true, description: "Articles for editors.", interfaces: { lenses: { custom: false } }, fields: [{ name: "title", field: { _tag: "TextField", label: "Article title", required: true } }, { name: "count", field: { _tag: "IntegerField", label: "Article count", required: false } }] }];
 const config = { access: { mode: "owner", label: "Owner", principal: { id: "owner", type: "user", permissions: ["*"], roles: ["owner"] } }, services: [{ name: "@zelavis/new-ui", scope: "system", apiPath: api + "/plugins/newui", menus: [serverNavigationMenu] }], serviceRegistry: [fixtureService], rootPath: "/zelavis", api: { basePath: api }, capabilities: { database: { available: true, used: true } } };
 const marketplaceFixtures = [
   { name: "@fixture/app", version: "1.0.0", kind: "app", scope: "system", status: "installed", marketplace: { title: "Fixture App" } },
@@ -47,6 +47,16 @@ const upstream = createServer(async (req, res) => {
   if (path.endsWith("/runtime/settings")) return send({ rootPath: "/zelavis", apiBasePath: api, runtimeEngine: { current: "node", desired: "node", available: ["node"], restartRequired: false }, theme: "auto", pageBuilderEnabled: false, preferences: {}, persistence: "runtime", editable: { rootPath: true, runtimeEngine: true, theme: true, pageBuilder: true }, restartRequired: false });
   if (path === `${api}/runtime/system-store/namespaces`) return send({ namespaces: [] });
   if (path === `${api}/runtime/projects`) return send({ projects: [project] });
+  if (req.method === "POST") {
+    const lifecyclePath = `${api}/runtime/projects/view-lab/`;
+    const action = path.startsWith(lifecyclePath) ? path.slice(lifecyclePath.length) : "";
+    if (["start", "stop", "restart"].includes(action)) {
+      project.runtime.status = action === "stop" ? "stopped" : "running";
+      return send({ project });
+    }
+  }
+  if (path === `${api}/runtime/projects/view-lab/domains`) return send({ domains: [{ hostname: "app.example.com", tlsMode: "external", dns: "manual", state: "active", revision: 1, publicUrl: "https://app.example.com/" }] });
+  if (path === `${api}/runtime/projects/view-lab/domains/hosted-zones`) return send({ zones: [] });
   if (path === `${proxy}/database/documents/collections`) return send({ collections: [{ name: "articles", tenantId: "tenant-a", surface: "database", documentCount: 2 }] });
   if (path === `${proxy}/database/schemas`) return send({ collections: [] });
   if (path === `${proxy}/database/menu/tables`) return send({ items: [{ title: "Articles", search: { databaseTenant: "tenant-a", databaseTable: "articles" } }] });
@@ -58,6 +68,7 @@ const upstream = createServer(async (req, res) => {
   }
   if (path === `${api}/runtime/assistant/threads/thread-1/messages`) { thread.messages.push({ id: "reply-2", role: "assistant", content: `Received: ${body.content}` }); return send({ thread }); }
   if (path === `${api}/runtime/assistant/provider`) return send({ source: "stored", model: "test-model", provider: "openai", hasApiKey: true });
+  if (path === `${api}/runtime/assistant/audit`) return send({ records: [] });
   if (path === `${api}/runtime/edge/onboard`) return send({ status: "configured" });
   if (path === `${api}/runtime/services` || path === `${proxy}/runtime/services`) {
     if (req.method === "POST") {
@@ -74,7 +85,7 @@ const upstream = createServer(async (req, res) => {
       assert.equal(body.tenantId, "tenant-a");
       if (schemas.some(schema => schema.version === body.version)) return send({ error: "Schema version already exists" }, 409);
       if (body.activate) schemas = schemas.map(schema => ({ ...schema, active: false }));
-      const schema = { collection: "articles", version: body.version, active: body.activate, fields: body.fields }; schemas.push(schema); return send(schema);
+      const schema = { collection: "articles", version: body.version, active: body.activate, fields: body.fields, description: body.description, interfaces: body.interfaces }; schemas.push(schema); return send(schema);
     }
     return send({ collection: "articles", schemas });
   }
@@ -158,6 +169,7 @@ try {
       await startup.locator(".header").waitFor({ state: "visible" });
       await startup.waitForFunction(() => Boolean(window.startupShell));
       const header = await startup.locator(".header").boundingBox();
+      const rail = await startup.locator("#dashboard-navigation").boundingBox();
       const footer = await startup.locator("[data-shell-footer]").boundingBox();
       const workspace = await startup.locator("#workspace").boundingBox();
       assert.ok(blockedScripts > 0, "the application scripts are actually held");
@@ -179,6 +191,9 @@ try {
       for (const key of ["x", "y", "width", "height"]) {
         assert.ok(Math.abs(header[key] - nextHeader[key]) < 1, `header ${key} stays stable through startup`);
         assert.ok(Math.abs(footer[key] - nextFooter[key]) < 1, `footer ${key} stays stable through startup: ${JSON.stringify(footer)} -> ${JSON.stringify(nextFooter)}`);
+      }
+      if (viewport.width >= 1024) {
+        assert.deepEqual(await startup.locator("#dashboard-navigation").boundingBox(), rail, "the desktop sidebar stays in place through startup");
       }
       const nextWorkspace = await startup.locator("#workspace").boundingBox();
       for (const key of ["x", "y", "width"]) assert.ok(Math.abs(workspace[key] - nextWorkspace[key]) < 1, `workspace ${key} stays stable through startup: ${JSON.stringify(workspace)} -> ${JSON.stringify(nextWorkspace)}`);
@@ -231,12 +246,158 @@ try {
     await page.mouse.move(x + drift, y);
     await page.mouse.up();
   };
+  for (const width of [1440, 390]) {
+    const mobile = width === 390;
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${origin}/zelavis/?sidebarView=menu`, { waitUntil: "networkidle" });
+    await page.waitForSelector(".dashboard[data-menu-ready]");
+    const platformNav = page.getByRole("navigation", { name: "Platform navigation", exact: true });
+    assert.equal(await page.locator('.navigation-panel nav a[href*="/projects/view-lab"]').count(), 0);
+    const projectsLink = platformNav.getByRole("link", { name: "Projects", exact: true });
+    await projectsLink.locator("svg").waitFor();
+    assert.equal(await projectsLink.locator(".sidebar-item-icon").getAttribute("aria-hidden"), "true");
+    await projectsLink.click();
+    await page.waitForURL(url => url.pathname === "/zelavis/projects" && !url.searchParams.has("sidebar"));
+    const card = page.locator("[data-screen-content] article").filter({ has: page.getByRole("heading", { name: "View laboratory", exact: true }) });
+    const trigger = card.getByRole("button", { name: "Runtime actions for View laboratory", exact: true });
+    const menu = card.getByRole("menu");
+    await page.locator('[data-screen-content]:not([aria-busy]) button[aria-haspopup="menu"][aria-expanded="false"][aria-label="Runtime actions for View laboratory"]').waitFor();
+    const search = page.getByRole("searchbox", { name: "Search projects" });
+    await search.click();
+    const outline = await search.evaluate(input => {
+      const workspace = input.closest("#workspace");
+      const area = workspace.getBoundingClientRect();
+      const field = input.getBoundingClientRect();
+      const style = getComputedStyle(input);
+      const outset = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      return {
+        visible: input.matches(":focus-visible") && style.outlineStyle !== "none" && outset > 0,
+        fits: field.top - outset >= area.top && field.left - outset >= area.left
+          && field.bottom + outset <= area.top + workspace.clientHeight
+          && field.right + outset <= area.left + workspace.clientWidth,
+      };
+    });
+    assert.deepEqual(outline, { visible: true, fits: true }, "the Projects search focus ring fits inside the workspace");
+    assert.equal(await menu.count(), 0, "lifecycle menu starts closed");
+    if (mobile) {
+      await trigger.tap();
+      await menu.getByRole("menuitem", { name: "Stop", exact: true }).tap();
+      await page.getByText("View laboratory stopped.", { exact: true }).waitFor();
+      await trigger.tap();
+      await menu.getByRole("menuitem", { name: "Start", exact: true }).tap();
+      await page.getByText("View laboratory started.", { exact: true }).waitFor();
+    } else {
+      await trigger.press("ArrowDown");
+      await menu.waitFor();
+      await menu.press("Escape");
+      await menu.waitFor({ state: "hidden" });
+      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Runtime actions for View laboratory");
+      await trigger.press("ArrowDown");
+      await menu.waitFor();
+      await menu.press("Home");
+      const highlighted = menu.locator("[data-highlighted]");
+      await highlighted.filter({ hasText: /^Stop$/ }).waitFor();
+      await menu.press("ArrowDown");
+      await highlighted.filter({ hasText: /^Restart$/ }).waitFor();
+      await menu.press("Enter");
+      await page.getByText("View laboratory restarted.", { exact: true }).waitFor();
+    }
+    await menu.waitFor({ state: "hidden" });
+    await card.getByRole("link", { name: "Open", exact: true }).click();
+    await page.waitForURL(url => url.pathname === "/zelavis/projects/view-lab");
+    if (mobile) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("navigation", { name: "View laboratory navigation", exact: true }).getByRole("link", { name: "Overview", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Back to Platform", exact: true }).click();
+    await platformNav.getByRole("link", { name: "Projects", exact: true }).waitFor();
+    assert.equal(await page.locator('.navigation-panel nav a[title="View laboratory"]').count(), 0);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  project.runtime.status = "provisioning";
+  try {
+    await page.goto(`${origin}/zelavis/projects`, { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "Runtime actions for View laboratory" }).click();
+    assert.equal(await page.getByRole("menuitem", { name: "Restart" }).getAttribute("aria-disabled"), "true");
+  } finally {
+    project.runtime.status = "running";
+  }
+  console.log("Projects: touch Start and Stop, keyboard Restart and Escape, and disabled Restart while provisioning passed.");
   await page.goto(`${origin}/zelavis/`, { waitUntil: "networkidle" });
   // The sidebar is rebuilt once when the Platform's full menu arrives; interact after that.
   await page.waitForSelector(".dashboard[data-menu-ready]");
-  await pointerClick(page.getByRole("link", { name: "Server", exact: true }), 1);
-  await page.waitForURL(/\/zelavis\/server\?sidebar=server/, { timeout: 10000 });
+  const screen = page.locator("[data-screen-content]");
+  const previousScreen = await screen.locator("input[aria-label='Search projects']").elementHandle();
+  let releaseNavigation;
+  const navigationGate = new Promise(resolve => { releaseNavigation = resolve; });
+  const holdNavigation = async route => { await navigationGate; await route.continue(); };
+  await page.route("**/api/v1/auth/bootstrap", holdNavigation);
+  try {
+    await pointerClick(page.getByRole("link", { name: "Server", exact: true }), 1);
+    await page.waitForURL(/\/zelavis\/server\?sidebar=server/, { timeout: 10000 });
+    await page.waitForSelector('[data-screen-content][aria-busy="true"]');
+    assert.ok(await previousScreen.isVisible(), "the outgoing screen remains visible while navigation waits for data");
+    assert.ok(await screen.evaluate(element => element.inert), "the outgoing screen cannot act on the destination URL");
+    assert.ok(await page.getByRole("button", { name: "Back to Platform", exact: true }).isEnabled(), "the sidebar stays usable");
+    releaseNavigation();
+    await page.waitForSelector('[data-screen-content]:not([aria-busy])');
+    assert.equal(await previousScreen.evaluate(element => element.isConnected), false, "the previous screen is replaced after the destination loads");
+    assert.equal(await screen.evaluate(element => element.inert), false, "the destination is interactive");
+  } finally {
+    releaseNavigation();
+    await page.unroute("**/api/v1/auth/bootstrap", holdNavigation);
+  }
   await pointerClick(page.getByRole("button", { name: "Back to Platform", exact: true }), 1);
+  await page.waitForURL(/\/zelavis\/$/, { timeout: 10000 });
+  // Compiled Fuzor server view (Domains): renders its static form card and compile-time
+  // layout-matched skeletons immediately while /_fuzor/data is pending, then swaps atomically
+  // to real keyed domain cards and remembers geometry for repeat visits.
+  let releaseDomainsData;
+  const domainsGate = new Promise(resolve => { releaseDomainsData = resolve; });
+  const holdDomainsData = async route => { await domainsGate; await route.continue(); };
+  await page.route("**/_fuzor/data/**", holdDomainsData);
+  try {
+    await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/zelavis/projects/view-lab/domains";
+      link.dataset.testDomainsNav = "1";
+      document.body.append(link);
+      link.click();
+      link.remove();
+    });
+    await page.waitForURL(/\/zelavis\/projects\/view-lab\/domains/, { timeout: 10000 });
+    await page.locator("fuzor-router.server-workspace [data-domains-connect]").waitFor();
+    assert.ok(await page.locator("fuzor-router.server-workspace").getByRole("heading", { name: "Connect a hostname", exact: true }).isVisible(), "static Domains card renders immediately without waiting for data");
+    const skeletons = page.locator("fuzor-router.server-workspace [data-project-domains] [data-fz-skeleton]");
+    assert.equal(await skeletons.count(), 2, "compile-time layout-matched skeleton cards appear while data is pending");
+    assert.equal(await skeletons.first().getAttribute("aria-hidden"), "true");
+    assert.equal(await skeletons.first().evaluate(el => el.inert), true);
+    assert.equal(await page.locator("fuzor-router.server-workspace [data-domains-workspace]").getAttribute("data-fz-state"), "pending");
+    releaseDomainsData();
+    await page.locator('fuzor-router.server-workspace [data-domain="app.example.com"]').waitFor();
+    assert.equal(await skeletons.count(), 0, "skeleton cards are removed atomically when real rows commit");
+    assert.equal(await page.locator("fuzor-router.server-workspace [data-domains-workspace]").getAttribute("data-fz-state"), "ready");
+    assert.equal(await page.locator("fuzor-router.server-workspace a[data-domain-open]").getAttribute("href"), "https://app.example.com/");
+  } finally {
+    releaseDomainsData();
+    await page.unroute("**/_fuzor/data/**", holdDomainsData);
+  }
+  // Second visit adapts skeleton count from compile-time default (2) to observed row count (1).
+  await page.goBack();
+  await page.waitForURL(/\/zelavis\/$/, { timeout: 10000 });
+  let releaseSecondDomainsData;
+  const secondDomainsGate = new Promise(resolve => { releaseSecondDomainsData = resolve; });
+  const holdSecondDomainsData = async route => { await secondDomainsGate; await route.continue(); };
+  await page.route("**/_fuzor/data/**", holdSecondDomainsData);
+  try {
+    await page.goForward();
+    await page.waitForURL(/\/zelavis\/projects\/view-lab\/domains/, { timeout: 10000 });
+    assert.equal(await page.locator("fuzor-router.server-workspace [data-project-domains] [data-fz-skeleton]").count(), 1, "repeat visit adapts skeleton count to observed geometry");
+    releaseSecondDomainsData();
+    await page.locator('fuzor-router.server-workspace [data-domain="app.example.com"]').waitFor();
+  } finally {
+    releaseSecondDomainsData();
+    await page.unroute("**/_fuzor/data/**", holdSecondDomainsData);
+  }
+  await page.goBack();
   await page.waitForURL(/\/zelavis\/$/, { timeout: 10000 });
   await page.setViewportSize({ width: 800, height: 900 });
   await page.getByRole("button", { name: "Open navigation", exact: true }).click();
@@ -270,12 +431,91 @@ try {
   await touch.detach();
   await page.setViewportSize({ width: 1440, height: 1000 });
   console.log("Sidebar: desktop/mobile trackpad drift and keyboard Back navigate on the first click; real touch swipes still synchronize the URL");
+  for (const width of [1440, 390, 320]) {
+    const mobile = width < 1024;
+    const height = 900;
+    await page.setViewportSize({ width, height });
+    await page.goto(`${origin}/zelavis/settings${mobile ? "/appearance" : ""}?sidebarView=content`, { waitUntil: "networkidle" });
+    const workspace = page.locator("#workspace");
+    const card = workspace.locator(".k-page > .k-card").first();
+    await card.waitFor();
+    const settings = await card.evaluate(element => ({
+      gap: parseFloat(getComputedStyle(element.parentElement).rowGap),
+      radius: getComputedStyle(element).borderTopLeftRadius,
+    }));
+    const header = page.locator(".header");
+    const headerBounds = await header.boundingBox();
+    assert.equal(headerBounds.y, settings.gap, "top bar is inset from the top");
+    assert.ok(await header.evaluate(element => element.scrollWidth <= element.clientWidth), "top bar controls fit within the inset");
+    assert.equal(width - headerBounds.x - headerBounds.width, settings.gap, "top bar is inset from the right");
+    const cardBounds = await card.boundingBox();
+    assert.equal(cardBounds.x, headerBounds.x, "Settings cards align with the left edge of the top bar");
+    assert.equal(cardBounds.width, headerBounds.width, "Settings cards match the top bar width");
+    assert.deepEqual(await header.evaluate(element => {
+      const { borderTopLeftRadius, borderTopRightRadius, borderBottomRightRadius, borderBottomLeftRadius } = getComputedStyle(element);
+      return [borderTopLeftRadius, borderTopRightRadius, borderBottomRightRadius, borderBottomLeftRadius];
+    }), Array(4).fill(settings.radius), "top bar matches the Settings corners");
+    if (mobile) {
+      assert.equal(headerBounds.x, settings.gap, "top bar is inset from the left on mobile");
+      assert.equal((await workspace.boundingBox()).x, 0, "mobile content uses the full viewport");
+      await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+      await page.waitForURL(/sidebarView=menu/);
+    }
+    const rail = page.locator("#dashboard-navigation");
+    const bounds = await rail.boundingBox();
+    const top = mobile ? (await page.locator(".main").boundingBox()).height : 0;
+    assert.equal(bounds.x, settings.gap);
+    assert.equal(bounds.y - top, settings.gap);
+    assert.equal(height - bounds.y - bounds.height, settings.gap);
+    const iconBottoms = await rail.locator("[data-shell-footer] svg").evaluateAll(icons => icons.map(icon => icon.getBoundingClientRect().bottom));
+    assert.deepEqual(iconBottoms, Array(5).fill(bounds.y + bounds.height - settings.gap), "utility icons use the shared gap above the sidebar bottom");
+    const switchRadius = await rail.getByRole("button", { name: "Home", exact: true }).evaluate(button => getComputedStyle(button).borderRadius);
+    assert.equal(switchRadius, "8px", "keep the utility buttons' reference radius");
+    assert.equal(settings.radius, switchRadius, "dashboard surfaces use the utility buttons' radius");
+    if (mobile) {
+      assert.equal(width - bounds.x - bounds.width, settings.gap);
+      assert.equal(bounds.y - headerBounds.y - headerBounds.height, settings.gap);
+    } else {
+      assert.equal(headerBounds.x - bounds.x - bounds.width, settings.gap);
+      assert.equal(cardBounds.y - headerBounds.y - headerBounds.height, settings.gap);
+      const lastCard = workspace.locator(".k-page > .k-card").last();
+      const lastBefore = await lastCard.boundingBox();
+      assert.ok(lastBefore.y + lastBefore.height > bounds.y + bounds.height, "the Settings page extends below the workspace");
+      await page.locator("#workspace[data-scroll-below]:not([data-scroll-above])").waitFor();
+      await workspace.evaluate(element => { element.scrollTop = (element.scrollHeight - element.clientHeight) / 2; });
+      await page.locator("#workspace[data-scroll-above][data-scroll-below]").waitFor();
+      const viewport = page.locator(".workspace-viewport");
+      const fades = await viewport.evaluate(element => ["::before", "::after"].map(part => {
+        const style = getComputedStyle(element, part);
+        const edge = part === "::before" ? style.insetBlockStart : style.insetBlockEnd;
+        return [style.position, edge, style.backdropFilter];
+      }));
+      assert.deepEqual(fades, Array(2).fill(["absolute", "0px", "blur(4px)"]), "both fades cover the fixed viewport edges");
+      assert.deepEqual(await viewport.boundingBox(), await workspace.boundingBox(), "the fades end at the same edges that clip the scrolling content");
+      if (process.argv.includes("--screenshots")) await page.screenshot({ path: "/tmp/zelavis-workspace-scroll-fade.png" });
+      await workspace.evaluate(element => { element.scrollTop = element.scrollHeight; });
+      await page.locator("#workspace[data-scroll-above]:not([data-scroll-below])").waitFor();
+      const scrolledBounds = await workspace.boundingBox();
+      const lastAfter = await lastCard.boundingBox();
+      assert.equal(scrolledBounds.y, headerBounds.y + headerBounds.height, "the scroll fade meets the bottom of the top bar");
+      assert.ok(Math.abs(lastAfter.y + lastAfter.height - bounds.y - bounds.height) < 1, "the last Settings card aligns with the sidebar at the end of the scroll");
+    }
+    const corners = await rail.evaluate(element => {
+      const { borderTopLeftRadius, borderTopRightRadius, borderBottomRightRadius, borderBottomLeftRadius } = getComputedStyle(element);
+      return [borderTopLeftRadius, borderTopRightRadius, borderBottomRightRadius, borderBottomLeftRadius];
+    });
+    assert.deepEqual(corners, Array(4).fill(settings.radius));
+  }
+  console.log("Dashboard: the sidebar and top bar share the Settings cards’ gap and corner radius on desktop and mobile.");
   for (const viewport of [{ width: 1440, height: 360 }, { width: 390, height: 360 }]) {
     await page.setViewportSize(viewport);
     await page.goto(`${origin}/zelavis/server?sidebar=server&sidebarView=menu`, { waitUntil: "networkidle" });
     const rail = page.locator("#dashboard-navigation");
-    const menu = rail.locator('swiper-container[aria-label="Platform navigation"] .navigation-panel[aria-hidden="false"]');
-    await menu.getByRole("navigation", { name: "Server navigation" }).waitFor();
+    const panel = rail.locator('swiper-container[aria-label="Platform navigation"] .navigation-panel[aria-hidden="false"]');
+    const menu = panel.locator(".sidebar-scrollport");
+    const heading = panel.getByRole("button", { name: "Back to Platform", exact: true });
+    const navigation = menu.getByRole("navigation", { name: "Server navigation" });
+    await navigation.waitFor();
     const assertScrollport = async panel => {
       const geometry = await panel.evaluate(element => {
         const aside = element.closest("aside");
@@ -289,28 +529,40 @@ try {
           overflow: element.scrollHeight - element.clientHeight,
         };
       });
-      assert.ok(Math.abs(geometry.edge) < 1, "the sidebar scrollport ends at its divider");
+      assert.ok(Math.abs(geometry.edge) < 1, "the sidebar scrollport ends at its inside edge");
       assert.ok(geometry.inset >= 14 && geometry.overflow > 0, "inset content overflows within the sidebar");
       assert.equal(geometry.thumb, "3px");
       return geometry.thumbColor;
     };
     await page.locator("html").evaluate(root => { root.dataset.dashboardTheme = "light"; });
     assert.equal(await assertScrollport(menu), "rgb(201, 201, 201)");
+    await menu.and(page.locator("[data-scroll-below]:not([data-scroll-above])")).waitFor();
     const menuBounds = await menu.boundingBox();
+    const headingBounds = await heading.boundingBox();
+    assert.ok(headingBounds.y + headingBounds.height <= menuBounds.y, "the Back button sits above the scrollport");
+    assert.equal(menuBounds.y, (await navigation.getByRole("link").first().boundingBox()).y, "the scrollbar begins at the first menu item");
     const footer = rail.locator(".sidebar-switches");
     const footerTop = (await footer.boundingBox()).y;
     await page.mouse.move(menuBounds.x + 30, menuBounds.y + menuBounds.height / 2);
     await page.mouse.wheel(0, 160);
     await page.waitForFunction(() =>
-      document.querySelector('#dashboard-navigation swiper-container[aria-label="Platform navigation"] .navigation-panel[aria-hidden="false"]')?.scrollTop > 0);
+      document.querySelector('#dashboard-navigation .navigation-panel[aria-hidden="false"] .sidebar-scrollport')?.scrollTop > 0);
+    assert.deepEqual(await heading.boundingBox(), headingBounds, "the Back button stays fixed when the menu scrolls");
     assert.equal((await footer.boundingBox()).y, footerTop, "sidebar footer stays fixed when the menu scrolls");
+    await menu.and(page.locator("[data-scroll-above]")).waitFor();
+    assert.equal(await menu.evaluate(element => getComputedStyle(element, "::before").backdropFilter), "blur(4px)");
+    await menu.evaluate(element => { element.scrollTop = (element.scrollHeight - element.clientHeight) / 2; });
+    await menu.and(page.locator("[data-scroll-above][data-scroll-below]")).waitFor();
+    assert.equal(await menu.evaluate(element => getComputedStyle(element, "::after").backdropFilter), "blur(4px)");
+    if (viewport.width === 1440 && process.argv.includes("--screenshots")) await page.screenshot({ path: "/tmp/zelavis-sidebar-scroll-fade.png" });
     await page.mouse.move(viewport.width - 5, 5);
     await page.locator("html").evaluate(root => { root.dataset.dashboardTheme = "dark"; });
     assert.equal(await assertScrollport(menu), "rgb(90, 90, 96)");
     await footer.getByRole("button", { name: "Account", exact: true }).click();
-    const utility = rail.locator('.sidebar-utilities .utility-panel[aria-hidden="false"]');
+    const utility = rail.locator('.sidebar-utilities .utility-panel[aria-hidden="false"] .sidebar-scrollport');
     await utility.getByRole("button", { name: "Log out", exact: true }).waitFor({ state: "attached" });
     await assertScrollport(utility);
+    await utility.and(page.locator("[data-scroll-below]")).waitFor();
     await page.locator("html").evaluate(root => { root.dataset.dashboardTheme = "light"; });
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -483,12 +735,14 @@ try {
     assert.equal(await page.getByRole("button", { name: "Deutsch (Deutschland)", exact: true }).getAttribute("aria-pressed"), "true");
     await switches.getByRole("button", { name: "Search", exact: true }).click();
     await page.getByRole("searchbox", { name: "Search Zelavis" }).fill("laboratory");
-    await page.getByRole("link", { name: "View laboratory", exact: true }).waitFor();
-    assert.equal(await page.locator(".sidebar-utilities").getByRole("link").count(), 1);
+    await page.getByText("No matching destinations.", { exact: true }).waitFor();
+    await page.getByRole("searchbox", { name: "Search Zelavis" }).fill("Projects");
+    assert.equal(await page.locator(".sidebar-utilities").getByRole("link", { name: "Projects", exact: true }).getAttribute("href"), "/zelavis/projects");
     await switches.getByRole("button", { name: "Notifications", exact: true }).click();
     await page.getByRole("link", { name: "Security checklist", exact: true }).waitFor();
     await switches.getByRole("button", { name: "Assistant", exact: true }).click();
     assert.match(await page.getByRole("link", { name: "Open chat", exact: true }).getAttribute("href"), /project=view-lab/);
+    assert.equal(await page.locator(".sidebar-utilities").getByRole("link", { name: /view laboratory/i }).count(), 0);
     await page.locator(".sidebar-utilities").getByRole("button", { name: "Back to navigation", exact: true }).click();
     assert.ok(await page.evaluate(() => window.utilityInput === document.querySelector('[aria-label="Selected record JSON"]')), `${library}: utilities retain input identity`);
     assert.equal(JSON.parse(await json.inputValue()).title, `Utility draft ${library}`);
@@ -564,6 +818,18 @@ try {
   }
   await page.goto(route + "&databasePanel=schema", { waitUntil: "networkidle" });
   await page.getByLabel("Schema fields JSON").waitFor();
+  const collectionAccess = page.getByRole("region", { name: "API & Access", exact: true });
+  await collectionAccess.getByRole("heading", { name: "API & Access", exact: true }).waitFor();
+  assert.equal(await collectionAccess.getByRole("button", { name: "Save API & Access" }).isDisabled(), true);
+  await collectionAccess.getByRole("checkbox", { name: "MCP tools", exact: true }).uncheck();
+  await collectionAccess.getByRole("button", { name: "Save API & Access" }).click();
+  await page.getByText("Saved API & Access in schema v2.", { exact: true }).waitFor();
+  assert.deepEqual(schemas.at(-1).fields, schemas[0].fields, "An API & Access save preserves the fields");
+  assert.equal(schemas.at(-1).description, "Articles for editors.");
+  assert.equal(schemas.at(-1).interfaces.lenses.mcp, false);
+  assert.equal(schemas.at(-1).interfaces.lenses.custom, false);
+  await page.reload({ waitUntil: "networkidle" });
+  assert.equal(await collectionAccess.getByRole("checkbox", { name: "MCP tools", exact: true }).isChecked(), false);
   const fieldName = page.getByLabel("Field name", { exact: true }); await fieldName.fill("published");
   await page.getByLabel("Field label", { exact: true }).fill("Published");
   await page.getByLabel("Field type", { exact: true }).click();
@@ -574,8 +840,9 @@ try {
   await page.reload({ waitUntil: "networkidle" }); await page.getByLabel("Schema fields JSON").waitFor();
   assert.equal(JSON.parse(await page.getByLabel("Schema fields JSON").inputValue()).at(-1).name, "published");
   await page.getByRole("button", { name: "Save and activate new schema version", exact: true }).click();
-  await page.locator("zv-select-item", { hasText: "v2 · active" }).waitFor({ state: "attached" });
+  await page.locator("zv-select-item", { hasText: "v3 · active" }).waitFor({ state: "attached" });
   assert.equal(schemas.at(-1).fields.at(-1).name, "published");
+  assert.equal(schemas.at(-1).interfaces.lenses.mcp, false, "A field edit preserves the active access policy");
   await page.getByRole("button", { name: "Records", exact: true }).click();
   await page.getByLabel("Article title", { exact: true }).waitFor();
   await page.getByLabel("Article title", { exact: true }).fill("Typed draft");
@@ -606,7 +873,7 @@ try {
   await page.waitForURL(/\/zelavis\/login/);
   assert.ok(signedOut, "Account logout calls the existing session endpoint");
   assert.equal(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith("zelavis:new-ui:drafts:1:")).length), 0, "Logout clears tab draft journals");
-  console.log("Sidebar utilities: five footer switches, project search/chat links, Account/Settings/Language, desktop input identity, mobile reload/Back and logout passed.");
+  console.log("Sidebar utilities: five footer switches, destination search and scoped chat, Account/Settings/Language, desktop input identity, mobile reload/Back and logout passed.");
   assert.equal(errors.length, 0, errors.join("\n"));
   console.log("Generated SSR registry, project proxy authorization, and the Glide grid adapter passed against the isolated API fixture.");
 } finally {

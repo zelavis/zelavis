@@ -284,6 +284,11 @@ test("injection puts the runtime at the top of the head, once, and respects an o
   const optedOut = '<head><meta name="zelavis-service-ui" content="none"></head><body></body>';
   assert.equal(injectServiceUi(optedOut, links), optedOut);
   assert.equal(injectServiceUi("<head><META NAME='zelavis-service-ui' CONTENT='none'></head>", links), "<head><META NAME='zelavis-service-ui' CONTENT='none'></head>");
+  const withLayout = { ...links, layoutScript: "/layout.js" };
+  const layoutOnly = injectServiceUi(optedOut, withLayout);
+  assert.match(layoutOnly, /<script type="module" src="\/layout\.js" data-zelavis-service-layout><\/script>/);
+  assert.doesNotMatch(layoutOnly, /data-zelavis-service-ui/);
+  assert.equal(injectServiceUi(layoutOnly, withLayout), layoutOnly);
 });
 
 test("a frontend with no component runtime adds nothing and serves 404", async () => {

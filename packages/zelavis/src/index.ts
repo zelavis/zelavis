@@ -2261,7 +2261,10 @@ function resolveRuntimeManagementCore(
     const type = response.headers ? new Headers(response.headers).get("content-type") ?? "" : "";
     if (!ui || response.status !== 200 || !type.startsWith("text/html") || !(typeof body === "string" || body instanceof Uint8Array)) return response;
     const base = joinPathParts(rootPath, context.apiPrefix, context.apiVersion, "runtime");
-    return { ...response, body: injectServiceUi(typeof body === "string" ? body : new TextDecoder().decode(body), { stylesheet: `${base}/service-ui.css`, script: `${base}/service-ui.js` }) };
+    const layout = ui.layoutModule;
+    const layoutScript = layout && /^[a-zA-Z0-9_-]+-[a-zA-Z0-9_-]{8}\.js$/.test(layout) && Object.hasOwn(ui.modules, layout)
+      ? `${base}/service-ui/${layout}` : undefined;
+    return { ...response, body: injectServiceUi(typeof body === "string" ? body : new TextDecoder().decode(body), { stylesheet: `${base}/service-ui.css`, script: `${base}/service-ui.js`, layoutScript }) };
   };
   /** An HTML page gets the installed frontend's components unless it opts out (see `platform/service-page-ui.ts`). */
   const renderServicePageAsset = (serviceName: string, bundle: string, assetPath: string) =>

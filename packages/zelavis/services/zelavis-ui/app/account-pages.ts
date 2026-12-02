@@ -240,7 +240,7 @@ export const accountScreen = Effect.fn("ui.account.screen")(function*(context: A
   const temporary = node("div");
   const heading = context.site ? node("header", { class: "app-auth-header" },
     node("a", { href: "/" }, "Back to site"), node("h1", {}, accountPageTitles[path])) : undefined;
-  const screen = node("section", { class: "account-page narrow" }, heading, links, status, temporary, node("div", { class: "panel" }, data));
+  const screen = node("section", { class: "account-page" }, heading, links, status, temporary, node("div", { class: "panel" }, data));
   const changes = yield* Queue.sliding<void>(1);
   const scope = yield* Scope.Scope;
   yield* Effect.addFinalizer(() => Effect.sync(() => {

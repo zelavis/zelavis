@@ -56,10 +56,10 @@ test("native and managed Project domain menus use exact view and domain grants",
 });
 
 test("permission-filtered navigation removes provisional server links and preserves the Project", () => {
-  const base = panelsFor("one", { id: "one", name: "One" }, undefined, undefined, [{ id: "one", name: "One" }], true);
+  const base = panelsFor("one", { id: "one", name: "One" });
   const platform = workspacePanels(base, [{ title: "Projects", path: "/projects" }]);
   const scoped = workspacePanels(platform, [{ title: "Overview", path: "/projects/one" }], "one");
-  assert.deepEqual(scoped[0].items.map(item => item.label), ["Projects", "One"]);
+  assert.deepEqual(scoped[0].items.map(item => item.label), ["Projects"]);
   assert.equal(scoped.find(panel => panel.id === "project").label, "One");
 });
 test("Platform extensions appear only in their own slide regardless of claimed surface", () => {
@@ -70,8 +70,8 @@ test("Platform extensions appear only in their own slide regardless of claimed s
 });
 test("reconstructs Project domain ancestry and validates explicit URL trails", () => {
   const panels = panelsFor(project.id, project);
-  assert.deepEqual(resolveTrail(panels, ["projects", "project", "database"], null).map(p => p.id), ["platform", "projects", "project", "database"]);
-  assert.deepEqual(resolveTrail(panels, ["server"], "projects/project").map(p => p.id), ["platform", "projects", "project"]);
+  assert.deepEqual(resolveTrail(panels, ["project", "database"], null).map(p => p.id), ["platform", "project", "database"]);
+  assert.deepEqual(resolveTrail(panels, ["server"], "projects/project").map(p => p.id), ["platform", "project"]);
   assert.deepEqual(resolveTrail(panels, ["server"], "").map(p => p.id), ["platform"]);
   assert.deepEqual(resolveTrail(panels, [], "server/project/database").map(p => p.id), ["platform", "server"]);
 });
@@ -97,12 +97,6 @@ test("dynamic tables preserve tenant selection and group read-only system views"
   assert.equal(trail.at(-1).id, "system-tables");
   assert.equal(new URL(trail.at(-1).path, "http://test").searchParams.get("databaseSystemView"), "events");
 });
-test("Projects panel uses the complete runtime list without duplicating the current Project", () => {
-  const panels = panelsFor(project.id, project, undefined, undefined, [project, { ...project, id: "other", name: "Other" }]);
-  assert.deepEqual(panels.find(p => p.id === "projects").items.map(i => i.label), ["Overview", "Create project", "Customer", "Other"]);
-});
-
-
 test("explicit Project routes recover their domain without an invented section parameter", async () => {
   const { dashboardSection } = await import("../app/routes.ts");
   assert.equal(dashboardSection("/projects/project/storage", { projectId: "project" }), "storage");
@@ -268,41 +262,25 @@ test("the Marketplace lists an extension under Plugins and keeps trusted service
   assert.deepEqual(selectItems(registry, "apps").map(item => item.name), ["@zelavis/app"], "apps keep their own tab, trusted or not");
 });
 
-test("the desktop root slide lists Projects and the projects under it, with no Projects slide to open", async () => {
-  const { trailForLocation } = await import("../app/navigation-model.ts");
-  const other = { ...project, id: "other", name: "Other" };
-  const flat = panelsFor(undefined, undefined, undefined, undefined, [project, other], true);
-  const root = flat.find(panel => panel.id === "platform");
-  assert.deepEqual(root.items.slice(0, 3).map(item => [item.label, item.branch, item.nested === true]), [["Projects", undefined, false], ["Customer", "project", true], ["Other", "project", true]],
-    "Projects is a plain item, and each project drills into its own slide");
-  assert.ok(!root.items.some(item => item.branch === "projects"), "nothing opens a Projects slide");
-  assert.equal(root.items.find(item => item.label === "Projects").path, "/projects");
-  // Landing on the overview stays on the root slide instead of descending into a duplicate of the page.
-  assert.deepEqual(trailForLocation(flat, new URL("http://test/projects")), []);
-  assert.deepEqual(trailForLocation(flat, new URL(`http://test/projects/${project.id}`)).length >= 0, true);
-  // Narrow screens keep the slide: the sidebar is the whole app there.
-  const compact = panelsFor(undefined, undefined, undefined, undefined, [project, other], false);
-  assert.ok(compact.find(panel => panel.id === "platform").items.some(item => item.branch === "projects"));
-  assert.deepEqual(compact.find(panel => panel.id === "projects").items.map(i => i.label), ["Overview", "Create project", "Customer", "Other"]);
-});
-
-test("a project opened from the desktop root slide drills straight into its own slide, and Back is the root", () => {
-  const flat = panelsFor(project.id, project, undefined, undefined, [project], true);
-  const trail = resolveTrail(flat, ["project"], null);
-  assert.deepEqual(trail.map(panel => panel.id), ["platform", "project"]);
-  // A link that still names the Projects slide (an older URL) lands on the same place.
-  assert.deepEqual(resolveTrail(flat, [], "project").map(panel => panel.id), ["platform", "project"]);
-});
-
-
-test("Home restores the root menu without an empty sidebar query, while Projects can still open its slide", () => {
-  const panels = workspacePanels(panelsFor(), [{ title: "Projects", path: "/projects" }]);
-  for (const search of ["", "?sidebarView=menu"]) {
-    const url = new URL(`http://test/zelavis/${search}`);
-    const fallback = trailForLocation(panels, url);
-    assert.deepEqual(resolveTrail(panels, fallback, url.searchParams.get("sidebar")).map(panel => panel.id), ["platform"]);
+test("Projects links to the overview in Platform and Project navigation", () => {
+  for (const panels of [panelsFor(), panelsFor(project.id, project)]) {
+    const root = panels.find(panel => panel.id === "platform");
+    assert.deepEqual(root.items.filter(item => item.path.startsWith("/projects")), [{ label: "Projects", path: "/projects" }]);
+    assert.ok(!panels.some(panel => panel.id === "projects"));
   }
-  const projects = new URL("http://test/zelavis/projects");
-  assert.deepEqual(resolveTrail(panels, trailForLocation(panels, projects), null).map(panel => panel.id), ["platform", "projects"]);
-  assert.deepEqual(resolveTrail(panels, [], "projects").map(panel => panel.id), ["platform", "projects"]);
+});
+
+test("a Project route opens its own slide with Platform as its parent", () => {
+  const panels = panelsFor(project.id, project);
+  const url = new URL("http://test" + panels.find(panel => panel.id === "project").path);
+  assert.deepEqual(trailForLocation(panels, url), ["project"]);
+  assert.deepEqual(resolveTrail(panels, ["project"], null).map(panel => panel.id), ["platform", "project"]);
+});
+
+test("Home and the Projects overview both keep the Platform slide", () => {
+  const panels = workspacePanels(panelsFor(), [{ title: "Projects", path: "/projects" }]);
+  for (const path of ["/", "/?sidebarView=menu", "/projects", "/projects?sidebar=projects"]) {
+    const url = new URL("http://test/zelavis" + path);
+    assert.deepEqual(resolveTrail(panels, trailForLocation(panels, url), url.searchParams.get("sidebar")).map(panel => panel.id), ["platform"]);
+  }
 });

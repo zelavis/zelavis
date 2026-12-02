@@ -9,16 +9,22 @@
 
 const optOut = /<meta\b[^>]*\bname\s*=\s*["']?zelavis-service-ui["']?[^>]*\bcontent\s*=\s*["']?none["']?/i;
 const marker = "data-zelavis-service-ui";
+const layoutMarker = "data-zelavis-service-layout";
 
 export interface ServiceUiLinks {
   readonly stylesheet: string;
   readonly script: string;
+  readonly layoutScript?: string;
 }
 
-/** The page with the component stylesheet and runtime at the top of its head; unchanged when it opts out or already has them. */
+/** Inject frame layout and optional components once, at the top of the head. */
 export function injectServiceUi(html: string, links: ServiceUiLinks): string {
-  if (optOut.test(html) || html.includes(marker)) return html;
-  const tags = `<link rel="stylesheet" href="${links.stylesheet}" ${marker}><script type="module" src="${links.script}" ${marker}></script>`;
+  const components = optOut.test(html) || html.includes(marker) ? ""
+    : `<link rel="stylesheet" href="${links.stylesheet}" ${marker}><script type="module" src="${links.script}" ${marker}></script>`;
+  const layout = links.layoutScript && !html.includes(layoutMarker)
+    ? `<script type="module" src="${links.layoutScript}" ${layoutMarker}></script>` : "";
+  const tags = components + layout;
+  if (!tags) return html;
   const head = /<head\b[^>]*>/i.exec(html);
   if (head) return `${html.slice(0, head.index + head[0].length)}${tags}${html.slice(head.index + head[0].length)}`;
   const root = /<html\b[^>]*>/i.exec(html);

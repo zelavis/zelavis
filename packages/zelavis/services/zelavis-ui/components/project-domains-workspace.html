@@ -1,0 +1,74 @@
+<script server type="text/typescript">
+  import { defineServerData } from "fuzor/server"
+  import { readProjectDomainsWorkspace } from "../app/project-domains-reads.ts"
+  export default defineServerData((context) => readProjectDomainsWorkspace(context))
+</script>
+<script type="text/typescript">
+  import { disposeProjectDomainsWorkspace } from "../app/project-domains-workspace.ts"
+  onCleanup(() => disposeProjectDomainsWorkspace(host))
+</script>
+<script type="text/typescript">
+  import { syncProjectDomainsWorkspace } from "../app/project-domains-workspace.ts"
+  const domains = fuzor.state("domains", fuzor.props.domains ?? [])
+  const isEmpty = fuzor.state("is-empty", fuzor.props.isEmpty ?? false)
+  const workspaceJson = fuzor.state("workspace-json", fuzor.props.workspaceJson ?? "")
+  fuzor.effect("sync", [workspaceJson], context => {
+    syncProjectDomainsWorkspace(context.element, String(workspaceJson.get() ?? ""))
+  })
+</script>
+<div class="k-page" data-domains-workspace>
+  <section class="k-card" data-domains-connect>
+    <h2 data-domains-heading>Connect a hostname</h2>
+    <p>Point an A or AAAA record, or a CNAME for a subdomain, at the ingress address from your server operator. Add the separate TXT record shown for each hostname.</p>
+    <p data-domains-external-note>With external TLS, your server operator provides the HTTPS certificate and proxy.</p>
+    <p data-domains-hosted-note hidden>Or use a subdomain of a zone this server offers: its DNS records and HTTPS certificate are managed for you.</p>
+    <form class="form" data-domains-form>
+      <label data-domains-mode-field hidden><span>Domain</span><span data-domains-mode-slot></span></label>
+      <label><span data-domains-hostname-label>Hostname</span><input name="hostname" id="domain-hostname" maxlength="254" placeholder="app.example.com" required autocapitalize="none" spellcheck="false"><span class="muted" data-hosted-suffix aria-hidden="true"></span></label>
+      <label data-domains-tls-field><span>TLS mode</span><span data-domains-tls-slot></span></label>
+      <div class="actions"><button type="submit" class="primary" data-domains-add>Add domain</button></div>
+    </form>
+    <div aria-live="polite" data-domains-feedback></div>
+  </section>
+  <div class="empty" data-domains-denied hidden>
+    <h2>Domains unavailable</h2>
+    <p>You need permission to view domains for this Project.</p>
+  </div>
+  <div class="empty" data-domains-missing hidden>
+    <h2>Project not found</h2>
+    <p>This Project no longer exists or is outside your access scope.</p>
+  </div>
+  <div data-domains-error hidden></div>
+  <div class="project-domain-inventory" data-project-domains data-fz-each="domains" data-fz-key="hostname" data-fz-placeholder="2"><template>
+    <section class="k-card" data-fz-item-attr-data-domain="hostname">
+      <h2><fz-item name="hostname" data-fz-width="22ch"></fz-item></h2>
+      <div class="actions">
+        <span class="k-badge"><fz-item name="stateLabel" data-fz-width="10ch"></fz-item></span>
+        <span class="muted"><fz-item name="modeLabel" data-fz-width="18ch"></fz-item></span>
+      </div>
+      <p class="muted" data-fz-item-if="hasIssue"><template><fz-item name="issueText"></fz-item></template></p>
+      <div class="form" data-fz-item-if="hasChallenge"><template>
+        <div class="project-domain-dns">
+          <label><span>TXT name</span><input readonly aria-label="TXT name" spellcheck="false" data-fz-item-attr-value="challengeName"></label>
+          <button type="button" data-domain-action="copy" data-copy-title="TXT name" data-fz-item-attr-data-copy-value="challengeName">Copy TXT name</button>
+        </div>
+        <div class="project-domain-dns">
+          <label><span>TXT value</span><input readonly aria-label="TXT value" spellcheck="false" data-fz-item-attr-value="challengeValue"></label>
+          <button type="button" data-domain-action="copy" data-copy-title="TXT value" data-fz-item-attr-data-copy-value="challengeValue">Copy TXT value</button>
+        </div>
+        <p class="muted"><fz-item name="challengeExpiresLabel"></fz-item></p>
+      </template></div>
+      <div class="actions">
+        <span data-fz-item-if="hasPublicUrl"><template><a target="_blank" rel="noreferrer" data-domain-open>Open site</a></template></span>
+        <span data-fz-item-if="canVerify"><template><button type="button" class="primary" data-domain-action="verify"><fz-item name="verifyLabel"></fz-item></button></template></span>
+        <span data-fz-item-if="canRemove"><template><button type="button" class="danger" data-domain-action="remove"><fz-item name="removeLabel"></fz-item></button></template></span>
+      </div>
+    </section>
+  </template></div>
+  <div data-fz-if="is-empty"><template>
+    <div class="empty">
+      <h2>No domains connected</h2>
+      <p>Add a hostname you control to serve this Project on your domain.</p>
+    </div>
+  </template></div>
+</div>

@@ -23,7 +23,6 @@ export interface ScreenContext {
   path: string;
   projectId?: string;
   section?: string;
-  projectsNavigation(projects: readonly Project[]): void;
   projectNavigation(project: Project, runtime?: Config, menu?: unknown): void;
   navigate(path: string): void;
   run<A>(effect: Effect.Effect<A, ApiError>, success?: (value: A) => void): void;

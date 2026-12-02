@@ -2,6 +2,7 @@ import { Effect, Fiber } from "effect";
 import { ApiError, array, label, object, request, type Config } from "./api.ts";
 import { message, node } from "./dom.ts";
 import { API_PREFIX } from "./mount.ts";
+import { mountFramedContentArea } from "./content-area.ts";
 
 export type ServicePage = { path: string; title: string; src?: string; hasPage: boolean; serviceName: string; trusted: boolean; apiPath?: string; search: Record<string, string> };
 const slug = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -171,11 +172,13 @@ export const servicePageScreen = Effect.fn("new-ui.servicePageScreen")(function*
     const observer = new MutationObserver(publishTheme);
     observer.observe(root, { attributes: true, attributeFilter: ["data-dashboard-theme"] });
     frame.addEventListener("load", publishTheme);
-    return observer;
-  }), observer => Effect.sync(() => {
-    observer.disconnect();
-    frame.removeEventListener("load", publishTheme);
-  }));
+    const stop = mountFramedContentArea(frame, page.trusted);
+    return () => {
+      observer.disconnect();
+      frame.removeEventListener("load", publishTheme);
+      stop();
+    };
+  }), dispose => Effect.sync(dispose));
   const section = node("section", { class: "service-page" }, frame);
   if (!page.trusted && page.apiPath) {
     const title = node("h2", { id: "service-link-title" }, "Open external link");

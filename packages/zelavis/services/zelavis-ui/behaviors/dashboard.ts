@@ -7,6 +7,7 @@ import { registerButton } from "fuzor/ui";
 import { ApiError, bootstrap, loadConfig, object, request, type Config, type Project } from "../app/api.ts";
 import { button, link, message, node } from "../app/dom.ts";
 import { createSidebar } from "../app/sidebar.ts";
+import { mountContentArea } from "../app/content-area.ts";
 import { loadScreen, type ScreenContext } from "../app/screens.ts";
 import { mounted, unmounted } from "../app/mount.ts";
 import { startUpdateWatch } from "../app/update-watch.ts";
@@ -26,6 +27,8 @@ export function mount(host: HTMLElement) {
   applyTheme(); themeMedia.addEventListener("change", applyTheme); window.addEventListener("storage", applyTheme);
   const fibers = new Set<Fiber.Fiber<unknown, never>>();
   let pageFiber: Fiber.Fiber<unknown, never> | undefined;
+  let screenFiber: Fiber.Fiber<unknown, unknown> | undefined;
+  let screenScope: string | undefined;
   let disposed = false;
   let config: Config | undefined;
   let mutating = false;
@@ -39,6 +42,7 @@ export function mount(host: HTMLElement) {
     return element;
   };
   const content = required<HTMLDivElement>("#workspace");
+  const stopObservingWorkspace = mountContentArea(content);
   const legacyContent = required<HTMLDivElement>("[data-screen-content]");
   const outlet = required<HTMLElement>("fuzor-router");
   const errors = required<HTMLDivElement>(".errors");
@@ -56,7 +60,7 @@ export function mount(host: HTMLElement) {
     run(request(`${config.api.basePath}/auth/session`, "DELETE").pipe(Effect.tap(() => clearDraftJournals(() => host.ownerDocument.defaultView!.sessionStorage).pipe(Effect.catch(cause => Effect.logWarning("Could not clear tab draft journals on sign out", cause))))), () => navigate("/login"));
   }
   const main = required<HTMLElement>(".main");
-  const sidebarController = createSidebar(host, sidebar, content, main, router, { onSignOut: signOut, config: () => config });
+  const sidebarController = createSidebar(host, sidebar, required<HTMLElement>(".workspace-viewport"), main, router, { onSignOut: signOut, config: () => config });
   const openNavigation = () => sidebarController.showMenu();
   const refreshWorkspace = () => refreshPage();
   toggleButton.addEventListener("click", openNavigation);
@@ -75,6 +79,7 @@ export function mount(host: HTMLElement) {
   function receiveConfig(latest: Config) {
     if (JSON.stringify(config?.access) !== JSON.stringify(latest.access)) {
       sidebarController.clearNavigation(); menuSnapshots.clear(); projectCache.clear();
+      if (screenScope !== undefined) replaceScreen();
     }
     config = latest;
   }
@@ -148,10 +153,26 @@ export function mount(host: HTMLElement) {
   }
 
   let serverViewRetry: string | undefined;
-  const isServerView = () => /\/projects\/[^/]+\/database\/?$/.test(new URL(router!.url()).pathname) && router!.route()?.kind === "page";
+  const isServerView = () => /\/projects\/[^/]+\/(?:database|domains)\/?$/.test(new URL(router!.url()).pathname) && router!.route()?.kind === "page";
   function refreshPage() {
     if (isServerView()) void router!.navigate(router!.url(), { focus: "preserve", scroll: "preserve" }).catch(cause => errors.replaceChildren(message(String(cause), true)));
     else reload();
+  }
+  function replaceScreen(...nodes: HTMLElement[]) {
+    if (screenFiber) Effect.runFork(Fiber.interrupt(screenFiber));
+    screenFiber = undefined;
+    screenScope = undefined;
+    legacyContent.replaceChildren(...nodes);
+  }
+  function setScreenPending(pending: boolean) {
+    legacyContent.inert = pending;
+    if (pending) legacyContent.setAttribute("aria-busy", "true");
+    else legacyContent.removeAttribute("aria-busy");
+  }
+  function resetWorkspaceScroll(path: string) {
+    if (workspacePath === path) return;
+    workspacePath = path;
+    content.scrollTo({ top: 0, left: 0 });
   }
   function reload() {
     if (disposed) return;
@@ -159,10 +180,6 @@ export function mount(host: HTMLElement) {
     if (pageFiber) Effect.runFork(Fiber.interrupt(pageFiber));
     const url = new URL(router!.url());
     const path = unmounted(url.pathname);
-    if (workspacePath !== path) {
-      workspacePath = path;
-      content.scrollTo({ top: 0, left: 0 });
-    }
     const publicAuth = isPublicAuthPath(path);
     if (publicAuth) { stopUpdates?.(); stopUpdates = undefined; }
     const params = router!.params();
@@ -172,6 +189,9 @@ export function mount(host: HTMLElement) {
     outlet.classList.toggle("server-workspace", serverView);
     legacyContent.hidden = serverView;
     if (serverView) {
+      replaceScreen();
+      setScreenPending(false);
+      resetWorkspaceScroll(path);
       if (outlet.querySelector("[data-requires-login]")) {
         const signIn = () => navigate(`/login?returnTo=${encodeURIComponent(path + url.search)}`);
         if (!config || serverViewRetry === url.href) { signIn(); return; }
@@ -194,24 +214,37 @@ export function mount(host: HTMLElement) {
       if (raw) {
         const loaded = JSON.parse(raw);
         if (config) receiveConfig({ ...config, access: loaded.access });
-        sidebarController.setProjects(loaded.projects);
         navigation(path, projectId, loaded.project, loaded.runtime, loaded.menu);
         loadMenu(projectId, loaded.project, loaded.runtime);
       } else navigation(path, projectId);
       return;
     }
     navigation(path, projectId);
-    legacyContent.replaceChildren(message("Loading…"));
+    // Keep the current screen in place during reads within the same workspace.
+    // Its controls must not act on the new URL while the destination loads.
+    const scope = publicAuth || path === "/logout" ? undefined : projectId ?? "";
+    if (screenFiber && (scope === undefined || screenScope !== scope)) replaceScreen();
+    setScreenPending(true);
     const context: ScreenContext | undefined = config ? {
       config, url, path, projectId, section, navigate, run, refresh: refreshPage, signOut,
-      projectsNavigation(list) { if (version === generation) sidebarController.setProjects(list); },
       projectNavigation(project, runtime, menu) { if (version === generation) { navigation(path, projectId, project, runtime, menu); loadMenu(projectId, project, runtime); } },
       setSearch(values) { const next = new URL(router!.url()); for (const [key, value] of Object.entries(values)) { if (value === undefined) next.searchParams.delete(key); else next.searchParams.set(key, value); } navigate(`${path}${next.search}${next.hash}`); }
     } : undefined;
     if (!context) return;
+    const reportScreenError = (error: ApiError) => Effect.sync(() => {
+      if (disposed || version !== generation) return;
+      setScreenPending(false);
+      if (error.status === 401 && !publicAuth) {
+        replaceScreen();
+        navigate(`/login?returnTo=${encodeURIComponent(path + url.search)}`);
+        return;
+      }
+      resetWorkspaceScroll(path);
+      replaceScreen(message(error.message, true), button("Retry", reload));
+    });
     pageFiber = fork(Effect.gen(function*() {
       const status = yield* bootstrap(context.config);
-      if (status.required && path !== "/setup") { navigate("/setup"); return; }
+      if (status.required && path !== "/setup") { replaceScreen(); navigate("/setup"); return; }
       const access = !status.required && !publicAuth ? yield* request(`${context.config.api.basePath}/runtime/access`) : undefined;
       const latest = { ...yield* loadConfig, access };
       if (disposed || version !== generation) return;
@@ -227,15 +260,17 @@ export function mount(host: HTMLElement) {
         ? node("section", { class: "panel" }, node("h1", {}, "Page not found"), node("p", {}, "This address does not match a dashboard route."), link("Projects", "/"))
         : yield* loadScreen(context);
       if (!disposed && version === generation) {
-        legacyContent.replaceChildren(screen);
-        yield* Effect.acquireRelease(Effect.tryPromise({ try: signal => mountIslands(legacyContent, { "database-grid": () => import("../app/grids/controller.ts"), "terminal": () => import("../app/terminal-view.ts"), "update-card": () => import("../app/update-views.ts"), "media-gallery": () => import("../app/media-view.ts"), "code-editor": () => import("../app/code-editor.ts"), "schema-builder": () => import("../app/schema-builder.ts"), "assistant-chat": () => import("../app/assistant-chat.ts"), "rich-text": () => import("../app/rich-text-editor.ts") }, undefined, { signal }), catch: cause => new ApiError({ message: String(cause) }) }), cleanup => Effect.promise(cleanup));
+        replaceScreen(screen);
+        screenScope = scope;
+        resetWorkspaceScroll(path);
+        setScreenPending(false);
+        screenFiber = yield* Effect.fiber;
+        pageFiber = undefined;
+        // The outgoing screen can still be finalizing. Its island owner belongs to its own DOM root.
+        yield* Effect.acquireRelease(Effect.tryPromise({ try: signal => mountIslands(screen, { "database-grid": () => import("../app/grids/controller.ts"), "terminal": () => import("../app/terminal-view.ts"), "update-card": () => import("../app/update-views.ts"), "media-gallery": () => import("../app/media-view.ts"), "code-editor": () => import("../app/code-editor.ts"), "schema-builder": () => import("../app/schema-builder.ts"), "assistant-chat": () => import("../app/assistant-chat.ts"), "rich-text": () => import("../app/rich-text-editor.ts") }, undefined, { signal }), catch: cause => new ApiError({ message: String(cause) }) }), cleanup => Effect.promise(cleanup));
         yield* Effect.never;
       }
-    }).pipe(Effect.scoped, Effect.catch(error => Effect.sync(() => {
-      if (disposed || version !== generation) return;
-      if (error.status === 401 && !publicAuth) { navigate(`/login?returnTo=${encodeURIComponent(path + url.search)}`); return; }
-      legacyContent.replaceChildren(message(error.message, true), button("Retry", reload));
-    }))));
+    }).pipe(Effect.scoped, Effect.catch(reportScreenError)));
   }
   // Path data reloads after the route and params commit; query changes retain the shell.
   let renderedPath = new URL(router.url()).pathname;
@@ -244,6 +279,7 @@ export function mount(host: HTMLElement) {
   const syncNavigation = () => { const path = unmounted(new URL(router!.url()).pathname); navigation(path, router!.params().projectId); };
   const workspaceDrawn = () => { if (config && isServerView()) reload(); };
   outlet.addEventListener("zelavis:database-drawn", workspaceDrawn);
+  outlet.addEventListener("zelavis:domains-drawn", workspaceDrawn);
   const unsubscribeRoute = router.subscribeRoute(() => { renderedPath = new URL(router!.url()).pathname; renderedData = dataIdentity(router!.url()); if (config) reload(); });
   const unsubscribeUrl = router.subscribeUrl(url => {
     if (new URL(url).pathname !== renderedPath || !config) return;
@@ -273,8 +309,9 @@ export function mount(host: HTMLElement) {
   return () => {
     disposed = true; themeMedia.removeEventListener("change", applyTheme); window.removeEventListener("storage", applyTheme);
     outlet.removeEventListener("zelavis:database-drawn", workspaceDrawn);
+    outlet.removeEventListener("zelavis:domains-drawn", workspaceDrawn);
     toggleButton.removeEventListener("click", openNavigation); signOutButton.removeEventListener("click", signOut); refresh.removeEventListener("click", refreshWorkspace);
-    unsubscribeRoute(); unsubscribeUrl(); sidebarController.dispose(); host.removeEventListener("keydown", escape);
+    unsubscribeRoute(); unsubscribeUrl(); sidebarController.dispose(); stopObservingWorkspace(); host.removeEventListener("keydown", escape);
     stopUpdates?.(); unmountUpdateBanner();
     for (const fiber of fibers) Effect.runFork(Fiber.interrupt(fiber));
     fibers.clear();

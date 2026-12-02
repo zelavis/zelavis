@@ -1,5 +1,5 @@
 import { Effect, Fiber } from "effect";
-import type { CollectionFieldEntry } from "zelavis/db/schema";
+import type { CollectionFieldEntry, StoredCollectionSchema } from "zelavis/db/schema";
 import { ApiError, array, label, object, request } from "./api.ts";
 import {
   contentBuilderInputToEntry, contentFieldEntryToBuilderInput, createPreviewFieldValue, getContentSchemaFields, getContentSchemaUi, insertCollectionField, isRichTextSchemaField, moveCollectionField,
@@ -9,6 +9,8 @@ import { button, node } from "./dom.ts";
 import { fieldEditor } from "./field-editors.ts";
 import { resourceNotice } from "./page-kit.ts";
 import { dropdown } from "./dropdown.ts";
+import { collectionApiAccess, saveCollectionApiAccess } from "./collection-api-access.ts";
+import { nextSchemaVersion, schemaMetadata, schemaVersions } from "./schema-model.ts";
 
 /**
  * The content type builder island: fields, raw type editor, and type settings. It owns the draft schema and the field
@@ -93,7 +95,7 @@ function editorName(definition: ContentSchemaDefinition) {
   return definition.type === "boolean" ? "Switch" : "Input";
 }
 
-interface Stored { version: number; active: boolean; fields: CollectionFieldEntry[] }
+
 
 export function mount(host: HTMLElement, props: Record<string, unknown>) {
   const api = String(props.api);
@@ -103,7 +105,7 @@ export function mount(host: HTMLElement, props: Record<string, unknown>) {
   const params = new URL(location.href).searchParams;
   const state = {
     view: ["fields", "editor", "settings"].includes(params.get("view") ?? "") ? params.get("view")! : "fields",
-    schemas: [] as Stored[], draft: undefined as CollectionFieldEntry[] | undefined, json: "", selected: "" as string,
+    schemas: [] as readonly StoredCollectionSchema[], draft: undefined as CollectionFieldEntry[] | undefined, json: "", selected: "" as string,
     mode: "create" as "create" | "edit", input: { ...DEFAULT_INPUT } as ContentFieldBuilderInput, optionsText: "", message: "", error: "", saving: false, removal: "",
     preview: {} as Record<string, unknown>, labels: object(props.preferences).labels ? { ...object(object(props.preferences).labels) } as Record<string, string> : {} as Record<string, string>,
     pinned: array(object(props.preferences).pinnedTypes).map(String), documentCount: Number(props.documentCount) || 0
@@ -111,14 +113,14 @@ export function mount(host: HTMLElement, props: Record<string, unknown>) {
   const fibers = new Set<Fiber.Fiber<unknown, never>>();
   const active = () => state.schemas.find(schema => schema.active) ?? state.schemas.at(-1);
 
-  function adopt(schemas: Stored[]) {
+  function adopt(schemas: readonly StoredCollectionSchema[]) {
     state.schemas = schemas;
     const current = active();
     state.draft = current ? [...current.fields] : undefined;
     state.json = JSON.stringify(state.draft ?? [], null, 2);
     if (!state.draft?.some(entry => entry.name === state.selected)) state.selected = state.draft?.[0]?.name ?? "";
   }
-  const decode = (raw: unknown): Stored[] => array(object(raw).schemas).map(object).map(entry => ({ version: Number(entry.version), active: entry.active === true, fields: array(entry.fields) as CollectionFieldEntry[] }));
+  const decode = (raw: unknown) => schemaVersions(JSON.stringify(array(object(raw).schemas)));
   adopt(decode({ schemas: JSON.parse(String(props.schemasJson ?? "[]")) }));
 
   const fork = (work: Effect.Effect<unknown, ApiError>, done: () => void) => {
@@ -127,7 +129,18 @@ export function mount(host: HTMLElement, props: Record<string, unknown>) {
     fibers.add(fiber); fiber.addObserver(() => fibers.delete(fiber));
   };
   const reload = Effect.gen(function*() { adopt(decode(yield* request(`${api}/database/schemas/${encodeURIComponent(type)}?tenantId=${encodeURIComponent(tenant)}`))); });
-  const saveSchema = (fields: CollectionFieldEntry[], version: number) => request(`${api}/database/schemas/${encodeURIComponent(type)}`, "POST", { tenantId: tenant, version, activate: true, fields }).pipe(Effect.flatMap(() => reload));
+  const schemaEndpoint = `${api}/database/schemas/${encodeURIComponent(type)}`;
+  const activeSchema = () => state.schemas.find((schema) => schema.active);
+  const saveSchema = (fields: CollectionFieldEntry[], version: number) => request(schemaEndpoint, "POST", {
+    tenantId: tenant, version, activate: true, fields, ...schemaMetadata(activeSchema()),
+  }).pipe(Effect.flatMap(() => reload));
+  const access = collectionApiAccess({ tenant, save: (source, exposure) => {
+    fork(saveCollectionApiAccess(schemaEndpoint, tenant, source, exposure).pipe(
+      Effect.tap((version) => Effect.sync(() => { state.message = `Saved API & Access in schema v${version}.`; })),
+      Effect.flatMap(() => request(`${schemaEndpoint}?tenantId=${encodeURIComponent(tenant)}`)),
+      Effect.tap((result) => Effect.sync(() => { state.schemas = decode(result); })),
+    ), () => undefined);
+  } });
   const savePreferences = (labels: Record<string, string>, pinned: string[]) => request(`${api}/runtime/settings`, "PATCH", { preferences: { content: { labels, pinnedTypes: pinned } } });
   const syncUrl = () => { const url = new URL(location.href); if (state.view === "fields") url.searchParams.delete("view"); else url.searchParams.set("view", state.view); history.replaceState(history.state, "", url); };
 
@@ -234,7 +247,7 @@ export function mount(host: HTMLElement, props: Record<string, unknown>) {
           ...members.map(member => { const item = button("", () => { state.selected = member.name; render(); }, { class: `builder-field${selected?.name === member.name ? " active" : ""}` }); item.append(node("span", {}, node("strong", {}, member.label), node("small", { class: "muted block" }, `${member.name} · ${fieldTypeName(member.definition)}`)), node("small", { class: "muted" }, member.required ? "Required" : "Optional")); return item; })))]));
 
     const builder = node("section", { class: "k-card" },
-      node("div", { class: "toolbar" }, node("h2", {}, state.mode === "edit" ? "Edit field" : "Field builder"), button("Save & Activate", () => { const current = active(); if (state.draft && current) fork(saveSchema(state.draft, (current.version ?? 0) + 1), () => { state.message = `Saved and activated schema v${(current.version ?? 0) + 1}.`; }); }, { class: "primary", ...(!state.draft || !active() || state.saving ? { disabled: "" } : {}) })),
+      node("div", { class: "toolbar" }, node("h2", {}, state.mode === "edit" ? "Edit field" : "Field builder"), button("Save & Activate", () => { const current = active(); if (state.draft && current) { const version = nextSchemaVersion(state.schemas); fork(saveSchema(state.draft, version), () => { state.message = `Saved and activated schema v${version}.`; }); } }, { class: "primary", ...(!state.draft || !active() || state.saving ? { disabled: "" } : {}) })),
       ...(!state.draft ? [resourceNotice("No active schema", "Create or activate a schema before using the builder.")] : [
         node("div", { class: "k-grid cols-3" }, ...FIELD_TYPES.map(option => { const item = button("", () => { state.input = { ...state.input, kind: option.value, nestedFields: option.value === "repeater" ? state.input.nestedFields ?? [] : state.input.nestedFields }; if (option.value === "status" && !state.optionsText.trim()) state.optionsText = STATUS_OPTIONS; render(); }, { class: `builder-type${state.input.kind === option.value ? " active" : ""}`, "aria-pressed": String(state.input.kind === option.value) }); item.append(node("strong", {}, option.label), node("small", { class: "muted block" }, option.description)); return item; })),
         configForm()]));
@@ -264,7 +277,7 @@ export function mount(host: HTMLElement, props: Record<string, unknown>) {
     return node("div", { class: "k-grid cols-2" },
       node("section", { class: "k-card" }, node("div", { class: "toolbar" }, node("h2", {}, "Type Editor"), button("Save & Activate", () => {
         if (!current) return;
-        try { const parsed = parseCollectionFieldEntriesJson(state.json); fork(saveSchema(parsed, current.version + 1), () => { state.message = `Saved and activated schema v${current.version + 1}.`; }); } catch (cause) { fail(cause instanceof Error ? cause.message : String(cause)); }
+        try { const parsed = parseCollectionFieldEntriesJson(state.json); const version = nextSchemaVersion(state.schemas); fork(saveSchema(parsed, version), () => { state.message = `Saved and activated schema v${version}.`; }); } catch (cause) { fail(cause instanceof Error ? cause.message : String(cause)); }
       }, { class: "primary", ...(state.saving || !current ? { disabled: "" } : {}) })), ...(current ? [] : [resourceNotice("No active schema", "Create or activate a schema before editing the raw field definition.")]), textarea),
       node("section", { class: "k-card" }, node("h2", {}, "Schema versions"), ...(state.schemas.length === 0 ? [resourceNotice("No versions", "This content type has no saved schemas yet.")] : [...state.schemas].sort((left, right) => right.version - left.version).map(schema => node("div", { class: "k-row" }, node("div", {}, node("p", { class: "k-row-label" }, `v${schema.version}`), node("p", { class: "k-row-detail" }, schema.active ? "Active" : `${schema.fields.length} fields`)),
         button("Activate version", () => fork(request(`${api}/database/schemas/${encodeURIComponent(type)}/activate`, "POST", { tenantId: tenant, version: schema.version }).pipe(Effect.flatMap(() => reload)), () => { state.message = `Activated schema v${schema.version}.`; }), schema.active || state.saving ? { disabled: "" } : {}))))));
@@ -273,8 +286,10 @@ export function mount(host: HTMLElement, props: Record<string, unknown>) {
   function settingsView() {
     const current = active();
     const pinned = state.pinned.includes(type);
+    access.update(activeSchema(), state.saving);
     let labelDraft = state.labels[type] ?? type, copyLabel = `${type} Copy`, copyName = `${type}-copy`;
     return node("div", { class: "k-grid cols-2" },
+      access.element,
       node("section", { class: "k-card flush" }, node("h2", {}, "Content type settings"),
         ...[["Collection", type], ["Entries", String(state.documentCount)], ["Active schema", current ? `v${current.version}` : "No active schema"]].map(([title, value]) => node("div", { class: "k-row" }, node("div", {}, node("p", { class: "k-row-label" }, title), node("p", { class: "k-row-detail" }, value)))),
         node("div", { class: "k-row" }, node("div", { class: "k-stack" }, node("label", {}, node("span", {}, "Editor label"), text("editorLabel", "Editor label", labelDraft, type, value => { labelDraft = value; })),

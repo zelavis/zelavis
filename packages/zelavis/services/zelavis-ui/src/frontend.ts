@@ -44,10 +44,11 @@ export const zelavisUiFrontend = (context: ZelavisPlatformFrontendContext): Prom
     }
     yield* Effect.forEach(files, file => Effect.tryPromise({ try: () => readFile(resolve(directory, file.name), "utf8"), catch: cause => new AssetReadError({ message: "Could not read service-page build module.", cause }) }).pipe(Effect.tap(text => Effect.sync(() => { modules[file.name] = text; }))), { concurrency: 4, discard: true });
   }
+  const layoutModule = Object.keys(modules).find(name => /^service-page-layout-[a-zA-Z0-9_-]{8}\.js$/.test(name));
   return {
     service,
     servicePageStylesheet: zelavisServicePageStylesheet,
-    ...(serviceUiScript !== undefined && serviceUiStylesheet !== undefined ? { serviceUi: { script: serviceUiScript, stylesheet: serviceUiStylesheet, modules } } : {}),
+    ...(serviceUiScript !== undefined && serviceUiStylesheet !== undefined ? { serviceUi: { script: serviceUiScript, stylesheet: serviceUiStylesheet, modules, layoutModule } } : {}),
     clientRoutes: ["/*", "/", "/projects", "/projects/*", "/server", "/server/*", "/marketplace", "/settings", "/settings/*", "/assistant", "/setup", "/login", "/sign-up", "/forgot-password", "/reset-password", "/verify-email", "/change-email", "/invitation", "/account", "/account/*", "/mfa", "/oauth/callback"],
     bundleStore: {
       read(_scope, path) {

@@ -40,14 +40,16 @@
             <span class="back-title">Workspace</span>
           </button>
         </div>
-        <div class="content" id="workspace" tabindex="-1" inert>
-          <!--fuzor:outlet-start--><fuzor-router></fuzor-router><!--fuzor:outlet-end-->
-          <div data-screen-content>
-            <section class="shell-workspace-pending" role="status" aria-label="Loading workspace">
-              <div class="shell-placeholder-heading" aria-hidden="true"></div>
-              <div class="shell-placeholder-panel" aria-hidden="true"></div>
-            </section>
-            <noscript>Enable JavaScript to use the dashboard.</noscript>
+        <div class="workspace-viewport">
+          <div class="content" id="workspace" tabindex="-1" inert>
+            <!--fuzor:outlet-start--><fuzor-router></fuzor-router><!--fuzor:outlet-end-->
+            <div data-screen-content>
+              <section class="shell-workspace-pending" role="status" aria-label="Loading workspace">
+                <div class="shell-placeholder-heading" aria-hidden="true"></div>
+                <div class="shell-placeholder-panel" aria-hidden="true"></div>
+              </section>
+              <noscript>Enable JavaScript to use the dashboard.</noscript>
+            </div>
           </div>
         </div>
         <nav class="sidebar-footer sidebar-switches" aria-label="Sidebar view switches" data-shell-footer inert>

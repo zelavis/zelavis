@@ -1,5 +1,7 @@
 import { Effect } from "effect";
+import { registerMenu } from "fuzor/ui/components/menu";
 import { ApiError, array, label, object, request } from "./api.ts";
+import { ensureBrand } from "./brand.ts";
 import { button, empty, link, message, node } from "./dom.ts";
 import { badge, card, facts, flashNotice, page, resourceNotice, setFlash } from "./page-kit.ts";
 import type { ScreenContext } from "./screens.ts";
@@ -66,7 +68,6 @@ const select = (name: string, aria: string, options: readonly (readonly [value: 
 export const projectsOverviewScreen = Effect.fn("ui.projectsOverview")(function*(context: ScreenContext) {
   const api = context.config.api.basePath;
   const list = array(object(yield* request(`${api}/runtime/projects`)).projects).map(object);
-  context.projectsNavigation(list.map(entry => ({ ...entry, status: label(object(entry.runtime).status, "stopped") })) as never);
   const params = context.url.searchParams;
   const query = (params.get("q") ?? "").trim().toLowerCase();
   const showCreate = params.get("new") === "1";
@@ -236,8 +237,15 @@ function projectCard(context: ScreenContext, project: Record<string, unknown>, r
   const allowed = (permission: string) => canAccess(context.config.access, { permissions: [permission], scope: { type: "project", projectId: id } });
   const managesRuntime = allowed("project.runtime.manage");
 
+  const lifecycleMenu = managesRuntime ? projectLifecycleMenu(name, running, blocked, status === "provisioning", (action, result) => {
+    act(request(`${path}/${action}`, "POST", {}, undefined, 120), () => `${name} ${result}.`);
+  }) : undefined;
+  const header = node("header", { class: "project-card-header" },
+    node("div", {}, node("h2", {}, name), node("code", {}, id)),
+    node("div", { class: "project-card-status" }, badge(upgrading ? "upgrading" : runtimeStatusText(status)), lifecycleMenu));
+
   const body: Node[] = [
-    node("div", { class: "toolbar" }, node("div", {}, node("h2", {}, name), node("code", {}, id)), badge(upgrading ? "upgrading" : runtimeStatusText(status))),
+    header,
     facts([
       ["Recipe", `${label(recipe.title, label(recipe.name))}${recipe.version ? ` ${label(recipe.version)}` : ""}`],
       ["Runtime", `${label(project.runtimeKind, "native")} · ${label(runtime.driver)}`],
@@ -265,16 +273,41 @@ function projectCard(context: ScreenContext, project: Record<string, unknown>, r
     actions.push(button("Manage version", () => context.setSearch({ versionProject: id, engineVersion: undefined, new: undefined }), blocked ? { disabled: "" } : {}));
   }
   if (allowed("project.view")) actions.push(running ? link("Open", `/projects/${encodeURIComponent(id)}`, { class: "primary" }) : button("Open", () => {}, { disabled: "", title: "Start the Project to open it" }));
-  if (managesRuntime) {
-    actions.push(button(running ? "Stop" : "Start", () => act(request(`${path}/${running ? "stop" : "start"}`, "POST", {}, undefined, 120), () => `${name} ${running ? "stopped" : "started"}.`), blocked && !running || deletion || (update || upgrading) ? { disabled: "" } : {}));
-    actions.push(button("Restart", () => act(request(`${path}/restart`, "POST", {}, undefined, 120), () => `${name} restarted.`), blocked || status === "provisioning" ? { disabled: "" } : {}));
-  }
   if (allowed("project.delete")) actions.push(button(deletion ? "Retry deletion" : "Delete", () => {
     if (window.confirm(deletion ? `Retry deletion of ${name}? This permanently removes the remaining project runtime, database, files, and metadata.` : `Delete ${name}? This permanently removes the project runtime, database, files, and metadata.`)) act(request(path, "DELETE", undefined, undefined, 120), () => `${name} was deleted.`);
   }, { class: "danger", ...(upgrading ? { disabled: "" } : {}) }));
   if (allowed("project.view") && canAccess(context.config.access, { permissions: ["assistant.use"] })) actions.push(link("Ask Assistant", `/assistant?project=${encodeURIComponent(id)}`, { "aria-label": `Ask Assistant about ${name}` }));
   body.push(node("div", { class: "actions" }, ...actions));
   return node("article", { class: "k-card" }, ...body);
+}
+
+function projectLifecycleMenu(name: string, running: boolean, blocked: boolean, provisioning: boolean, act: (action: string, result: string) => void) {
+  ensureBrand();
+  registerMenu();
+  const menu = document.createElement("zv-menu");
+  const trigger = node("button", { type: "button", "data-part": "trigger", "aria-label": `Runtime actions for ${name}` },
+    node("span", { "aria-hidden": "true" }, "⋯"));
+  const positioner = document.createElement("zv-menu-positioner");
+  const content = document.createElement("zv-menu-content");
+  content.hidden = true;
+  const actions = [
+    { value: running ? "stop" : "start", label: running ? "Stop" : "Start", result: running ? "stopped" : "started", disabled: blocked },
+    { value: "restart", label: "Restart", result: "restarted", disabled: blocked || provisioning }
+  ];
+  for (const action of actions) {
+    const item = document.createElement("zv-menu-item");
+    item.setAttribute("value", action.value);
+    item.toggleAttribute("disabled", action.disabled);
+    item.textContent = action.label;
+    content.append(item);
+  }
+  positioner.append(content);
+  menu.append(trigger, positioner);
+  menu.addEventListener("ui:select", event => {
+    const action = actions.find(action => action.value === (event as CustomEvent<{ value: string }>).detail.value);
+    if (action && !action.disabled) act(action.value, action.result);
+  });
+  return menu;
 }
 
 function upgradeNotice(project: Record<string, unknown>, recipes: readonly Recipe[], act: (effect: Effect.Effect<unknown, ApiError>, done: (result: Record<string, unknown>) => string | undefined) => void, path: string, phaseNodes: Map<string, HTMLElement>) {

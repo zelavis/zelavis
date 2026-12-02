@@ -118,7 +118,7 @@ async function qualifyServiceWorkspace(page) {
   const iframe = page.locator('iframe[title="Auth"]');
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
-    await page.locator(viewport.width < 1024 ? ".mobile-content .mobile-workspace > #workspace" : ".main > #workspace").waitFor();
+    await page.locator(viewport.width < 1024 ? ".mobile-content .mobile-workspace > .workspace-viewport > #workspace" : ".main > .workspace-viewport > #workspace").waitFor();
     const frame = await (await iframe.elementHandle()).contentFrame();
     await frame.locator(".zv-card").first().waitFor();
     const workspace = page.locator("#workspace");
@@ -138,6 +138,14 @@ async function qualifyServiceWorkspace(page) {
     }
     assert.ok(await workspace.evaluate(element =>
       getComputedStyle(element).overflow === "clip" && element.clientHeight === element.scrollHeight));
+    const gap = await page.locator(".header").evaluate(element => parseFloat(getComputedStyle(element).marginInlineStart));
+    const card = frame.locator(".zv-card").first();
+    const first = await card.boundingBox();
+    const header = await page.locator(".header").boundingBox();
+    assert.equal(first.y - embedded.y, gap, "Auth uses the shared content inset inside its scroll area");
+    assert.equal(first.x, header.x, "Auth cards align with the top bar");
+    assert.equal(first.width, header.width, "Auth cards span the same width as the top bar");
+    if (viewport.width >= 1024) assert.equal(first.y - header.y - header.height, gap, "Auth uses the same top gap as native pages");
     const frameCardColor = () => frame.locator(".zv-card").first().evaluate(card => getComputedStyle(card).backgroundColor);
     await frame.waitForFunction(() => document.documentElement.dataset.theme === "light");
     assert.equal(await frameCardColor(), await nativeCardColor(), "Auth uses the native light card color");
@@ -148,9 +156,34 @@ async function qualifyServiceWorkspace(page) {
     assert.equal(await frameCardColor(), dark, "Auth uses the native dark card color");
     await screenshot(page, `auth-workspace-dark-${viewport.width}`);
     await frame.locator("main").evaluate(main => { main.style.minHeight = "1600px"; });
+    await iframe.and(page.locator("[data-scroll-below]:not([data-scroll-above])")).waitFor();
     await page.mouse.move(embedded.x + 12, embedded.y + embedded.height / 2);
-    await page.mouse.wheel(0, 600);
+    await page.mouse.wheel(0, 280);
     await frame.waitForFunction(() => window.scrollY > 0);
+    await iframe.and(page.locator("[data-scroll-above][data-scroll-below]")).waitFor();
+    const fades = () => page.locator(".workspace-viewport").evaluate(element =>
+      ["::before", "::after"].map(part => getComputedStyle(element, part).backdropFilter));
+    assert.deepEqual(await fades(), ["blur(4px)", "blur(4px)"], "Auth uses the shell's top and bottom scroll fades");
+    if (viewport.width >= 1024) {
+      // Check the painted pixels as well as the CSS: a filter can exist on the parent without blurring an iframe layer.
+      const stripes = await frame.evaluateHandle(() => {
+        const element = document.createElement("div");
+        element.style.cssText = "position:fixed;inset:0 auto 0 30px;width:80px;z-index:10000;pointer-events:none;background:repeating-linear-gradient(90deg, black 0 2px, white 2px 4px)";
+        document.body.append(element);
+        return element;
+      });
+      const capture = () => Promise.all([embedded.y + 3, embedded.y + embedded.height - 11].map(y =>
+        page.screenshot({ animations: "disabled", clip: { x: embedded.x + 45, y, width: 40, height: 8 } })));
+      const withBlur = await capture();
+      const clearBlur = await page.addStyleTag({ content: ".workspace-viewport::before, .workspace-viewport::after { backdrop-filter:none!important }" });
+      const withoutBlur = await capture();
+      for (let edge = 0; edge < 2; edge++) assert.notDeepEqual(withBlur[edge], withoutBlur[edge], "the shell actually blurs the framed content at the edge");
+      await clearBlur.evaluate(element => element.remove());
+      await stripes.evaluate(element => element.remove());
+      await stripes.dispose();
+    }
+    await frame.evaluate(() => window.scrollTo(0, document.scrollingElement.scrollHeight));
+    await iframe.and(page.locator("[data-scroll-above]:not([data-scroll-below])")).waitFor();
     assert.equal(await page.evaluate(() => window.scrollY), 0);
     assert.equal(await workspace.evaluate(element => element.scrollTop), 0);
     await frame.locator("main").evaluate(main => { main.style.minHeight = ""; window.scrollTo(0, 0); });
@@ -158,7 +191,7 @@ async function qualifyServiceWorkspace(page) {
     await frame.waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === "light");
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  console.log("Auth workspace: the frame fills the content area, owns scrolling, and matches native card colors in both themes and widths.");
+  console.log("Auth workspace: shared inset, shell fades and native card colors verified at desktop and mobile widths.");
 }
 
 async function configureAccountEmail(request, prefix, linkBaseUrl) {
@@ -707,7 +740,7 @@ async function qualifyAccountAccess(operator, request, customer, customerName, e
     await customer.goto(origin + mount + "/projects?sidebarView=content");
     await customer.getByRole("heading", { name: "View laboratory", exact: true }).waitFor();
     assert.equal(await customer.getByRole("heading", { name: "Sibling laboratory", exact: true }).count(), 0);
-    for (const action of ["New project", "Manage version", "Stop", "Start", "Restart", "Delete", "Ask Assistant"]) {
+    for (const action of ["New project", "Manage version", "Runtime actions for View laboratory", "Delete", "Ask Assistant"]) {
       assert.equal(await customer.getByRole("button", { name: action, exact: true }).count(), 0, action);
     }
     assert.equal(await customer.locator('nav a[href*="/server"]').count(), 0);
@@ -1140,6 +1173,13 @@ async function qualify() {
   await page.getByRole("button", { name: "Save and activate new schema version", exact: true }).click();
   await page.locator("zv-select-item", { hasText: `v${nextVersion} · active` }).waitFor({ state: "attached", timeout: 10000 }).catch(async error => { console.error("Schema save:", errors, previousSchemas, (await page.locator("body").innerText()).slice(-2500)); throw error; });
   assert.equal((await request(proxy + "/database/schemas/articles?tenantId=tenant-a")).schemas.find(schema => schema.version === nextVersion).active, true);
+  const apiAccess = page.getByRole("region", { name: "API & Access", exact: true });
+  await apiAccess.getByRole("checkbox", { name: "MCP tools", exact: true }).uncheck();
+  await apiAccess.getByRole("button", { name: "Save API & Access", exact: true }).click();
+  await page.getByText(`Saved API & Access in schema v${nextVersion + 1}.`, { exact: true }).waitFor();
+  const activeAccessSchema = (await request(proxy + "/database/schemas/articles?tenantId=tenant-a")).schemas.find(schema => schema.active);
+  assert.equal(activeAccessSchema.interfaces.lenses.mcp, false);
+  assert.deepEqual(activeAccessSchema.fields, fields);
   await page.getByRole("button", { name: "Records", exact: true }).click();
   await page.getByLabel("Article title", { exact: true }).waitFor();
   await page.getByLabel("Article title", { exact: true }).fill("Typed schema edit");
@@ -1159,12 +1199,21 @@ async function qualify() {
     const operator = await page.context().newPage();
     operator.on("pageerror", error => errors.push(error.message));
     const platformPolicy = "/auth/registration/settings";
+    const oldStyles = async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: `${await response.text()}\nbody { padding: 1.5rem; }` });
+    };
+    const noLayoutModule = route => route.fulfill({ contentType: "text/javascript", body: "" });
+    await operator.route("**/runtime/service-page.css", oldStyles);
+    await operator.route("**/runtime/service-ui/service-page-layout-*.js", noLayoutModule);
     await operator.goto(`${uiOrigin}/zelavis/auth`);
     const auth = operator.frameLocator('iframe[title="Auth"]');
     const platformToggle = auth.getByRole("checkbox", { name: "Allow public registration" });
     const platformSave = auth.locator("#registration-save");
     await auth.getByText("Registration is closed.", { exact: true }).waitFor();
     await qualifyServiceWorkspace(operator);
+    await operator.unroute("**/runtime/service-page.css", oldStyles);
+    await operator.unroute("**/runtime/service-ui/service-page-layout-*.js", noLayoutModule);
     assert.equal(await platformSave.isDisabled(), true);
     await platformToggle.check();
     await platformSave.click();

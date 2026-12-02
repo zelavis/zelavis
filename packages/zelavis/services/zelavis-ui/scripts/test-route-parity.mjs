@@ -116,6 +116,39 @@ const qualify = Effect.scoped(Effect.gen(function*() {
     assert.notEqual(new URL(page.url()).searchParams.get("sidebar"), "", `${where}: navigation never writes an empty sidebar trail`);
     for (const slide of yield* io(sidebarState)) assert.ok(slide.active.length <= 1, `${where}: the ${slide.label} slide lights ${slide.active.length} items at once: ${slide.active.map(item => item.text).join(", ")}`);
   });
+  yield* io(async () => {
+    await page.goto(origin + "/zelavis/server?sidebarView=menu", { waitUntil: "networkidle" });
+    await page.addStyleTag({ content: ".navigation-panel > .sidebar-scrollport { max-height: 100px }" });
+    const navigationSelector = 'swiper-container[aria-label="Platform navigation"]';
+    const navigation = page.locator(navigationSelector);
+    const server = navigation.getByRole("navigation", { name: "Server navigation", exact: true });
+    const scrollport = server.locator("..");
+    const thumb = element => getComputedStyle(element, "::-webkit-scrollbar-thumb").backgroundColor;
+    const resting = await scrollport.evaluate(element => ({
+      width: element.clientWidth, overflows: element.scrollHeight > element.clientHeight,
+      thumb: getComputedStyle(element, "::-webkit-scrollbar-thumb").backgroundColor,
+    }));
+    assert.ok(resting.overflows, "The Server panel needs a scrollbar");
+    assert.notEqual(resting.thumb, "rgba(0, 0, 0, 0)");
+    for (const control of [server.getByRole("link", { name: "Fabric", exact: true }), navigation.getByRole("button", { name: "Back to Server", exact: true })]) {
+      await navigation.evaluate(container => {
+        const wrapper = container.swiper.wrapperEl;
+        const capture = event => {
+          if (event.target !== wrapper || event.propertyName !== "transform") return;
+          wrapper.removeEventListener("transitionrun", capture);
+          const port = container.querySelector('nav[aria-label="Server navigation"]').parentElement;
+          wrapper.dataset.scrollbarDuringMotion = JSON.stringify([getComputedStyle(port, "::-webkit-scrollbar-thumb").backgroundColor, port.clientWidth]);
+        };
+        wrapper.addEventListener("transitionrun", capture);
+      });
+      await control.click();
+      const duringMotion = await page.waitForFunction(selector => document.querySelector(selector)?.swiper.wrapperEl.dataset.scrollbarDuringMotion, navigationSelector);
+      assert.deepEqual(JSON.parse(await duringMotion.jsonValue()), ["rgba(0, 0, 0, 0)", resting.width]);
+      await page.waitForFunction(selector => !document.querySelector(`${selector} > [data-sliding]`), navigationSelector);
+      await navigation.evaluate(container => delete container.swiper.wrapperEl.dataset.scrollbarDuringMotion);
+    }
+    assert.equal(await scrollport.evaluate(thumb), resting.thumb, "The scrollbar returns after Back");
+  });
   // Exercise every visible tab list with same-page query links, so new screens inherit retention checks.
   const assertRetainedQueryTabs = where => Effect.gen(function* () {
     const original = page.url();
@@ -209,6 +242,14 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   yield* io(() => page.frameLocator("iframe.service-frame").locator("#out[data-result]").waitFor());
   const resultText = yield* io(() => extensionResult.getAttribute("data-result"));
   assert.deepEqual(JSON.parse(resultText), { opaque: true, select: true, dialog: true });
+  yield* io(() => extensionResult.evaluate(element => { element.ownerDocument.body.style.minHeight = "200vh"; }));
+  yield* io(() => platformFrame.and(page.locator("[data-scroll-below]:not([data-scroll-above])")).waitFor());
+  const frameInset = yield* io(() => extensionResult.evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element.ownerDocument.body).paddingTop));
+  assert.equal(frameInset, "20px", "an opaque frame uses the shell's default content inset");
+  yield* io(() => extensionResult.evaluate(element => element.ownerDocument.defaultView.scrollTo(0, 100)));
+  yield* io(() => platformFrame.and(page.locator("[data-scroll-above][data-scroll-below]")).waitFor());
+  const blur = yield* io(() => page.locator(".workspace-viewport").evaluate(element => getComputedStyle(element, "::before").backdropFilter));
+  assert.equal(blur, "blur(4px)", "an opaque frame uses the same shell fade");
   const extensionTheme = page.frameLocator("iframe.service-frame").locator("html");
   for (const theme of ["dark", "light"]) {
     yield* io(() => page.locator("html").evaluate((root, theme) => { root.dataset.dashboardTheme = theme; }, theme));
@@ -684,7 +725,7 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   assert.equal(yield* io(() => page.getByRole("button", { name: "Update recipe", exact: true }).count()), 0, "managed apps never show Update recipe on /projects cards");
   for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
     yield* io(() => page.setViewportSize(viewport));
-    for (const [section, title] of [["domains", "Connect a hostname"], ["files", "Files"], ["app-database", "App database"], ["setup", "Setup"], ["backups", "Backups"], ["logs", "Logs"], ["updates", "Updates"], ["admin", "App Admin"]]) {
+    for (const [section, title] of [["domains", "Connect a hostname"], ["files", "Files"], ["app-database", "App database"], ["setup", "Setup"], ["backups", "Application backups"], ["logs", "Logs"], ["updates", "Updates"], ["admin", "App Admin"]]) {
       yield* visit("/projects/parity-lab/" + section);
       yield* io(() => page.locator(".content").getByText(title, { exact: true }).first().waitFor());
       if (section === "updates") {

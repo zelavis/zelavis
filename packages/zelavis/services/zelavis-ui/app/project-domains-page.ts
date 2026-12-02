@@ -5,42 +5,23 @@ import { dropdown } from "./dropdown.ts";
 import { canAccess, projectDomainAccess } from "./navigation-menu.ts";
 import { badge, card, page } from "./page-kit.ts";
 import { projectContext } from "./project-context.ts";
+import { activeProjectDomainUrl, DOMAIN_ISSUES, DOMAIN_LABELS, DomainSchema } from "./project-domains-model.ts";
 import type { ScreenContext } from "./screens.ts";
 
-const Domain = Schema.Struct({
-  hostname: Schema.String,
-  tlsMode: Schema.Literals(["external", "managed"]),
-  dns: Schema.Literals(["manual", "automatic"]),
-  state: Schema.Literals(["pending_dns", "verified", "publishing", "active", "removing"]),
-  revision: Schema.Natural,
-  publicUrl: Schema.optionalKey(Schema.String),
-  challenge: Schema.optionalKey(Schema.Struct({ name: Schema.String, value: Schema.String, expiresAt: Schema.String })),
-  issue: Schema.optionalKey(Schema.Literals(["dns_pending", "dns_unavailable", "edge_unavailable", "certificate_pending", "publication_pending"])),
-});
+export { activeProjectDomainUrl, DOMAIN_ISSUES, DOMAIN_LABELS, DomainSchema };
+const Domain = DomainSchema;
 const decodeInventory = (value: unknown) => Schema.decodeUnknownEffect(Schema.Struct({ domains: Schema.Array(Domain) }))(value).pipe(
   Effect.mapError(() => new ApiError({ message: "The Project domain inventory could not be read." })));
 
 const decodeDomain = Schema.decodeUnknownEffect(Domain);
 const decodeRemoval = Schema.decodeUnknownEffect(Schema.Struct({ removed: Schema.Boolean, pending: Schema.Boolean }));
-const labels = {
-  pending_dns: "Awaiting DNS proof", verified: "DNS verified", publishing: "Publishing", active: "Active", removing: "Withdrawing",
-};
-const issues = {
-  dns_pending: "Create the TXT record, then verify.",
-  dns_unavailable: "DNS verification is temporarily unavailable.",
-  edge_unavailable: "Ingress for this TLS mode is unavailable. Ask the server operator to configure it.",
-  certificate_pending: "HTTPS issuance is pending. Check that DNS points at the ingress before retrying.",
-  publication_pending: "Waiting for ingress to confirm the change.",
-};
+const labels = DOMAIN_LABELS;
+const issues = DOMAIN_ISSUES;
 
 export const projectDomainPath = (context: ScreenContext, projectId: string) =>
   `${context.config.api.basePath}/runtime/projects/${encodeURIComponent(projectId)}/domains`;
 export const readProjectDomains = (context: ScreenContext, projectId: string) =>
   request(projectDomainPath(context, projectId)).pipe(Effect.flatMap(decodeInventory));
-
-export function activeProjectDomainUrl(domain: typeof Domain.Type): string | undefined {
-  return domain.state === "active" && domain.publicUrl === `https://${domain.hostname}/` ? domain.publicUrl : undefined;
-}
 
 export const projectDomainsScreen = Effect.fn("ui.projectDomains")(function* (context: ScreenContext, projectId: string) {
   const entered = yield* projectContext(context, { optionalRuntime: true });

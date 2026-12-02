@@ -1,10 +1,11 @@
 import { draftJournal } from "./grids/drafts.ts";
-import { Effect, Schema } from "effect";
-import { CollectionFieldEntrySchema, StoredCollectionSchemaCodec, type CollectionFieldEntry, type StoredCollectionSchema } from "zelavis/db/schema";
+import { Effect } from "effect";
+import type { CollectionFieldEntry } from "zelavis/db/schema";
 import { ApiError, request } from "./api.ts";
 import { button, field, message, node } from "./dom.ts";
 import { dropdown, setDropdownOptions, type DropdownElement } from "./dropdown.ts";
-import { nextSchemaVersion, parseSchemaFields, schemaVersions } from "./schema-model.ts";
+import { nextSchemaVersion, parseSchemaFields, schemaMetadata, schemaVersions } from "./schema-model.ts";
+import { collectionApiAccess, saveCollectionApiAccess } from "./collection-api-access.ts";
 
 export { nextSchemaVersion, parseSchemaFields, schemaVersions };
 
@@ -30,6 +31,12 @@ export function mountSchemaEditor(host: HTMLElement, options: { api: string; ten
   const base = `${options.api}/database/schemas/${encodeURIComponent(options.collection)}`;
   /** What the last activation declared and skipped: kept across the refresh that follows it. */
   let report = "";
+  const active = () => schemas.find((schema) => schema.active);
+  const access = collectionApiAccess({ tenant: options.tenant, save: (source, exposure) => {
+    submit(saveCollectionApiAccess(base, options.tenant, source, exposure).pipe(Effect.tap((version) => Effect.sync(() => {
+      report = `Saved API & Access in schema v${version}.`;
+    }))));
+  } });
   const describeActivation = (body: unknown) => {
     const activation = (body as { activation?: { applied: { analyzer?: { fields: string[] }; measures: { name: string }[]; edges: { name: string }[]; spatial?: { fields: string[] }; embedding?: { field: string } }; skipped: { path: string; reason: string }[]; documents: number } | null })?.activation;
     if (!activation) return "Activated. The collection does not exist yet; its declarations apply when it is created.";
@@ -46,6 +53,7 @@ export function mountSchemaEditor(host: HTMLElement, options: { api: string; ten
   };
   function redraw() {
     status.replaceChildren(...(report ? [message(report)] : []));
+    access.update(active(), busy);
     activate.disabled = busy || selected()?.active === true || !selected();
     if (!dirty) save.disabled = busy;
     setDropdownOptions(versions, schemas.map(schema => ({ value: String(schema.version), label: `v${schema.version}${schema.active ? " · active" : ""}` })), selected() ? String(selected()!.version) : undefined);
@@ -74,18 +82,19 @@ export function mountSchemaEditor(host: HTMLElement, options: { api: string; ten
   const submit = (work: Effect.Effect<unknown, unknown>) => {
     if (busy) return;
     busy = true;
+    access.update(active(), true);
     const buttons = [...host.querySelectorAll<HTMLButtonElement | HTMLInputElement | DropdownElement | HTMLTextAreaElement>("button:not(:disabled), input:not(:disabled), zv-select:not([disabled]), textarea:not(:disabled)")];
     buttons.forEach(button => { button.disabled = true; });
-    options.run(work.pipe(Effect.ensuring(Effect.sync(() => { busy = false; buttons.forEach(button => { button.disabled = false; }); }))));
+    options.run(work.pipe(Effect.ensuring(Effect.sync(() => { busy = false; buttons.forEach(button => { button.disabled = false; }); access.update(active(), false); }))));
   };
   const save = button("Save and activate new schema version", () => submit(Effect.gen(function*() {
     const fields = yield* Effect.try({ try: () => parseSchemaFields(text.value), catch: cause => new ApiError({ message: String(cause) }) });
     const version = nextSchemaVersion(schemas);
-    report = describeActivation(yield* request(base, "POST", { tenantId: options.tenant, version, activate: true, fields }));
+    report = describeActivation(yield* request(base, "POST", { tenantId: options.tenant, version, activate: true, fields, ...schemaMetadata(active()) }));
     dirty = false; draftVersion = undefined; retain();
   })));
   const activate = button("Activate selected schema", () => { const schema = selected(); if (schema && window.confirm(`Activate schema v${schema.version} for future writes? Existing records are retained.`)) submit(Effect.map(request(`${base}/activate`, "POST", { tenantId: options.tenant, version: schema.version }), body => { report = describeActivation(body); })); }, selected()?.active || !selected() ? { disabled: "" } : {});
-  host.replaceChildren(node("h2", {}, "Collection schema"), message("Schema versions govern future writes. Existing records are retained. Raw JSON supports all field metadata and nested definitions."), versions, activate, list, builder, node("label", {}, "Fields JSON", text), save, button("Discard schema draft", () => { if (!window.confirm("Discard this unsaved schema draft?")) return; dirty = false; draftVersion = undefined; draft = JSON.stringify(selected()?.fields ?? [], null, 2); text.value = draft; retain(); redraw(); }), status, journalStatus);
+  host.replaceChildren(node("h2", {}, "Collection schema"), message("Schema versions govern future writes. Existing records are retained. Raw JSON supports all field metadata and nested definitions."), access.element, versions, activate, list, builder, node("label", {}, "Fields JSON", text), save, button("Discard schema draft", () => { if (!window.confirm("Discard this unsaved schema draft?")) return; dirty = false; draftVersion = undefined; draft = JSON.stringify(selected()?.fields ?? [], null, 2); text.value = draft; retain(); redraw(); }), status, journalStatus);
   redraw();
   return {
     update(next: { schemasJson: string; selectedVersion?: string }) {

@@ -5,11 +5,10 @@ import type { ScreenContext } from "./screens.ts";
 
 /**
  * What a Project page needs before it can draw: the Project, and, when it runs, its own runtime's configuration.
- * It also keeps the sidebar's Project list and Project slide current, which every Project page owes the shell.
+ * It keeps the selected Project’s navigation current.
  */
 export const projectContext = Effect.fn("ui.projectContext")(function*(context: ScreenContext, options?: { optionalRuntime?: boolean }) {
   const list = yield* projects(context.config);
-  context.projectsNavigation(list);
   const project = list.find(entry => entry.id === context.projectId);
   if (!project) {
     if (!options?.optionalRuntime) {

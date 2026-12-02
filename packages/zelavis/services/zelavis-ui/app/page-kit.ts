@@ -57,5 +57,6 @@ export const setFlash = (text: string, scope?: string) => { flash = { text, scop
 export function flashNotice(title: string, scope?: string) {
   const holder = node("div", { role: "status" });
   if (flash && flash.scope === scope) { holder.replaceChildren(resourceNotice(title, flash.text)); flash = undefined; }
+  else holder.hidden = true;
   return holder;
 }
