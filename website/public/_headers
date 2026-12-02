@@ -1,0 +1,12 @@
+# Keep Cloudflare email obfuscation from changing Fuzor's compiled DOM.
+/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+
+/getting-started/installation/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+
+/guides/email-delivery/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+
+/pricing/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform

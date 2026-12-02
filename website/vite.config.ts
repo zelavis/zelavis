@@ -12,6 +12,7 @@ export default defineConfig({
       // `/zelavis/` is the Platform dashboard (login included), served outside this site.
       links: { ignorePaths: ["/zelavis/"] },
       searchIndex: true,
+      comingSoon: { enabled: false, preview: "pin" },
     }),
   ],
   build: {
