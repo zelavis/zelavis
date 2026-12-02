@@ -117,16 +117,16 @@ All items in this backlog follow `AGENTS.md`, `.agents/references/tigerstyle-typ
 
 - [x] 1. Master-secret custody (zero-config OS custody, no silent regeneration, recovery file, rotation)
 - [ ] 2. Enforcing isolation backends (hardened native, Docker/OCI, Firecracker/microVM)
-- [ ] 3. Plugin & extension isolation (worker isolates, sandboxed HTML, bounded SDK discovery & streaming reads)
+- [ ] 3. Plugin & extension isolation (worker isolates, sandboxed HTML, bounded streaming reads)
 - [x] 4. Local owner recovery CLI
-- [ ] 5. Real-cloud Alchemy qualification (Hetzner) & automatic scale-in
-- [ ] 6. Follower failover, remote shard movement & partition drills
+- [ ] 5. Real-cloud Alchemy qualification (Hetzner) (automatic drained-and-fenced scale-in shipped; real Hetzner VM qualification open)
+- [x] 6. Follower failover, remote shard movement & partition drills (`db-writer-lease`, `project-failover`, `db-shard-placement`, `db-shard-replicas`, `app-shard-remote`)
 - [x] 7. Workloads phase 2 (jobs, durable schedules, idempotent webhooks, due index)
 - [x] 8. One-step managed app backup restore
 - [ ] 9. Linux cgroup & systemd qualification
 - [ ] 10. Operational metrics & alerting
-- [ ] 11. Fleet-scale Edge switching, Pebble ACME & update/enrollment follow-ups
+- [ ] 11. Fleet-scale Edge switching & Pebble ACME qualification (per-Project auto-update policy and worker doctor trust-key expiry check shipped)
 - [x] 12. Official container distribution (`Dockerfile`, `.dockerignore`, two-volume data/key persistence, contract tests; live npm image qualification follows next npm release)
 - [ ] 13. Project cloning & preview branches
-- [ ] 14. Admin Agent follow-ups, `@zelavis/charts` plugin, media processing & database workspace polish
+- [ ] 14. `@zelavis/charts` plugin, media processing & database workspace polish (Admin Agent tools, owner thread index, and partial-reply persistence shipped)
 - [ ] 15. Zelavis Cloud commercial layer & roadmap pillars (planning, real-time collaboration)
