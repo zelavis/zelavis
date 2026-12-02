@@ -17,6 +17,8 @@ import { Zelavis } from 'zelavis';
 export const zv = new Zelavis({ adapter });
 ```
 
+See [Generated App capabilities and MCP](/api/capabilities/) for App discovery, TypeScript generation, and agent connections.
+
 ## Constructor
 
 ```ts

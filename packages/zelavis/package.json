@@ -100,6 +100,10 @@
       "types": "./dist/app/workloads/index.d.ts",
       "import": "./dist/app/workloads/index.js"
     },
+    "./capabilities": {
+      "types": "./dist/core/capabilities/index.d.ts",
+      "import": "./dist/core/capabilities/index.js"
+    },
     "./backends": {
       "types": "./dist/backends/index.d.ts",
       "import": "./dist/backends/index.js"
@@ -167,6 +171,10 @@
     "./recipe": {
       "types": "./dist/core/recipe/index.d.ts",
       "import": "./dist/core/recipe/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/core/mcp/index.d.ts",
+      "import": "./dist/core/mcp/index.js"
     }
   },
   "scripts": {

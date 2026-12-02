@@ -610,3 +610,44 @@ test("native App provider callbacks preserve exact bytes and signatures without 
   assert.equal((await forwardProjectSiteRequest(options, new Request(`https://app.example${path}`, { method: "POST", body: "x".repeat(262145) }))).status, 413);
   assert.equal((await forwardProjectSiteRequest(options, new Request("https://app.example/zelavis/api/v1/plugins/payments/settings", { method: "POST", body: "{}" }))).status, 404);
 });
+
+test("native App origins forward exact App capability routes to the Project runtime", async () => {
+  const { publicRequestFromPrivateAuth } = await import("../dist/platform/project-public-auth.js");
+  const path = "/zelavis/api/v1/app/mcp";
+  let received;
+  const options = {
+    rootPath: "/zelavis",
+    project: { id: "app", recipe: { name: "@zelavis/app" }, runtime: { status: "running", url: "http://127.0.0.1:43210" } },
+    projects: { listOwned: async () => [] },
+    fetchSite: async (url, init) => {
+      const request = publicRequestFromPrivateAuth(new Request(url, init));
+      assert.ok(request);
+      received = {
+        path: new URL(request.url).pathname, body: await request.json(),
+        authorization: request.headers.get("authorization"), origin: request.headers.get("origin"),
+      };
+      return Response.json({ ok: true });
+    },
+  };
+  const body = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+  const request = (origin, pathname = path) => new Request(`https://app.example${pathname}`, {
+    method: "POST",
+    headers: { origin, "content-type": "application/json", authorization: "Bearer platform-credential" },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await forwardProjectSiteRequest(options, request("https://app.example"))).status, 200);
+  assert.deepEqual(received, { path, body, authorization: null, origin: "https://app.example" });
+  assert.equal((await forwardProjectSiteRequest(options, request("https://different.example"))).status, 403);
+  assert.equal((await forwardProjectSiteRequest(options, request("https://app.example", path + "/extra"))).status, 404);
+  const listening = request("https://app.example");
+  listening.headers.set("mcp-method", "subscriptions/listen");
+  const event = "data: {}\n\n";
+  const stream = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode(event)); } });
+  const streamed = await forwardProjectSiteRequest({
+    ...options, fetchSite: async () => new Response(stream, { headers: { "content-type": "text/event-stream" } }),
+  }, listening);
+  assert.ok(streamed.body instanceof ReadableStream);
+  const reader = streamed.body.getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value), event);
+  await reader.cancel();
+});

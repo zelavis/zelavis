@@ -230,6 +230,15 @@ export function forwardProjectSiteRequest(
     ? classifyProjectPublicAuthIngress(request.method, url.pathname)
     : undefined;
 
+  if (auth === "app") {
+    const origin = request.headers.get("origin");
+    const unsafe = request.method !== "GET" && request.method !== "HEAD";
+    if ((origin !== null && origin !== url.origin) ||
+        (unsafe && origin === null && request.headers.get("sec-fetch-site") === "cross-site")) {
+      return { status: 403, headers: { "cache-control": "no-store" }, body: null };
+    }
+  }
+
   // Reserve the child and parent control-plane mounts even if a separate frontend serves the site.
   let path: string;
   try { path = decodeURIComponent(url.pathname); }
@@ -283,9 +292,9 @@ export function forwardProjectSiteRequest(
       return auth ? matchesCookie(name, cookie.slice(separator + 1).trim()) : !isProtectedCookie(name);
     }).join("; ");
   if (cookies) headers.set("cookie", cookies);
-  if (auth === "api") {
+  if (auth === "api" || auth === "app") {
     // This selects a response representation. It carries no Platform authority.
-    if (request.headers.get("x-zelavis-auth-mode") === "bearer") headers.set("x-zelavis-auth-mode", "bearer");
+    if (auth === "api" && request.headers.get("x-zelavis-auth-mode") === "bearer") headers.set("x-zelavis-auth-mode", "bearer");
     const bearer = readAuthorizationCredential(request, "Bearer");
     if (bearer && matchesBearer(bearer)) headers.set("authorization", `Bearer ${bearer}`);
   }
@@ -299,7 +308,9 @@ export function forwardProjectSiteRequest(
   const largerAuthBody = auth === "api" && (
     path.startsWith(`${PROJECT_AUTH_API}/auth/username-passkey/`) || path.startsWith(`${PROJECT_AUTH_API}/auth/passkeys/`) ||
     (path.startsWith(`${PROJECT_AUTH_API}/auth/oauth/`) && path.endsWith("/callback")));
-  const bodyLimit = auth === "webhook" ? 256 * 1024 : largerAuthBody ? 16 * 1024 : auth ? PROJECT_AUTH_BODY_BYTES : MAX_PUBLIC_BODY_BYTES;
+  const bodyLimit = auth === "webhook" ? 256 * 1024
+    : largerAuthBody ? 16 * 1024
+    : auth && auth !== "app" ? PROJECT_AUTH_BODY_BYTES : MAX_PUBLIC_BODY_BYTES;
   let body: Uint8Array | undefined;
   try {
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -338,6 +349,15 @@ export function forwardProjectSiteRequest(
     }
     if (auth) return siteUnavailable;
     throw cause;
+  }
+
+  if (auth === "app" && path === `${PROJECT_AUTH_API}/app/mcp` &&
+      request.headers.get("mcp-method") === "subscriptions/listen" &&
+      response.headers.get("content-type")?.startsWith("text/event-stream")) {
+    const headers = publicResponseHeaders(response.headers);
+    headers.set("cache-control", "no-store");
+    headers.delete("set-cookie");
+    return { status: response.status, headers, body: response.body };
   }
 
   let responseBody: Uint8Array;

@@ -22,9 +22,11 @@ import { inflateRawSync } from "node:zlib";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  attachPluginEntrySource,
   resolvePackageExportsEntry,
   validatePluginPackageManifest,
 } from "../core/service/manifest.js";
+import { MAX_DOCSTRING_SOURCE_CHARS } from "../core/runtime/docstring.js";
 import { readFrontendManifest } from "../core/service/frontend.js";
 import {
   acquirePackage,
@@ -1324,14 +1326,32 @@ function acquireRecipePackage(
  * materialized and verified) through the ordinary package loader. Trust comes
  * from that host-side selection, never from anything the package exports.
  */
+function readBoundedPluginEntrySource(packageDir: string, exportsField: unknown): string | undefined {
+  try {
+    if (exportsField === undefined || exportsField === null) return undefined;
+    const rawEntry = resolvePackageExportsEntry(exportsField);
+    const entryPath = rawEntry.startsWith("file://")
+      ? fileURLToPath(rawEntry)
+      : resolve(packageDir, rawEntry);
+    if (!isPathWithin(entryPath, packageDir) || !existsSync(entryPath)) return undefined;
+    const info = statSync(entryPath);
+    if (!info.isFile() || info.size > MAX_DOCSTRING_SOURCE_CHARS) return undefined;
+    return readFileSync(entryPath, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
 export function loadSystemPackage(
   manifest: ZelavisPackageManifest & { packageDir: string },
 ) {
     return present(Effect.gen(function* () {
   provideHostPackagesTo(manifest.packageDir);
+  const entrySource = readBoundedPluginEntrySource(manifest.packageDir, manifest.exports);
   return (yield* integrationValue(loadPluginPackage({
     manifest,
     packageDir: manifest.packageDir,
+    ...(entrySource !== undefined ? { entrySource } : {}),
     scope: "system",
     importer: (entry) => import(pathToFileURL(entry).href),
   })));
@@ -1556,10 +1576,11 @@ export function resolveLocalPackageManifest(
     if (isBareSpecifier && raw.name !== specifierOrPath) {
       return undefined;
     }
-    return {
+    const entrySource = readBoundedPluginEntrySource(packageDir, raw.exports);
+    return attachPluginEntrySource({
       ...raw,
       packageDir,
-    };
+    }, entrySource);
   };
 
   try {
@@ -1769,6 +1790,7 @@ export function discoverProductServices(
     }
 
     const entryUrl = pathToFileURL(realpathSync(entryPath)).href;
+    const entrySource = readBoundedPluginEntrySource(packageDirectory, entryUrl);
     discovered.push({
       specifier: entryUrl,
       status: "installed",
@@ -1779,7 +1801,11 @@ export function discoverProductServices(
       // string verbatim, so leaving it relative would import "./index.js"
       // against the Platform's working directory rather than against the
       // package the file came from.
-      manifest: { ...manifest, exports: entryUrl, packageDir: packageDirectory },
+      manifest: attachPluginEntrySource({
+        ...manifest,
+        exports: entryUrl,
+        packageDir: packageDirectory,
+      }, entrySource),
     });
   }
 

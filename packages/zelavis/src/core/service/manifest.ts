@@ -33,6 +33,22 @@ export function validatePluginNamespace(value: unknown): string {
   return value;
 }
 
+export const PLUGIN_ENTRY_SOURCE: unique symbol = Symbol.for("zelavis.plugin_entry_source");
+
+export function attachPluginEntrySource<T extends Record<string, unknown>>(
+  manifest: T,
+  source: string | undefined,
+): T {
+  if (typeof source !== "string") return manifest;
+  return Object.assign({}, manifest, { [PLUGIN_ENTRY_SOURCE]: source });
+}
+
+export function readPluginEntrySource(manifest: unknown): string | undefined {
+  if (!manifest || typeof manifest !== "object") return undefined;
+  const value = (manifest as Record<symbol, unknown>)[PLUGIN_ENTRY_SOURCE];
+  return typeof value === "string" ? value : undefined;
+}
+
 export interface ZelavisPackageManifest {
   name: string;
   version?: string;

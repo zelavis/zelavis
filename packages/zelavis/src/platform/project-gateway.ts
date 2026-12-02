@@ -1,3 +1,4 @@
+import { createToolListSubscriptions, MCP_CLIENT_CAPABILITIES, MCP_PROTOCOL_VERSION, MCP_VERSION_METADATA } from "../core/mcp/subscriptions.js";
 import {
   REGISTRATION_SETTINGS_BODY_BYTES,
   registrationSettingsInputJsonSchema,
@@ -20,7 +21,7 @@ import { type RoleDefinition, decodeRoleCatalogueView } from "../auth/roles/cata
 import { roleContentPermissions } from "../auth/roles/roles.js";
 import { decodeRoleInput, revisionOf, roleGatewayDigest, roleOperationSpec, roleOperations, roleRefused } from "../auth/routes/roles.js";
 import { RoleIdSchema } from "../auth/access/access.js";
-import { parseJsonObject } from "../core/json-validation.js";
+import { isRecord, parseJsonObject } from "../core/json-validation.js";
 /**
  * Project Gateway: the Platform's proxy into a Project runtime.
  *
@@ -213,6 +214,27 @@ const ZELAVIS_PROJECT_PERMISSIONS = Object.freeze([
  * `project.data.*` cannot be spent on the rest of the Project's control plane.
  */
 const PROJECT_DATABASE_PATH_PREFIX = "zelavis/api/v1/database";
+const PROJECT_APP_PATH_PREFIX = "zelavis/api/v1/app";
+
+/**
+ * Scoped App-plane authority forwarded to a Project's `/app/*` and `/app/mcp`
+ * surfaces: data and workload permissions only, plus `database.inspect` strictly
+ * when the Platform caller explicitly holds inspect/wildcard authority.
+ */
+export function projectAppPermissions(
+  principal: ZelavisPrincipal | undefined,
+  projectId: string,
+): readonly string[] {
+  if (!principal || principal.type === "anonymous") return [];
+  return projectRuntimePermissions(principal, projectId).filter(
+    (permission) =>
+      permission === "database.read" ||
+      permission === "database.write" ||
+      permission === "database.inspect" ||
+      permission === "workloads.view" ||
+      permission === "workloads.manage",
+  );
+}
 
 /**
  * The data authority a principal holds for one Project, and nothing else.
@@ -1287,5 +1309,163 @@ export function createProjectGatewayRoutes(
     }).pipe(Effect.catchCause((cause) => Effect.succeed(projectErrorResponse(unwrapFailure(Cause.squash(cause))))))),
   }));
 
-  return [...registrationSettingsRoutes, ...authSettingsRoutes, ...emailRoutes, ...invitationRoutes, ...roleRoutes, accountAccessRoute, ...proxyRoutes, ...dataRoutes, ...followerRoutes, uploadRoute];
+  const rebaseAppDiscovery = (response: ZelavisRouteResponse, request: Request, path: string): ZelavisRouteResponse => {
+    if (response.status !== 200 || !(response.body instanceof Uint8Array)) return response;
+    if (path !== "capabilities" && path !== "openapi.json") return response;
+    const external = new URL(request.url);
+    const base = external.pathname.slice(0, -path.length - 1);
+    const internal = `/${PROJECT_APP_PATH_PREFIX}`;
+    const rebase = (url: string): string => url.startsWith(`${internal}/`) ? `${base}${url.slice(internal.length)}` : url;
+    const body = parseJsonObject(new TextDecoder().decode(response.body));
+    if (path === "capabilities" && Array.isArray(body.capabilities)) {
+      body.capabilities = body.capabilities.map((cap: unknown) =>
+        isRecord(cap) && typeof cap.path === "string" ? { ...cap, path: rebase(cap.path) } : cap,
+      );
+    } else if (path === "openapi.json" && isRecord(body.paths)) {
+      body.paths = Object.fromEntries(Object.entries(body.paths).map(([url, operation]) => [rebase(url), operation]));
+      body.servers = [{ url: external.origin }];
+    }
+    return { ...response, body };
+  };
+
+  const projectAppRoutes = methods.filter((method) => method !== "PUT").map((method) => ({
+    id: `runtime.projects.app.${method.toLowerCase()}`,
+    spec: {
+      operationId: `projectApp${method[0]}${method.slice(1).toLowerCase()}`,
+      summary: "Invoke a Project's App-plane capability surface",
+      description:
+        "Forwards to the Project's `/zelavis/api/v1/app/*` capability surface (collections, Data Lenses, workloads, OpenAPI, types) with Tenant-confined App authority.",
+      tags: ["app"],
+      mcp: { exclude: true },
+      pathParams: {
+        projectId: { type: "string" as const, required: true, description: "The App Project." },
+        path: { type: "string" as const, required: true, description: "Path under the Project's `/app` surface." },
+      },
+      responses: {
+        200: { description: "The App capability surface's response" },
+        401: { description: "Authentication required" },
+        403: { description: "Forbidden" },
+        404: { description: "No such Project or capability" },
+      },
+    },
+    method,
+    path: "/projects/:projectId/app/*path",
+    handler: ({
+      params,
+      query,
+      request,
+      principal,
+    }: {
+      params: Record<string, string>;
+      query: URLSearchParams;
+      request: Request;
+      principal?: ZelavisPrincipal;
+    }) =>
+      present(
+        Effect.gen(function* () {
+          const path = (params.path ?? "").replace(/^\/+/, "");
+          if (path === "" || path.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
+            return { status: 400, body: { error: "A valid App capability path is required." } };
+          }
+          if (path === "mcp") return { status: 404, body: { error: "Use the Project MCP endpoint." } };
+          const projectId = params.projectId ?? "";
+          const isAnonymous = !principal || principal.type === "anonymous";
+          if (isAnonymous && method !== "GET" && method !== "POST") {
+            return { status: 401, body: { error: "Authentication is required." } };
+          }
+          const permissions = projectAppPermissions(principal, projectId);
+          const response = yield* integration(() =>
+            forwardToProject({
+              projectId,
+              wildcardPath: `${PROJECT_APP_PATH_PREFIX}/${path}`,
+              query,
+              request,
+              principal: isAnonymous ? undefined : principal,
+              permissions,
+              allowFrontend: false,
+            }),
+          );
+          return rebaseAppDiscovery(response, request, path);
+        }).pipe(Effect.catchCause((cause) => Effect.succeed(projectErrorResponse(unwrapFailure(Cause.squash(cause)))))),
+      ),
+  }));
+
+  const subscribeTools = createToolListSubscriptions();
+  const projectMcpRoutes = (["POST", "GET", "DELETE"] as const).map((mcpMethod) => ({
+    id: `runtime.projects.mcp.${mcpMethod.toLowerCase()}`,
+    rawRequestBody: true,
+    spec: {
+      operationId: mcpMethod === "POST" ? "invokeProjectMcpRpc" : `projectMcpMethod${mcpMethod}`,
+      summary: "Forward Model Context Protocol (MCP) requests to a Project's App MCP server",
+      description:
+        "Connects AI agents to a Project's own Tenant-scoped App MCP surface (`collections`, Data Lenses, `workloads`, `entities`).",
+      tags: ["app", "mcp"],
+      mcp: { exclude: true },
+      pathParams: {
+        projectId: { type: "string" as const, required: true, description: "The App Project." },
+      },
+      responses: (mcpMethod === "POST"
+        ? { 200: { description: "JSON-RPC 2.0 or SSE stream response" } }
+        : { 405: { description: "Method not allowed; use POST" } }) as Record<number, { description: string }>,
+    },
+    method: mcpMethod,
+    path: "/projects/:projectId/mcp",
+    handler: ({
+      params,
+      query,
+      request,
+      principal,
+    }: {
+      params: Record<string, string>;
+      query: URLSearchParams;
+      request: Request;
+      principal?: ZelavisPrincipal;
+    }) =>
+      present(
+        Effect.gen(function* () {
+          const origin = request.headers.get("origin");
+          if (origin !== null && origin !== new URL(request.url).origin) {
+            return { status: 403, body: null };
+          }
+          if (mcpMethod !== "POST") {
+            return { status: 405, headers: { allow: "POST" }, body: null };
+          }
+          const projectId = params.projectId ?? "";
+          const isAnonymous = !principal || principal.type === "anonymous";
+          const permissions = projectAppPermissions(principal, projectId);
+          const askProject = (forwarded: Request) => forwardToProject({
+            projectId,
+            wildcardPath: `${PROJECT_APP_PATH_PREFIX}/mcp`,
+            query,
+            request: sameClient(request, forwarded),
+            principal: isAnonymous ? undefined : principal,
+            permissions,
+            allowFrontend: false,
+          });
+          const subscription = yield* subscribeTools(request, (signal) => present(Effect.gen(function* () {
+            const method = "tools/list";
+            const headers = new Headers({
+              "content-type": "application/json", accept: "application/json, text/event-stream",
+              "mcp-method": method, "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+            });
+            const result = yield* integration(() => askProject(new Request(request.url, {
+              method: "POST", headers, signal: AbortSignal.any([request.signal, signal]),
+              body: JSON.stringify({ jsonrpc: "2.0", id: method, method, params: { _meta: {
+                [MCP_VERSION_METADATA]: MCP_PROTOCOL_VERSION, [MCP_CLIENT_CAPABILITIES]: {},
+              } } }),
+            })));
+            if (result.status !== 200 || !(result.body instanceof Uint8Array)) throw new Error("App tool list unavailable.");
+            const envelope = parseJsonObject(new TextDecoder().decode(result.body));
+            if (!isRecord(envelope.result) || !Array.isArray(envelope.result.tools)) throw new Error("Invalid App tool list.");
+            return envelope.result.tools;
+          })));
+          if (subscription) return subscription;
+          const forwarded = request.clone();
+          forwarded.headers.delete("origin");
+          return yield* integration(() => askProject(forwarded));
+        }).pipe(Effect.catchCause((cause) => Effect.succeed(projectErrorResponse(unwrapFailure(Cause.squash(cause)))))),
+      ),
+  }));
+
+  return [...registrationSettingsRoutes, ...authSettingsRoutes, ...emailRoutes, ...invitationRoutes, ...roleRoutes, accountAccessRoute, ...proxyRoutes, ...dataRoutes, ...projectAppRoutes, ...projectMcpRoutes, ...followerRoutes, uploadRoute];
 }

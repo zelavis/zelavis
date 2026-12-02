@@ -129,6 +129,8 @@ export interface ZelavisRouteParamSchema {
   required?: boolean;
   description?: string;
   enum?: readonly string[];
+  default?: unknown;
+  examples?: readonly unknown[];
 }
 
 /**
@@ -150,18 +152,38 @@ export interface ZelavisRouteResponseSchema {
 }
 
 /**
+ * Optional MCP-specific tool hints attached to a route specification.
+ */
+export interface ZelavisRouteMcpMetadata {
+  /** Explicit MCP tool name override (`^[A-Za-z0-9_.-]{1,128}$`). */
+  name?: string;
+  /** Human-readable tool title hint. */
+  title?: string;
+  /** Hint: true when the tool does not mutate state. */
+  readOnly?: boolean;
+  /** Hint: true when the tool may perform destructive mutations. */
+  destructive?: boolean;
+  /** Hint: true when repeating the call with identical arguments has no extra side effect. */
+  idempotent?: boolean;
+  /** Hint: true when the tool interacts with external third-party systems. */
+  openWorld?: boolean;
+  /** Set true on browser redirects, static assets, or transport passthroughs that are not callable tools. */
+  exclude?: boolean;
+}
+
+/**
  * Optional typed metadata attached to a route so the OpenAPI spec generator
- * can produce a complete specification without inspecting handler internals.
+ * and MCP tool generator can produce complete specifications without inspecting
+ * handler internals.
  *
- * Routes without a `spec` field are omitted from the generated OpenAPI
- * document.
+ * Routes without a `spec` field are still included with synthesized metadata.
  */
 export interface ZelavisRouteSpec {
-  /** Unique operation ID used as the SDK method name, e.g. "insertDocument". */
+  /** Unique operation ID used as the SDK method and default MCP tool name, e.g. "insertDocument". */
   operationId: string;
-  /** Short human-readable summary for docs. */
+  /** Short human-readable summary for docs and tool titles. */
   summary?: string;
-  /** Longer operation description (Markdown). */
+  /** Longer operation description (Markdown) surfaced to SDK docs and LLM tool descriptions. */
   description?: string;
   /** Grouping tags, e.g. ["documents"]. */
   tags?: readonly string[];
@@ -173,6 +195,8 @@ export interface ZelavisRouteSpec {
   requestBody?: ZelavisRouteBodySchema;
   /** Response schemas keyed by HTTP status code. */
   responses?: Record<number, ZelavisRouteResponseSchema>;
+  /** Optional MCP tool annotations and visibility overrides. */
+  mcp?: ZelavisRouteMcpMetadata;
 }
 
 export interface ZelavisServerRoute<TService = unknown> {
@@ -188,6 +212,8 @@ export interface ZelavisServerRoute<TService = unknown> {
   meta?: Record<string, unknown>;
   /** Maximum request bytes after access checks, before body parsing. */
   maxRequestBodyBytes?: number;
+  /** Leave request body unparsed as raw bytes for protocol transports such as MCP JSON-RPC. */
+  rawRequestBody?: boolean;
   /** Machine-readable code for invalid JSON before the handler is reached. */
   invalidJsonBodyCode?: string;
   /** Typed schema metadata for OpenAPI generation and SDK codegen. */

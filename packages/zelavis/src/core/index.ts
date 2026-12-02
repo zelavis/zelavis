@@ -22,3 +22,7 @@ export * from "./fabric/index.js";
 export * from "./deployment/index.js";
 export * from "./agent/index.js";
 export * from "./runtime/openapi.js";
+export * from "./runtime/docstring.js";
+export * from "./runtime/schema-spec.js";
+export * from "./mcp/index.js";
+export * from "./capabilities/index.js";

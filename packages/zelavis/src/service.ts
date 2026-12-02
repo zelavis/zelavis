@@ -20,8 +20,13 @@ import {
   validatePluginPackageManifest,
   resolvePackageExportsEntry,
   validatePluginNamespace,
+  readPluginEntrySource,
   type ZelavisPackageManifest,
 } from "./core/service/manifest.js";
+import {
+  extractModuleJsDocs,
+  MAX_DOCSTRING_SOURCE_CHARS,
+} from "./core/runtime/docstring.js";
 import {
   createPluginExecutionContext,
   activePluginStorage,
@@ -492,6 +497,8 @@ export function loadPluginPackage(options: {
   specifier?: string;
   importer?: (entry: string) => Promise<unknown>;
   packageDir?: string;
+  /** Optional raw JavaScript/TypeScript entry source used to extract JSDoc metadata. */
+  entrySource?: string;
   /** Host configuration passed to the package's per-load SDK registration hook. */
   configuration?: unknown;
   /** Trust is granted by the host, never by a package export. */
@@ -505,7 +512,30 @@ export function loadPluginPackage(options: {
   return present(Effect.gen(function* (): Effect.fn.Return<Readonly<ZelavisServiceRegistryEntry<any>["service"]>, IntegrationFailure | ZelavisPluginAdmissionError> {
   const manifest = validatePluginPackageManifest(options.manifest);
   const rawEntrypoint = resolvePackageExportsEntry(manifest.exports);
-  const context = createPluginExecutionContext(manifest);
+  const inlineSource = (() => {
+    if (typeof options.entrySource === "string") return options.entrySource;
+    const attached = readPluginEntrySource(manifest);
+    if (typeof attached === "string") return attached;
+    if (rawEntrypoint.startsWith("data:text/javascript")) {
+      const commaIndex = rawEntrypoint.indexOf(",");
+      if (commaIndex > 0) {
+        const header = rawEntrypoint.slice(0, commaIndex);
+        const payload = rawEntrypoint.slice(commaIndex + 1);
+        if (payload.length <= MAX_DOCSTRING_SOURCE_CHARS) {
+          try {
+            return header.includes(";base64") ? atob(payload) : decodeURIComponent(payload);
+          } catch {
+            return undefined;
+          }
+        }
+      }
+    }
+    return undefined;
+  })();
+  const context = createPluginExecutionContext(
+    manifest,
+    inlineSource ? extractModuleJsDocs(inlineSource) : undefined,
+  );
 
   const initialPackageDir =
     options.packageDir ??

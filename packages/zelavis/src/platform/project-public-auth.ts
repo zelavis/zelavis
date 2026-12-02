@@ -6,7 +6,7 @@ export const PROJECT_AUTH_API = `${PROJECT_AUTH_ROOT}/api/v1`;
 const PRIVATE_SITE_AUTH = `${PROJECT_AUTH_ROOT}/_site-auth`;
 export const PROJECT_AUTH_BODY_BYTES = 8192;
 
-export type ProjectPublicAuthRoute = "page" | "asset" | "api" | "webhook";
+export type ProjectPublicAuthRoute = "page" | "asset" | "api" | "webhook" | "app";
 
 const pages = new Set([
   "/login", "/sign-up", "/forgot-password", "/reset-password", "/verify-email", "/change-email", "/mfa", "/oauth/callback",
@@ -59,6 +59,41 @@ export function isProjectServiceWebhook(method: string, pathname: string, apiBas
   return /^plugins\/[a-z][A-Za-z0-9]{0,63}\/webhooks\/[a-z][a-z0-9_-]{0,63}$/u.test(pathname.slice(apiBasePath.length + 1));
 }
 
+// The App data plane is a separate allow-list from Auth and provider ingress.
+const publicAppRoutes: ReadonlyMap<string, readonly string[]> = new Map([
+  ["GET", [
+    "/app/capabilities", "/app/openapi.json", "/app/types.d.ts", "/app/mcp",
+    "/app/collections/:collection", "/app/collections/:collection/:id",
+    "/app/workloads/entities/:name/:id/state",
+  ]],
+  ["POST", [
+    "/app/mcp", "/app/collections/:collection",
+    ...["query", "search", "aggregate", "related", "spatial", "similar"]
+      .map((action) => `/app/collections/:collection/${action}`),
+    "/app/workloads/functions/:name", "/app/workloads/jobs/:name",
+    "/app/workloads/entities/:name/:id/send", "/app/workloads/entities/:name/:id/send/:tag", "/app/workloads/schedules/:name/trigger",
+  ]],
+  ["PATCH", ["/app/collections/:collection/:id"]],
+  ["DELETE", ["/app/collections/:collection/:id", "/app/mcp"]],
+]);
+
+function isPublicAppRoute(method: string, path: string): boolean {
+  const segments = path.split("/");
+  return (publicAppRoutes.get(method) ?? []).some((template) => {
+    const expected = template.split("/");
+    return expected.length === segments.length && expected.every((segment, index) => {
+      const value = segments[index] ?? "";
+      if (!segment.startsWith(":")) return segment === value;
+      try {
+        const decoded = decodeURIComponent(value);
+        return decoded.length > 0 && decoded !== "." && decoded !== ".." && !/[\/\\\u0000-\u001f\u007f]/u.test(decoded);
+      } catch {
+        return false;
+      }
+    });
+  });
+}
+
 export function classifyProjectPublicAuthRequest(method: string, pathname: string, rootPath: string, apiBasePath: string): ProjectPublicAuthRoute | undefined {
   const mount = rootPath === "/" ? "" : rootPath;
   if (method === "GET" && pathname.startsWith(`${mount}/`)) {
@@ -67,7 +102,11 @@ export function classifyProjectPublicAuthRequest(method: string, pathname: strin
     if (assets.has(relative)) return "asset";
   }
   if (isProjectServiceWebhook(method, pathname, apiBasePath)) return "webhook";
-  if (pathname.startsWith(`${apiBasePath}/`) && isPublicAuthRoute(method, pathname.slice(apiBasePath.length))) return "api";
+  if (pathname.startsWith(`${apiBasePath}/`)) {
+    const apiPath = pathname.slice(apiBasePath.length);
+    if (isPublicAuthRoute(method, apiPath)) return "api";
+    if (isPublicAppRoute(method, apiPath)) return "app";
+  }
   return undefined;
 }
 

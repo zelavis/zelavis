@@ -1,3 +1,5 @@
+import { createAppClient, createMcpSubclient, type ZelavisAppClient, type ZelavisAppClientOptions, type ZelavisAppClientShape, type ZelavisTypedAppConnection } from "./app-client.js";
+export type * from "./app-client.js";
 import type { CloudCapacityPolicy } from "../platform/cloud-capacity.js";
 export type { CloudCapacityPolicy } from "../platform/cloud-capacity.js";
 import type { RegistrarController, RegistrarOrder, RegistrarOrderInput } from "../edge/registrar.js";
@@ -121,8 +123,42 @@ import type {
 } from "../core/runtime/contracts.js";
 import { createPluginClients, validateOperationName, type RegisteredPluginClients, type PluginOperation } from "./plugins.js";
 export type { PluginClients, PluginApiRegistry, RegisteredPluginClients, PluginOperation, PluginOperationOptions } from "./plugins.js";
-import { createAPI, pluginsProxy, type CreateApiOptions, type PluginApiTree, type RegisteredPluginApis } from "./create-api.js";
-export { createAPI, type CreateApiOptions, type PluginApiTree, type RegisteredPluginApis };
+import {
+  createAPI,
+  definePluginAction,
+  defineWorkload,
+  pluginsProxy,
+  WORKLOAD_META,
+  workloadContractSource,
+  type WorkloadMessageMetadata,
+  type AnnotatedPluginAction,
+  type AnnotatedWorkloadHandler,
+  type CreateApiOptions,
+  type PluginActionMetadata,
+  type PluginApiTree,
+  type RegisteredPluginApis,
+  type WorkloadMetadata,
+} from "./create-api.js";
+export {
+  createAPI,
+  definePluginAction,
+  defineWorkload,
+  WORKLOAD_META,
+  workloadContractSource,
+  type WorkloadMessageMetadata,
+  type AnnotatedPluginAction,
+  type AnnotatedWorkloadHandler,
+  type CreateApiOptions,
+  type PluginActionMetadata,
+  type PluginApiTree,
+  type RegisteredPluginApis,
+  type WorkloadMetadata,
+};
+import {
+  compileOperationSpec,
+  type ZelavisOperationSchemas,
+} from "../core/runtime/schema-spec.js";
+import { extractFunctionDocstring, mergeDocstrings, parseDocstring } from "../core/runtime/docstring.js";
 export type { PluginAuthoringApiRegistry, ZelavisCreateApiFunction, ZelavisMenuApi } from "./create-api.js";
 import { isSandboxedServicePage, createServicePageFetch } from "./service-page.js";
 
@@ -296,7 +332,32 @@ export interface ZelavisRuntimeAccessResponse {
   };
 }
 
+export interface ZelavisMcpClientTool {
+  readonly name: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly inputSchema: Record<string, unknown>;
+  readonly outputSchema?: Record<string, unknown>;
+  readonly annotations?: Record<string, unknown>;
+}
+
+export interface ZelavisMcpCallResult {
+  readonly content: readonly { readonly type: string; readonly text?: string; readonly [key: string]: unknown }[];
+  readonly structuredContent?: unknown;
+  readonly isError?: boolean;
+}
+
+export interface ZelavisMcpClient {
+  readonly endpoint: string;
+  request(message?: unknown, headers?: HeadersInit, signal?: AbortSignal): Promise<Response>;
+  rpc<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
+  listTools(): Promise<readonly ZelavisMcpClientTool[]>;
+  callTool(name: string, args?: Record<string, unknown>): Promise<ZelavisMcpCallResult>;
+}
+
 export interface ZelavisClient {
+  readonly mcp: ZelavisMcpClient;
+  app<Shape extends ZelavisAppClientShape = ZelavisAppClient>(projectId?: string, options?: ZelavisAppClientOptions): ZelavisTypedAppConnection<Shape>;
   readonly plugins: RegisteredPluginClients;
   readonly baseUrl: URL;
   readonly rootPath: string;
@@ -939,8 +1000,10 @@ export interface ZelavisStorageClient {
 }
 
 /** What a workload definition may carry; the Project is the client's. */
-export interface ZelavisWorkloadInput {
+export interface ZelavisWorkloadInput extends Pick<WorkloadDefinition, "description" | "inputSchema" | "outputSchema" | "interfaces" | "messages"> {
   readonly name?: string; readonly code?: string; readonly route?: string; readonly enabled?: boolean;
+  /** Locally authored Effect metadata converted to a declarative export before upload. */
+  readonly contract?: WorkloadMetadata | AnnotatedWorkloadHandler;
   /** A schedule's cron expression: five fields, or six with seconds first. */
   readonly schedule?: string;
   /** The Tenant a job, schedule or webhook works in. */
@@ -2162,6 +2225,9 @@ export function createZelavisClient(
   }
 
   return {
+    mcp: createMcpSubclient({ endpoint: absoluteUrl("/runtime/mcp"), mcpPath: "/runtime/mcp", request }),
+    app: <Shape extends ZelavisAppClientShape = ZelavisAppClient>(projectId?: string, options?: ZelavisAppClientOptions) =>
+      createAppClient({ projectId, options, absoluteUrl, request, json }) as ZelavisTypedAppConnection<Shape>,
     plugins: createPluginClients(
       discoverPluginOperations,
       (path, method, body) => present(integration(() => json(path, { method, body: body as object | undefined }))),
@@ -2906,13 +2972,18 @@ function createWorkloadsClient(
     return projectPath(projectId, `${base}${suffix}`) + (params.size ? `?${params}` : "");
   };
   const id = (value: string) => dataName(value, "workload id");
+  const upload = ({ contract, ...body }: ZelavisWorkloadInput) => {
+    if (!contract) return body;
+    if (body.code === undefined) throw new TypeError("A workload contract must accompany its module source.");
+    return { ...body, code: workloadContractSource(contract) + body.code };
+  };
   return {
     health: () => json(at("/health")),
     menu: (section) => json(at(`/menu/${dataName(section, "workload section")}`)),
     list: (options) => json(at("", { projectId, type: options?.type })),
-    create: (input) => json(at(""), { method: "POST", body: { projectId, ...input } }),
+    create: (input) => json(at(""), { method: "POST", body: { projectId, type: input.type, ...upload(input) } }),
     get: (workload) => json(at(`/${id(workload)}`)),
-    update: (workload, input) => json(at(`/${id(workload)}`), { method: "PUT", body: input }),
+    update: (workload, input) => json(at(`/${id(workload)}`), { method: "PUT", body: upload(input) }),
     run: (workload, options) => json(at(`/${id(workload)}/run`), { method: "POST", body: options ?? {} }),
     logs: (options) => json(at("/logs", { projectId, workloadId: options?.workloadId })),
   };
@@ -3216,10 +3287,19 @@ export interface ZelavisEventsApi {
 
 export type { PluginFrontendBehavior, PluginSetupHandler } from "../core/service/context.js";
 
+export interface ZelavisOperationDeclaration extends ZelavisServerRoute {
+  resource: string;
+  action: string;
+  docstring?: string;
+  schemas?: ZelavisOperationSchemas;
+}
+
 export interface ZelavisSdk {
   readonly operations: {
-    create(operation: ZelavisServerRoute & { resource: string; action: string }): void;
+    create(operation: ZelavisOperationDeclaration): void;
   };
+  readonly action: typeof definePluginAction;
+  readonly workload: typeof defineWorkload;
   readonly plugins: RegisteredPluginApis;
   readonly routes: ZelavisRoutesApi;
   readonly commands: ZelavisCommandsApi;
@@ -3233,20 +3313,46 @@ export interface ZelavisSdk {
 
 export const zelavis: ZelavisSdk = {
   operations: {
-    create({ resource, action, ...route }) {
+    create({ resource, action, docstring, schemas, ...route }) {
       const context = requireActivePluginContext("zelavis.operations.create");
       validateOperationName(resource);
       validateOperationName(action);
       if (!/^\/(?:[a-zA-Z0-9_-]+|:[a-zA-Z][a-zA-Z0-9]*)(?:\/(?:[a-zA-Z0-9_-]+|:[a-zA-Z][a-zA-Z0-9]*))*$/.test(route.path)) {
         throw new TypeError("Plugin operations require a resource path beginning with / without wildcards, queries or traversal.");
       }
-      if (!route.spec) throw new TypeError("Plugin operations require a documented route spec.");
+      if (!route.spec && !schemas) {
+        throw new TypeError("Plugin operations require a documented route spec.");
+      }
       if (context.routes.some((item) => item.meta?.pluginResource === resource && item.meta?.pluginAction === action)) {
         throw new TypeError(`Duplicate plugin operation: ${resource}.${action}`);
       }
-      context.routes.push({ ...route, meta: { ...route.meta, pluginResource: resource, pluginAction: action } });
+      const moduleDoc =
+        context.docstrings.get(route.id) ??
+        (route.spec?.operationId ? context.docstrings.get(route.spec.operationId) : undefined) ??
+        context.docstrings.get(`${resource}.${action}`);
+      const fnDoc = extractFunctionDocstring(route.handler);
+      const explicitDoc = docstring ? parseDocstring(docstring) : undefined;
+      const mergedDoc = mergeDocstrings(explicitDoc, mergeDocstrings(moduleDoc, fnDoc));
+      const spec = (schemas || mergedDoc)
+        ? compileOperationSpec({
+            id: route.id,
+            operationId: route.spec?.operationId ?? `${context.manifest.zelavis?.namespace ?? "plugin"}_${resource}_${action}`,
+            method: route.method,
+            path: route.path,
+            summary: route.spec?.summary,
+            description: route.spec?.description,
+            docstring: mergedDoc,
+            tags: route.spec?.tags,
+            schemas,
+            mcp: route.spec?.mcp,
+            baseSpec: route.spec,
+          })
+        : route.spec!;
+      context.routes.push({ ...route, spec, meta: { ...route.meta, pluginResource: resource, pluginAction: action } });
     },
   },
+  action: definePluginAction,
+  workload: defineWorkload,
   plugins: pluginsProxy,
   routes: {
     create(routes) {

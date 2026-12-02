@@ -80,6 +80,8 @@ const serviceWebhookIngress = op => op.method === "POST" && /^\/zelavis\/api\/v1
 
 /** Not operations a person calls through a client: what each is instead. */
 const EXEMPT = {
+  "GET /zelavis/api/v1/runtime/projects/{projectId}/mcp": "protocol method negotiation (405 Allow: POST)",
+  "DELETE /zelavis/api/v1/runtime/projects/{projectId}/mcp": "protocol method negotiation (405 Allow: POST)",
   "GET /zelavis/api/v1/runtime/service-page.css": "asset: the stylesheet extension pages load",
   "GET /zelavis/api/v1/runtime/service-elements.js": "asset: the component runtime extension pages load",
   "GET /zelavis/api/v1/runtime/service-ui.js": "asset: the service UI entry",
@@ -90,6 +92,8 @@ const EXEMPT = {
   "GET /zelavis/api/v1/runtime/service-page-assets/{service}/{bundle}/{path}": "asset: a service page's files",
   "GET /zelavis/api/v1/runtime/openapi": "the API description itself",
   "GET /zelavis/api/v1/runtime/openapi.json": "the API description itself",
+  "GET /zelavis/api/v1/runtime/mcp": "protocol: Model Context Protocol Streamable HTTP method negotiation (405 Allow: POST)",
+  "DELETE /zelavis/api/v1/runtime/mcp": "protocol: Model Context Protocol Streamable HTTP method negotiation (405 Allow: POST)",
   "GET /zelavis/api/v1/auth/oauth/{provider}/callback": "browser redirect target of an OAuth sign-in",
   "POST /zelavis/api/v1/auth/oauth/{provider}/callback": "browser form_post redirect target for Apple OAuth",
   "GET /{path}": "frontend: the Project's or Platform's site",
@@ -113,6 +117,12 @@ const EXEMPT = {
 
 /** Reached, but by calls the recorder cannot make with placeholder arguments, or by CLI code that is not a plain SDK call. */
 const DECLARED = {
+  "POST /zelavis/api/v1/runtime/mcp": { cli: "mcp tools" },
+  "GET /zelavis/api/v1/runtime/projects/{projectId}/app/{path}": { cli: "app capabilities" },
+  "POST /zelavis/api/v1/runtime/projects/{projectId}/app/{path}": { sdk: "app.collections.example.create", cli: "app collection" },
+  "PATCH /zelavis/api/v1/runtime/projects/{projectId}/app/{path}": { sdk: "app.collections.example.update", cli: "app collection" },
+  "DELETE /zelavis/api/v1/runtime/projects/{projectId}/app/{path}": { sdk: "app.collections.example.delete", cli: "app collection" },
+  "POST /zelavis/api/v1/runtime/projects/{projectId}/mcp": { cli: "mcp tools" },
   "GET /zelavis/api/v1/runtime/host-operations/audit": { sdk: "hostOperations.audit", cli: "host-operations audit" },
   "PATCH /zelavis/api/v1/runtime/environment/sessions/{sessionId}": { sdk: "environment.updateSession", cli: "environment update-session" },
   "POST /zelavis/api/v1/runtime/edge/routes": { sdk: "edge.putRoute", cli: "edge publish" },

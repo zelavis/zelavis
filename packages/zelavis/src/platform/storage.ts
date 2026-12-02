@@ -230,6 +230,18 @@ export function resolveStorageEndpointGroup(
           method: "GET",
           path: "/files",
           access: { permissions: ["storage.read"] },
+          spec: {
+            operationId: "listStorageFiles",
+            summary: "List stored files under an optional path prefix",
+            description: "Returns stored file entries and canonical file references, excluding reserved internal `.zelavis/` objects.",
+            tags: ["storage"],
+            queryParams: {
+              prefix: { type: "string", description: "Optional key prefix filter" },
+            },
+            responses: {
+              200: { description: "{ files, references }" },
+            },
+          },
           handler: ({ query }) => present(Effect.gen(function* () {
                           const prefix = query.get("prefix") ?? undefined;
               const files = (storage.list ? yield* integration(() => storage.list!(prefix)) : []).filter((file) => !file.path.startsWith(RESERVED_PREFIX));
@@ -322,6 +334,22 @@ export function resolveStorageEndpointGroup(
           id: "storage.files.read",
           method: "GET",
           path: "/files/*path",
+          spec: {
+            operationId: "readStorageFile",
+            summary: "Read a stored file or its metadata",
+            description: "Returns raw file bytes by default, or `{ file, reference }` JSON when `format=metadata` is supplied.",
+            tags: ["storage"],
+            pathParams: {
+              path: { type: "string", required: true, description: "Relative object path within storage" },
+            },
+            queryParams: {
+              format: { type: "string", enum: ["metadata"], description: "Pass `metadata` to inspect file metadata instead of raw bytes" },
+            },
+            responses: {
+              200: { description: "File bytes or metadata record" },
+              404: { description: "File not found" },
+            },
+          },
           handler: ({ params, query }) => present(Effect.gen(function* () {
                           const path = params.path ?? "";
               if (!path) {
@@ -387,6 +415,19 @@ export function resolveStorageEndpointGroup(
           method: "PUT",
           path: "/files/*path",
           access: { permissions: ["storage.write"] },
+          spec: {
+            operationId: "writeStorageFile",
+            summary: "Write or overwrite a file in storage",
+            description: "Stores the request body under `path` within the configured storage quota and records its SHA-256 checksum.",
+            tags: ["storage"],
+            pathParams: {
+              path: { type: "string", required: true, description: "Destination object path within storage" },
+            },
+            responses: {
+              200: { description: "{ file, reference }" },
+              400: { description: "Invalid path or quota exceeded" },
+            },
+          },
           handler: ({ params, request, requestHeaders }) => present(Effect.gen(function* () {
                           const path = params.path ?? "";
               checkUserPath(path);
@@ -443,6 +484,18 @@ export function resolveStorageEndpointGroup(
           method: "DELETE",
           path: "/files/*path",
           access: { permissions: ["storage.write"] },
+          spec: {
+            operationId: "deleteStorageFile",
+            summary: "Delete a file from storage",
+            tags: ["storage"],
+            pathParams: {
+              path: { type: "string", required: true, description: "Object path to remove from storage" },
+            },
+            responses: {
+              200: { description: "{ deleted: true, path }" },
+              404: { description: "File not found" },
+            },
+          },
           handler: ({ params }) => present(Effect.gen(function* () {
                           const path = params.path ?? "";
               if (!path) {

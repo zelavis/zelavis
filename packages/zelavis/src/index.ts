@@ -20,6 +20,7 @@ import { collectOAuthProviders } from "./auth/oauth/plugins.js";
 import { projectDatabaseIdentitySource, systemStoreIdentitySource } from "./auth/import/sources.js";
 import {
   defineDatabaseEndpointGroups,
+  defineDatabaseService,
   type DatabaseRuntimeApi,
   type JsonObject,
   CollectionExists,
@@ -36,9 +37,12 @@ import {
   createFabricEndpointGroup,
   createJsonErrorResponse,
   createServiceRuntime as mountZelavisServer,
+  createZelavisMcpHttpHandler,
+  deriveMcpToolsFromRoutes,
   endpointGroupFromService,
   generateOpenApiSpec,
   resolveMountedEndpoints,
+  type ZelavisMcpHttpHandler,
   type FabricApi,
   type FabricPlacementState,
   type FabricProjectPlacement,
@@ -406,6 +410,13 @@ import { synthesizeServiceAppService } from "./service-app.js";
 import { createServiceStore } from "./platform/service-store.js";
 export * from "./storage/s3.js";
 export * from "./storage/conditions.js";
+export * from "./core/mcp/index.js";
+export * from "./core/capabilities/index.js";
+export * from "./app/app-capabilities-service.js";
+import {
+  createAppCapabilitiesEndpointGroup,
+  type AppCapabilitiesServiceOptions,
+} from "./app/app-capabilities-service.js";
 
 export type {
   DatabaseRuntimeApi,
@@ -533,6 +544,13 @@ export interface ZelavisSubsystemOptions {
   fabric?: ZelavisFabricOptions;
   storage?: ZelavisStorageOptions;
   workloads?: ZelavisWorkloadsOptions;
+  /**
+   * App-plane Capability & Interface Lens surface (`/app/*`, `/app/mcp`, `/app/openapi.json`, `/app/types.d.ts`).
+   * Enabled automatically when `role === "project"`, or explicitly on embedded App runtimes via `true` or options.
+   */
+  appCapabilities?:
+    | boolean
+    | Omit<AppCapabilitiesServiceOptions, "database" | "workloadsStore" | "getRuntimeDispatch">;
   edgeCertificates?: ZelavisCertificateController;
   /**
    * Whether this installation serves the public root.
@@ -688,6 +706,10 @@ export interface ZelavisServerOptions {
   /** TXT read at every authoritative server of a zone, for DNS-01 propagation. Supplied by the host adapter. */
   edgeAuthoritativeTxt?: DnsAuthoritativeTxt;
   assistant?: false | ZelavisAssistantResponder | AssistantModelOption;
+  mcp?: {
+    /** Browser origins permitted to call the Streamable HTTP MCP endpoint alongside same-origin. */
+    readonly allowedOrigins?: readonly string[];
+  };
   bootstrap?: {
     /** One-time secret required to claim the first Platform owner account. */
     token: string;
@@ -1744,6 +1766,7 @@ interface ZelavisRuntimeManagementCore {
   routes: readonly ZelavisServerRoute<any>[];
   /** Brings an app recipe to the newest listed version before a Project uses it; whether anything changed. */
   acquireListedRecipe: (serviceName: string) => Promise<boolean>;
+  closeMcp: () => Promise<void>;
 }
 
 const TERMINAL_STATUS = { unavailable: 503, "not-found": 404, limit: 429, invalid: 400 } as const;
@@ -1972,6 +1995,8 @@ function resolveRuntimeManagementCore(
      * `/zelavis/api/v1/auth/accounts`).
      */
     getMountedRoutes?: () => readonly ZelavisResolvedRoute[];
+    dispatchRequest?: ZelavisServerFetchHandler;
+    mcpAllowedOrigins?: readonly string[];
     /** Paths the installed frontend resolves client-side, if any. */
     frontendClientRoutes?: readonly string[];
     /** Design tokens the installed frontend supplies for service pages. */
@@ -2003,6 +2028,85 @@ function resolveRuntimeManagementCore(
   ];
   const settingsStore =
     context.settingsStore ?? createMemoryDashboardSettingsStore();
+
+  const resolveCurrentRoutes = () => {
+    const mounted = context.getMountedRoutes?.();
+    if (mounted && mounted.length > 0) return mounted;
+    return resolveMountedEndpoints(
+      context.getServices().map(endpointGroupFromService),
+      {
+        prefix: joinPathParts(context.rootPath, context.apiPrefix, context.apiVersion),
+        version: context.apiVersion,
+      },
+    );
+  };
+
+  let cachedProjectStorageRoutes: readonly ZelavisServerRoute<any>[] | undefined;
+  const resolveProjectStorageRoutes = (): Promise<readonly ZelavisServerRoute<any>[]> => {
+    if (cachedProjectStorageRoutes) return Promise.resolve(cachedProjectStorageRoutes);
+    const noopStorage: ZelavisFileStorage = {
+      get: () => undefined,
+      put: () => ({ path: "", size: 0, updatedAt: new Date(0) }),
+      delete: () => false,
+      list: () => [],
+    };
+    return present(
+      Effect.map(
+        integrationValue(
+          resolveStorageEndpointGroup(
+            { storage: noopStorage },
+            { rootPath: context.rootPath, apiPrefix: context.apiPrefix, apiVersion: context.apiVersion },
+          ),
+        ),
+        (group) => {
+          cachedProjectStorageRoutes = group?.api?.v1 ?? [];
+          return cachedProjectStorageRoutes;
+        },
+      ),
+    );
+  };
+
+  let cachedDatabaseRoutes: readonly ZelavisServerRoute<any>[] | undefined;
+  let mcpHandler: ZelavisMcpHttpHandler | undefined;
+  const getOrCreateMcpHandler = (): ZelavisMcpHttpHandler => {
+    mcpHandler ??= createZelavisMcpHttpHandler({
+      name: title,
+      version: PLATFORM_VERSION,
+      allowedOrigins: context.mcpAllowedOrigins,
+      getTools: () =>
+        present(
+          Effect.gen(function* () {
+            const resolved = resolveCurrentRoutes();
+            cachedDatabaseRoutes ??= defineDatabaseService({} as DatabaseRuntimeApi).api?.v1 ?? [];
+            const storageRoutes = yield* integrationValue(resolveProjectStorageRoutes());
+            return deriveMcpToolsFromRoutes(resolved, {
+              projectGatewayRoutes: {
+                apiPrefixPath: joinPathParts(context.rootPath, context.apiPrefix, context.apiVersion),
+                databaseRoutes: cachedDatabaseRoutes,
+                storageRoutes,
+              },
+            });
+          }),
+        ),
+      getOpenApiDocument: (baseOrigin) =>
+        generateOpenApiSpec(resolveCurrentRoutes(), {
+          title: "Zelavis API",
+          version: context.apiVersion,
+          description: "Auto-generated OpenAPI specification for this Zelavis instance.",
+          servers: [{ url: baseOrigin }],
+        }),
+      dispatch: (req, execCtx) =>
+        context.dispatchRequest
+          ? context.dispatchRequest(req, execCtx)
+          : Promise.resolve(
+              new Response(JSON.stringify({ error: "Runtime dispatch is unavailable." }), {
+                status: 503,
+                headers: { "content-type": "application/json" },
+              }),
+            ),
+    });
+    return mcpHandler;
+  };
   const clientRoutes = [
     ...new Set(
       (options.clientRoutes ?? context.frontendClientRoutes ?? [])
@@ -3532,6 +3636,47 @@ function resolveRuntimeManagementCore(
             };
           },
         })),
+        ...(["POST", "GET", "DELETE"] as const).map((mcpMethod) => ({
+          id: `runtime.mcp.${mcpMethod.toLowerCase()}`,
+          rawRequestBody: true,
+          spec: {
+            operationId: mcpMethod === "POST" ? "invokeMcpRpc" : `mcpMethod${mcpMethod}`,
+            summary:
+              mcpMethod === "POST"
+                ? "Model Context Protocol (MCP) Streamable HTTP / SSE JSON-RPC endpoint"
+                : `Model Context Protocol Streamable HTTP ${mcpMethod} method negotiation`,
+            description:
+              "Serves the auto-generated Zelavis MCP Server over Streamable HTTP / SSE (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`).",
+            tags: ["runtime", "mcp"],
+            mcp: { exclude: true },
+            responses: (mcpMethod === "POST"
+              ? {
+                  200: { description: "JSON-RPC 2.0 or SSE stream response" },
+                  202: { description: "Notification accepted" },
+                }
+              : {
+                  405: { description: "Method not allowed; send POST JSON-RPC requests" },
+                }) as Record<number, { description: string }>,
+          },
+          method: mcpMethod,
+          path: joinPathParts(context.apiPrefix, context.apiVersion, "runtime/mcp"),
+          handler: ({ request, principal, platform }: { request: Request; principal?: ZelavisPrincipal; platform?: unknown }) =>
+            present(
+              Effect.gen(function* () {
+                const response = yield* integrationValue(
+                  getOrCreateMcpHandler().handle(request, {
+                    ...(principal ? { principal } : {}),
+                    ...(platform !== undefined ? { platform } : {}),
+                  }),
+                );
+                return {
+                  status: response.status,
+                  headers: response.headers,
+                  body: response.body ?? undefined,
+                };
+              }),
+            ),
+        })),
       ];
 
   const routePrefix = joinPathParts(
@@ -3543,6 +3688,7 @@ function resolveRuntimeManagementCore(
   return {
     createRuntimeConfig: createDashboardRuntimeConfig,
     acquireListedRecipe,
+    closeMcp: () => (mcpHandler ? mcpHandler.close() : Promise.resolve()),
     routes: routes.map((route) => ({
       ...route,
       path:
@@ -7118,6 +7264,31 @@ export function zelavis(
         const serviceDatabaseApi = resolvedDatabaseApi ?? options.subsystems?.servicesDatabase;
         const serviceMasterSecret = yield* integration(() => loadPlatformMasterSecret(systemStore));
         let serviceRuntimeFetch: ((request: Request, context: { principal: ZelavisPrincipal }) => Promise<Response>) | undefined;
+        let appRuntimeDispatch: ((request: Request, context?: ZelavisServerExecutionContext) => Promise<Response>) | undefined;
+        const appCapOpt = options.subsystems?.appCapabilities;
+        const appCapabilitiesEnabled =
+          appCapOpt === true ||
+          typeof appCapOpt === "object" ||
+          (appCapOpt !== false && projectRole);
+        const configuredProjectId =
+          (typeof appCapOpt === "object" ? appCapOpt.projectId : undefined) ??
+          (typeof options.serviceContext?.platform?.metadata.projectId === "string"
+            ? options.serviceContext.platform.metadata.projectId
+            : undefined);
+        const appCapabilitiesSubsystem = appCapabilitiesEnabled
+          ? createAppCapabilitiesEndpointGroup({
+              ...(typeof appCapOpt === "object" ? appCapOpt : {}),
+              ...(configuredProjectId ? { projectId: configuredProjectId } : {}),
+              appApiPrefix: joinPathParts(rootPath, apiPrefix, apiVersion, "app"),
+              ...(resolvedDatabaseApi ? { database: resolvedDatabaseApi } : {}),
+              ...(workloadsSubsystem ? { workloadsStore: workloadsSubsystem.context.store } : {}),
+              ...(options.mcp?.allowedOrigins ? { allowedMcpOrigins: options.mcp.allowedOrigins } : {}),
+              getRuntimeDispatch: () => appRuntimeDispatch,
+            })
+          : undefined;
+        yield* Effect.addFinalizer(() =>
+          ready ? Effect.void : integration(() => appCapabilitiesSubsystem?.context.close()).pipe(Effect.orDie),
+        );
         const servicePrincipals = createServicePrincipals(systemStore, serviceMasterSecret, authSubsystem?.auth, projectRole);
         // Discovery cannot approve permissions. Keep such packages visible but inactive until an operator installs them.
         for (let i = 0; i < serviceRegistry.length; i++) {
@@ -7748,6 +7919,11 @@ export function zelavis(
             getEndpointGroups: () => serviceEndpointGroups,
             exclusiveSiteFrontend: projectRole,
             getMountedRoutes: () => mountedRoutes ?? [],
+            dispatchRequest: (request, execCtx) =>
+              mountedFetch
+                ? mountedFetch(request, execCtx)
+                : Promise.reject(new Error("The runtime was called before composition finished.")),
+            ...(options.mcp?.allowedOrigins ? { mcpAllowedOrigins: options.mcp.allowedOrigins } : {}),
             settingsStore: dashboardSettingsStore,
             siteEnabled: siteMounted,
             bundleStore: options.bundleStore,
@@ -7918,6 +8094,7 @@ export function zelavis(
             ...(fabricSubsystem ? [fabricSubsystem] : []),
             ...(storageEndpointGroup ? [storageEndpointGroup] : []),
             ...(workloadsSubsystem ? [workloadsSubsystem] : []),
+            ...(appCapabilitiesSubsystem ? [appCapabilitiesSubsystem] : []),
             ...(authSubsystem ? [authSubsystem.endpointGroup] : []),
             ...(emailSubsystem ? [emailSubsystem.endpointGroup] : []),
             ...databaseEndpointGroups,
@@ -7979,7 +8156,7 @@ export function zelavis(
         // routes mounting produced rather than recomputing them from the service
         // list with inputs that were never guaranteed to match.
         mountedRoutes = runtime.routes as readonly ZelavisResolvedRoute[];
-        mountedFetch = (request) => runtime.fetch(request);
+        mountedFetch = (request, execCtx) => runtime.fetch(request, execCtx);
         // Started last, so a composition that fails never leaves it running;
         // `close` stops it before the store it reads is closed.
         const emailWorker = emailSubsystem?.start();
@@ -7989,6 +8166,7 @@ export function zelavis(
         const close = (): Promise<void> => {
           closePromise ??= present(
             apiUsage.flush.pipe(
+              Effect.ensuring(integration(() => runtimeManagement?.closeMcp()).pipe(Effect.orDie)),
               Effect.ensuring(integration(() => closeMountedRuntime()).pipe(Effect.orDie)),
               Effect.ensuring(integration(() => registrar?.close()).pipe(Effect.orDie)),
               Effect.ensuring(
@@ -8004,6 +8182,9 @@ export function zelavis(
               ),
               Effect.ensuring(
                 integration(() => entityWorkloads?.stop()).pipe(Effect.orDie),
+              ),
+              Effect.ensuring(
+                integration(() => appCapabilitiesSubsystem?.context.close()).pipe(Effect.orDie),
               ),
               // Auth stops before the databases it writes are closed.
               Effect.ensuring(stopAuth),
@@ -8062,6 +8243,7 @@ export function zelavis(
           present(Effect.map(integration(() => dispatch(request, context)), result => result.response));
 
         serviceRuntimeFetch = guardedFetch;
+        appRuntimeDispatch = guardedFetch;
         ready = true;
         if (identityDatabaseSubsystem) keepIdentityDatabase(runtime, identityDatabaseSubsystem.api);
         return Object.assign(runtime, {

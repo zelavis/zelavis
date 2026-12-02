@@ -29,3 +29,4 @@ export * from "./leases.js";
 export * from "./workloads.js";
 export * from "./services.js";
 export * from "./auth.js";
+export * from "./mcp.js";

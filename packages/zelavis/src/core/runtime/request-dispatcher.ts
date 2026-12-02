@@ -869,14 +869,19 @@ const executeResolvedRoute = <TService = unknown>(
       };
     }
 
-    const { maxRequestBodyBytes, invalidJsonBodyCode } = resolvedRoute.route;
-    const parsed = yield* integration(() => parseRequestBody(request, maxRequestBodyBytes)).pipe(
-      Effect.map((body) => ({ body })),
-      Effect.catchIf(
-        (failure) => invalidJsonBodyCode !== undefined && unwrapFailure(failure) instanceof SyntaxError,
-        () => Effect.succeed({ invalidJson: true as const }),
-      ),
-    );
+    const { maxRequestBodyBytes, invalidJsonBodyCode, rawRequestBody } = resolvedRoute.route;
+    if (rawRequestBody && canHaveBody(request.method.toUpperCase())) {
+      yield* readBoundedBody(request.clone(), maxRequestBodyBytes ?? ZELAVIS_DEFAULT_MAX_REQUEST_BODY_BYTES);
+    }
+    const parsed = rawRequestBody
+      ? { body: undefined }
+      : yield* integration(() => parseRequestBody(request, maxRequestBodyBytes)).pipe(
+          Effect.map((body) => ({ body })),
+          Effect.catchIf(
+            (failure) => invalidJsonBodyCode !== undefined && unwrapFailure(failure) instanceof SyntaxError,
+            () => Effect.succeed({ invalidJson: true as const }),
+          ),
+        );
     if ("invalidJson" in parsed) {
       return {
         matched: true,

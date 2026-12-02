@@ -1,0 +1,755 @@
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import {
+  buildCapabilityGraph,
+  computeCapabilityGraphRevision,
+  createInterfaceLensRegistry,
+  isCapabilityVisibleInLens,
+  mcpInterfaceLens,
+  openapiInterfaceLens,
+  typescriptInterfaceLens,
+  type ZelavisCapabilityDescriptor,
+  type ZelavisCapabilityGraph,
+  type ZelavisCapabilityProducer,
+  type ZelavisInterfaceLens,
+  type ZelavisInterfaceLensId,
+} from "../core/capabilities/index.js";
+import { createToolListSubscriptions } from "../core/mcp/subscriptions.js";
+import { createZelavisMcpHttpHandler, type ZelavisMcpHttpHandler } from "../core/mcp/index.js";
+import type {
+  ZelavisEndpointGroup,
+  ZelavisPrincipal,
+  ZelavisRouteContext,
+  ZelavisRouteResponse,
+  ZelavisServerExecutionContext,
+} from "../core/runtime/contracts.js";
+import { principalHasPermission } from "../core/runtime/request-dispatcher.js";
+import { integration, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
+import {
+  CollectionCapabilityExecutionError,
+  compileCollectionSchemaCapabilities,
+  createCollectionCapabilityProducer,
+  executeCollectionCapability,
+} from "../db/collection-capabilities.js";
+import { TenantNotPermitted } from "../db/database-service.js";
+import {
+  APP_TENANT_ID,
+  AUTH_TENANT_ID,
+  isValidTenantId,
+  isReservedCollectionName,
+  LEGACY_AUTH_SETTINGS_TENANT_ID,
+} from "../db/naming.js";
+import { deriveDeclarations } from "../db/schema/semantics.js";
+import { isRecord } from "../core/json-validation.js";
+import type { DatabaseRuntimeApi } from "../db/runtime-api.js";
+import { tenantOfPartition } from "../db/topology.js";
+import {
+  compileWorkloadCapabilities,
+  createWorkloadCapabilityProducer,
+  executeWorkloadCapability,
+  WorkloadCapabilityExecutionError,
+} from "./workloads/workload-capabilities.js";
+import type { WorkloadsStore } from "./workloads/workloads-service.js";
+
+export interface AppCapabilitiesServiceOptions {
+  readonly projectId?: string;
+  readonly appApiPrefix?: string;
+  readonly database?: DatabaseRuntimeApi;
+  readonly workloadsStore?: WorkloadsStore;
+  readonly extraProducers?: readonly ZelavisCapabilityProducer<AppCapabilityBuildContext>[];
+  readonly extraLenses?: readonly ZelavisInterfaceLens<any, any>[];
+  readonly allowedMcpOrigins?: readonly string[];
+  readonly getRuntimeDispatch?: () =>
+    | ((request: Request, executionContext?: ZelavisServerExecutionContext) => Promise<Response>)
+    | undefined;
+}
+
+export interface AppCapabilityBuildContext {
+  readonly projectId?: string;
+  readonly tenantId: string;
+  readonly appApiPrefix: string;
+  readonly tenantRuntime?: ReturnType<DatabaseRuntimeApi["forTenant"]>;
+  readonly workloadsStore?: WorkloadsStore;
+}
+
+export interface AppCapabilitiesController {
+  graphForTenant(tenantId: string): Promise<ZelavisCapabilityGraph>;
+  close(): Promise<void>;
+}
+
+function mayChooseTenant(principal: ZelavisPrincipal | undefined): boolean {
+  return principal?.type !== "anonymous" && principalHasPermission(principal, "database.inspect");
+}
+
+export function resolveAppTenantId(
+  requestedRaw: string | null | undefined,
+  principal: ZelavisPrincipal | undefined,
+): string {
+  const ownRaw =
+    principal?.type !== "anonymous" && typeof principal?.metadata?.tenantId === "string" && principal.metadata.tenantId.length > 0
+      ? principal.metadata.tenantId
+      : undefined;
+  const requested = typeof requestedRaw === "string" && requestedRaw.trim().length > 0
+    ? requestedRaw.trim()
+    : undefined;
+
+  if (requested && ownRaw && requested !== ownRaw && !mayChooseTenant(principal)) {
+    throw new TenantNotPermitted("This caller may only address its own Tenant.");
+  }
+  if (requested && !ownRaw && requested !== APP_TENANT_ID && !mayChooseTenant(principal)) {
+    throw new TenantNotPermitted("This caller may only address its own Tenant.");
+  }
+
+  const resolved = requested ?? ownRaw ?? APP_TENANT_ID;
+  if (!isValidTenantId(resolved)) {
+    throw new TypeError(`Invalid Tenant ID "${resolved}".`);
+  }
+  const baseTenant = tenantOfPartition(resolved);
+  if (baseTenant === AUTH_TENANT_ID || baseTenant === LEGACY_AUTH_SETTINGS_TENANT_ID) {
+    throw new TenantNotPermitted("Auth storage is only available through the Auth API.");
+  }
+  return resolved;
+}
+
+class AppCapabilityHttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "AppCapabilityHttpError";
+    this.status = status;
+  }
+}
+
+function canUseCapability(
+  cap: ZelavisCapabilityDescriptor,
+  principal: ZelavisPrincipal | undefined,
+): boolean {
+  if (!cap.access) return true;
+  if (!principal || principal.type === "anonymous") return false;
+  const alternatives = Array.isArray(cap.access) ? cap.access : [cap.access];
+  return alternatives.some((entry) =>
+    entry.permissions?.every((permission: string) => principalHasPermission(principal, permission, entry.scope)) ?? true,
+  );
+}
+
+function authorizeAppCapability(
+  cap: ZelavisCapabilityDescriptor,
+  principal: ZelavisPrincipal | undefined,
+  lens: ZelavisInterfaceLensId,
+): void {
+  if (!isCapabilityVisibleInLens(cap, lens)) {
+    throw new AppCapabilityHttpError(404, "Capability is disabled on this interface.");
+  }
+  if (!canUseCapability(cap, principal)) {
+    const anonymous = !principal || principal.type === "anonymous";
+    throw new AppCapabilityHttpError(anonymous ? 401 : 403, anonymous
+      ? "Authentication is required." : "Missing required permission.");
+  }
+}
+
+function graphVisibleTo(graph: ZelavisCapabilityGraph, principal: ZelavisPrincipal | undefined): ZelavisCapabilityGraph {
+  const capabilities = graph.capabilities.filter((cap) => canUseCapability(cap, principal));
+  const resources = graph.resources.filter((resource) => capabilities.some((cap) =>
+    (cap.origin.kind === "collection" && resource.kind === "collection" && cap.origin.collection === resource.name) ||
+    (cap.origin.kind === "workload" && resource.kind === "workload" &&
+      cap.origin.workloadName === resource.name && cap.origin.workloadType === resource.surface) ||
+    (cap.origin.kind === "extension" && resource.kind === "extension" && cap.origin.resource === resource.name),
+  ));
+  return { ...graph, resources, capabilities, revision: computeCapabilityGraphRevision(resources, capabilities) };
+}
+
+function mapAppError(raw: unknown): ZelavisRouteResponse {
+  const err = unwrapFailure(raw);
+  if (err instanceof AppCapabilityHttpError) {
+    return { status: err.status, body: { error: err.message } };
+  }
+  if (err instanceof CollectionCapabilityExecutionError) {
+    return { status: err.status, body: { error: err.message } };
+  }
+  if (err instanceof WorkloadCapabilityExecutionError) {
+    return { status: err.status, body: { error: err.message } };
+  }
+  if (err instanceof TenantNotPermitted) {
+    return { status: 403, body: { error: err.message } };
+  }
+  if (err && typeof err === "object" && "_tag" in err) {
+    const tag = String((err as { _tag: unknown })._tag);
+    if (tag === "DocumentConflict") {
+      return { status: 409, body: { error: err instanceof Error ? err.message : "Document version conflict." } };
+    }
+    if (tag === "CollectionNotFound" || tag === "DocumentNotFound") {
+      return { status: 404, body: { error: err instanceof Error ? err.message : "Resource not found." } };
+    }
+  }
+  if (err instanceof TypeError) {
+    return { status: 400, body: { error: err.message } };
+  }
+  return {
+    status: 500,
+    body: { error: "App capability request failed." },
+  };
+}
+
+export function createAppCapabilitiesEndpointGroup(
+  options: AppCapabilitiesServiceOptions,
+): ZelavisEndpointGroup<AppCapabilitiesController> {
+  const appApiPrefix = (options.appApiPrefix ?? "/zelavis/api/v1/app").replace(/\/+$/, "");
+  const lensRegistry = createInterfaceLensRegistry(options.extraLenses);
+  const collectionProducer = createCollectionCapabilityProducer();
+  const workloadProducer = createWorkloadCapabilityProducer();
+
+  const producers: readonly ZelavisCapabilityProducer<AppCapabilityBuildContext>[] = [
+    {
+      id: collectionProducer.id,
+      produce: (ctx) =>
+        collectionProducer.produce({
+          tenantRuntime: ctx.tenantRuntime,
+          appApiPrefix: ctx.appApiPrefix,
+        }),
+    },
+    {
+      id: workloadProducer.id,
+      produce: (ctx) =>
+        workloadProducer.produce({
+          workloadsStore: ctx.workloadsStore,
+          tenantId: ctx.tenantId,
+          projectId: ctx.projectId,
+          appApiPrefix: ctx.appApiPrefix,
+        }),
+    },
+    ...(options.extraProducers ?? []),
+  ];
+
+  const graphForTenant = (tenantId: string): Promise<ZelavisCapabilityGraph> =>
+    buildCapabilityGraph({
+      plane: "project",
+      ...(options.projectId ? { projectId: options.projectId } : {}),
+      tenantId,
+      producers,
+      context: {
+        ...(options.projectId ? { projectId: options.projectId } : {}),
+        tenantId,
+        appApiPrefix,
+        ...(options.database ? { tenantRuntime: options.database.forTenant(tenantId) } : {}),
+        ...(options.workloadsStore ? { workloadsStore: options.workloadsStore } : {}),
+      },
+    });
+
+  // A catalogue is immutable for its Tenant and permission-filtered revision.
+  // Older MCP clients need the same Effect handler through their handshake.
+  const subscribeTools = createToolListSubscriptions();
+  const mcpInvocations = new WeakSet<Request>();
+  const handlers = new Map<string, { handler: ZelavisMcpHttpHandler; requests: number }>();
+  const maxCatalogues = 64;
+  const acquireMcpCatalogue = (tenantId: string, graph: ZelavisCapabilityGraph) =>
+    Effect.gen(function* () {
+      const key = `${tenantId}:${graph.revision}`;
+      const existing = handlers.get(key);
+      if (existing) {
+        existing.requests += 1;
+        handlers.delete(key);
+        handlers.set(key, existing);
+        return existing;
+      }
+      const evicted = handlers.size >= maxCatalogues
+        ? [...handlers.entries()].find(([, entry]) => entry.requests === 0)
+        : undefined;
+      if (handlers.size >= maxCatalogues && !evicted) {
+        throw new AppCapabilityHttpError(503, "App MCP catalogues are busy.");
+      }
+      if (evicted) handlers.delete(evicted[0]);
+      const tools = mcpInterfaceLens.project(graph);
+      const handler = createZelavisMcpHttpHandler({
+        name: "zelavis-app",
+        allowedOrigins: options.allowedMcpOrigins,
+        getTools: () => tools,
+        getOpenApiDocument: () => openapiInterfaceLens.project(graph),
+        dispatch: (request, executionContext) => {
+          const dispatch = options.getRuntimeDispatch?.();
+          if (!dispatch) return Promise.resolve(new Response(null, { status: 503 }));
+          const url = new URL(request.url);
+          url.searchParams.set("tenantId", tenantId);
+          const invocation = new Request(url, request);
+          mcpInvocations.add(invocation);
+          return dispatch(invocation, executionContext);
+        },
+      });
+      const catalogue = { handler, requests: 1 };
+      handlers.set(key, catalogue);
+      if (evicted) yield* integration(() => evicted[1].handler.close());
+      return catalogue;
+    });
+
+  const controller: AppCapabilitiesController = {
+    graphForTenant,
+    close: () => present(Effect.gen(function* () {
+      const stale = [...handlers.values()];
+      handlers.clear();
+      yield* Effect.forEach(stale, (entry) => integration(() => entry.handler.close()), { concurrency: 4 });
+    })),
+  };
+
+  const readRequestedTenant = (ctx: Pick<ZelavisRouteContext, "query">) => ctx.query.get("tenantId");
+
+  const runSafe = (
+    fn: () => Effect.Effect<ZelavisRouteResponse, unknown>,
+  ): Promise<ZelavisRouteResponse> =>
+    present(
+      fn().pipe(
+        Effect.catchCause((cause) => Effect.succeed(mapAppError(Cause.squash(cause)))),
+      ),
+    );
+
+  const collectionActions = [
+    { suffix: "/query", method: "POST" as const, action: "query" as const, lens: "rpc" as const },
+    { suffix: "/search", method: "POST" as const, action: "search" as const, lens: "rpc" as const },
+    { suffix: "/aggregate", method: "POST" as const, action: "aggregate" as const, lens: "rpc" as const },
+    { suffix: "/related", method: "POST" as const, action: "related" as const, lens: "rpc" as const },
+    { suffix: "/spatial", method: "POST" as const, action: "spatial" as const, lens: "rpc" as const },
+    { suffix: "/similar", method: "POST" as const, action: "similar" as const, lens: "rpc" as const },
+  ];
+
+  const handleCollectionRoute = (
+    action: Parameters<typeof executeCollectionCapability>[0]["action"],
+    lens: "rest" | "rpc",
+  ) =>
+    (ctx: ZelavisRouteContext<AppCapabilitiesController>): Promise<ZelavisRouteResponse> =>
+      runSafe(() =>
+        Effect.gen(function* () {
+          if (!options.database) {
+            throw new AppCapabilityHttpError(503, "Project database is unavailable.");
+          }
+          const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+          const collection = ctx.params.collection ?? "";
+          if (!collection || isReservedCollectionName(collection)) {
+            throw new AppCapabilityHttpError(404, `Collection "${collection}" not found.`);
+          }
+          const tenant = options.database.forTenant(tenantId);
+          const activeSchema = yield* integration(() => tenant.schemas.getActive(collection));
+          if (!activeSchema) {
+            throw new AppCapabilityHttpError(
+              404,
+              `Collection "${collection}" has no active schema in Tenant "${tenantId}".`,
+            );
+          }
+          const compiled = compileCollectionSchemaCapabilities(activeSchema, { appApiPrefix });
+          const cap = compiled.capabilities.find((c) => c.action === action);
+          if (!cap) {
+            throw new AppCapabilityHttpError(
+              404,
+              `Capability "${action}" is not active on collection "${collection}".`,
+            );
+          }
+          const interfaceLens = mcpInvocations.has(ctx.request) ? "mcp" : lens;
+          authorizeAppCapability(cap, ctx.principal, interfaceLens);
+          if (action === "related" && isRecord(ctx.body) && ctx.body.direction !== "inbound") {
+            const edge = deriveDeclarations(activeSchema.version, activeSchema.fields).edges.find((item) => item.name === (ctx.body as { edge?: unknown }).edge);
+            if (edge && edge.collection !== collection) {
+              const target = yield* integration(() => tenant.schemas.getActive(edge.collection));
+              const read = target && compileCollectionSchemaCapabilities(target, { appApiPrefix })
+                .capabilities.find((candidate) => candidate.action === "get");
+              if (!read || isReservedCollectionName(edge.collection) || !canUseCapability(read, ctx.principal)) {
+                throw new AppCapabilityHttpError(403, "Related collection is unavailable to this caller.");
+              }
+            }
+          }
+          return yield* integration(() =>
+            executeCollectionCapability({
+              tenant,
+              schema: activeSchema,
+              action,
+              id: ctx.params.id,
+              query: ctx.query,
+              body: ctx.body,
+            }),
+          );
+        }),
+      );
+
+  const handleWorkloadRoute = (
+    workloadType: "function" | "job" | "entity" | "schedule",
+    execAction: Parameters<typeof executeWorkloadCapability>[0]["action"],
+    lens: "rest" | "rpc",
+  ) =>
+    (ctx: ZelavisRouteContext<AppCapabilitiesController>): Promise<ZelavisRouteResponse> =>
+      runSafe(() =>
+        Effect.gen(function* () {
+          if (!options.workloadsStore) {
+            throw new AppCapabilityHttpError(503, "Project workloads store is unavailable.");
+          }
+          const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+          const name = ctx.params.name ?? "";
+          const list = yield* integration(() =>
+            Promise.resolve(
+              options.workloadsStore!.list({
+                ...(options.projectId ? { projectId: options.projectId } : {}),
+                type: workloadType,
+              }),
+            ),
+          );
+          const workload = list.find((w) => w.enabled && w.name === name && (w.type !== "schedule" || w.tenant === tenantId));
+          if (!workload) {
+            throw new AppCapabilityHttpError(404, `${workloadType} workload "${name}" not found.`);
+          }
+          const compiled = yield* integration(() =>
+            compileWorkloadCapabilities(workload, { appApiPrefix }),
+          );
+          const cap = compiled.capabilities.find((candidate) =>
+            workloadType !== "entity" || (candidate.origin.kind === "workload" &&
+              candidate.origin.messageTag === ctx.params.tag &&
+              candidate.action === (execAction === "entitySend" ? "send" : "state")),
+          );
+          if (!cap) throw new AppCapabilityHttpError(404, "Workload capability is unavailable.");
+          authorizeAppCapability(cap, ctx.principal, mcpInvocations.has(ctx.request) ? "mcp" : lens);
+          return yield* integration(() =>
+            executeWorkloadCapability({
+              store: options.workloadsStore!,
+              database: options.database,
+              tenant: options.database ? options.database.forTenant(tenantId) : undefined,
+              tenantId,
+              workload,
+              action: execAction,
+              entityId: ctx.params.entityId,
+              messageTag: ctx.params.tag,
+              request: ctx.request,
+              body: ctx.body,
+            }),
+          );
+        }),
+      );
+
+  return {
+    id: "app.capabilities",
+    basePath: "/app",
+    context: controller,
+    origin: { type: "subsystem", subsystem: "app" },
+    api: {
+      v1: [
+        {
+          id: "app.capabilities.manifest",
+          method: "GET",
+          path: "/capabilities",
+          spec: {
+            operationId: "getAppCapabilities",
+            summary: "Read this App's live capability & resource manifest",
+            description: "Returns active collection schemas, Data-Lens operations, and workload capabilities for the caller's Tenant.",
+            tags: ["app"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            responses: { 200: { description: "App capability manifest" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const filteredGraph = graphVisibleTo(graph, ctx.principal);
+                const manifest = lensRegistry.project("sdk", filteredGraph);
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "application/json",
+                    "cache-control": "no-store",
+                    etag: `"${filteredGraph.revision}"`,
+                  },
+                  body: manifest,
+                };
+              }),
+            ),
+        },
+        {
+          id: "app.capabilities.openapi",
+          method: "GET",
+          path: "/openapi.json",
+          spec: {
+            operationId: "getAppOpenApi",
+            summary: "Read this App's domain OpenAPI 3.1 specification",
+            description: "Projects this App's collections, Data Lenses, and workloads into an OpenAPI 3.1 document without Platform control-plane routes.",
+            tags: ["app"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            responses: { 200: { description: "App OpenAPI 3.1 document" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const doc = lensRegistry.project("openapi", visibleGraph, {
+                  serverUrl: "/",
+                });
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "application/json",
+                    "cache-control": "no-store",
+                    etag: `"${visibleGraph.revision}"`,
+                  },
+                  body: doc,
+                };
+              }),
+            ),
+        },
+        {
+          id: "app.capabilities.types",
+          method: "GET",
+          path: "/types.d.ts",
+          spec: {
+            operationId: "getAppTypes",
+            summary: "Generate standalone TypeScript (.d.ts) definitions for this App",
+            description: "Emits TypeScript declarations for active collections, Data-Lens methods, and workloads.",
+            tags: ["app"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+              format: { type: "string", enum: ["dts", "json"], description: "Return raw `.d.ts` source (`dts`) or `{ filename, revision, source }` JSON (`json`)." },
+            },
+            responses: { 200: { description: "Generated TypeScript definitions" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                if (!ctx.principal || ctx.principal.type === "anonymous") {
+                  throw new AppCapabilityHttpError(401, "Authentication is required to generate App types.");
+                }
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const generated = typescriptInterfaceLens.project(graphVisibleTo(graph, ctx.principal));
+                if (ctx.query.get("format") === "json") {
+                  return {
+                    status: 200,
+                    headers: { "content-type": "application/json", "cache-control": "no-store", etag: `"${generated.revision}"` },
+                    body: generated,
+                  };
+                }
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "application/typescript; charset=utf-8",
+                    "cache-control": "no-store",
+                    etag: `"${generated.revision}"`,
+                  },
+                  body: generated.source,
+                };
+              }),
+            ),
+        },
+        ...(["POST", "GET", "DELETE"] as const).map((mcpMethod) => ({
+          id: `app.capabilities.mcp.${mcpMethod.toLowerCase()}`,
+          rawRequestBody: true,
+          method: mcpMethod,
+          path: "/mcp",
+          spec: {
+            operationId: mcpMethod === "POST" ? "invokeAppMcpRpc" : `appMcpMethod${mcpMethod}`,
+            summary: "App-scoped Model Context Protocol (MCP) Streamable HTTP endpoint",
+            description: "Serves this App's Tenant-isolated collection, Data-Lens, and workload MCP tools.",
+            tags: ["app", "mcp"],
+            mcp: { exclude: true },
+            responses: (mcpMethod === "POST"
+              ? { 200: { description: "JSON-RPC 2.0 or SSE response" } }
+              : { 405: { description: "Method not allowed; use POST" } }) as Record<number, { description: string }>,
+          },
+          handler: (ctx: ZelavisRouteContext<AppCapabilitiesController>) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                if (mcpMethod !== "POST") {
+                  return { status: 405, headers: { allow: "POST" }, body: null };
+                }
+                const origin = ctx.request.headers.get("origin");
+                if (origin !== null && origin !== new URL(ctx.request.url).origin &&
+                    !options.allowedMcpOrigins?.includes(origin)) return { status: 403 };
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const readGraph = () => graphForTenant(tenantId).then((graph) => graphVisibleTo(graph, ctx.principal));
+                const subscription = yield* subscribeTools(ctx.request, () => readGraph().then((graph) => mcpInterfaceLens.project(graph)));
+                if (subscription) return subscription;
+                const visibleGraph = yield* integration(readGraph);
+                return yield* Effect.acquireUseRelease(
+                  acquireMcpCatalogue(tenantId, visibleGraph),
+                  ({ handler }) => integration(() => handler.handle(ctx.request, {
+                    principal: ctx.principal,
+                    platform: ctx.platform,
+                  })).pipe(
+                    Effect.flatMap((response) => integration(() => response.arrayBuffer()).pipe(
+                      Effect.map((body) => {
+                        const headers = new Headers(response.headers);
+                        headers.set("cache-control", "no-store");
+                        return {
+                          status: response.status,
+                          headers,
+                          body: body.byteLength > 0 ? new Uint8Array(body) : null,
+                        };
+                      }),
+                    )),
+                  ),
+                  (entry) => Effect.sync(() => { entry.requests -= 1; }),
+                );
+              }),
+            ),
+        })),
+        // Collection CRUD & Data-Lens execution routes (specific action suffixes before `/:id`)
+        ...collectionActions.map((entry) => ({
+          id: `app.collections.${entry.action}`,
+          method: entry.method,
+          path: `/collections/:collection${entry.suffix}`,
+          spec: {
+            operationId: `appCollection${entry.action[0]!.toUpperCase()}${entry.action.slice(1)}`,
+            summary: `Execute ${entry.action} on an App collection`,
+            tags: ["app", "collections"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Collection capability result" } },
+          },
+          handler: handleCollectionRoute(entry.action, entry.lens),
+        })),
+        {
+          id: "app.collections.list",
+          method: "GET",
+          path: "/collections/:collection",
+          spec: {
+            operationId: "appCollectionList",
+            summary: "List documents in an App collection",
+            tags: ["app", "collections"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Documents list" } },
+          },
+          handler: handleCollectionRoute("list", "rest"),
+        },
+        {
+          id: "app.collections.create",
+          method: "POST",
+          path: "/collections/:collection",
+          spec: {
+            operationId: "appCollectionCreate",
+            summary: "Insert a validated document into an App collection",
+            tags: ["app", "collections"],
+            mcp: { exclude: true },
+            responses: { 201: { description: "Created document" } },
+          },
+          handler: handleCollectionRoute("create", "rest"),
+        },
+        {
+          id: "app.collections.get",
+          method: "GET",
+          path: "/collections/:collection/:id",
+          spec: {
+            operationId: "appCollectionGet",
+            summary: "Read a single document from an App collection",
+            tags: ["app", "collections"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Document" } },
+          },
+          handler: handleCollectionRoute("get", "rest"),
+        },
+        {
+          id: "app.collections.update",
+          method: "PATCH",
+          path: "/collections/:collection/:id",
+          spec: {
+            operationId: "appCollectionUpdate",
+            summary: "Update a document in an App collection",
+            tags: ["app", "collections"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Updated document" } },
+          },
+          handler: handleCollectionRoute("update", "rest"),
+        },
+        {
+          id: "app.collections.delete",
+          method: "DELETE",
+          path: "/collections/:collection/:id",
+          spec: {
+            operationId: "appCollectionDelete",
+            summary: "Delete a document from an App collection",
+            tags: ["app", "collections"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Deletion receipt" } },
+          },
+          handler: handleCollectionRoute("delete", "rest"),
+        },
+        // Workload & Durable Entity execution routes
+        {
+          id: "app.workloads.functions.invoke",
+          method: "POST",
+          path: "/workloads/functions/:name",
+          spec: {
+            operationId: "appInvokeFunctionWorkload",
+            summary: "Invoke an App function workload by name",
+            tags: ["app", "workloads"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Function output" } },
+          },
+          handler: handleWorkloadRoute("function", "invokeFunction", "rpc"),
+        },
+        {
+          id: "app.workloads.jobs.enqueue",
+          method: "POST",
+          path: "/workloads/jobs/:name",
+          spec: {
+            operationId: "appEnqueueJobWorkload",
+            summary: "Enqueue a durable App job workload by name",
+            tags: ["app", "workloads"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Enqueue receipt" } },
+          },
+          handler: handleWorkloadRoute("job", "enqueueJob", "rpc"),
+        },
+        {
+          id: "app.workloads.entities.send",
+          method: "POST",
+          path: "/workloads/entities/:name/:entityId/send",
+          spec: {
+            operationId: "appSendEntityWorkloadMessage",
+            summary: "Send a durable message to an App entity instance",
+            tags: ["app", "workloads"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Delivery receipt" } },
+          },
+          handler: handleWorkloadRoute("entity", "entitySend", "rpc"),
+        },
+        {
+          id: "app.workloads.entities.sendTagged",
+          method: "POST",
+          path: "/workloads/entities/:name/:entityId/send/:tag",
+          spec: {
+            operationId: "appSendTaggedEntityWorkloadMessage",
+            summary: "Send a durable message to an App entity instance",
+            tags: ["app", "workloads"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Delivery receipt" } },
+          },
+          handler: handleWorkloadRoute("entity", "entitySend", "rpc"),
+        },
+        {
+          id: "app.workloads.entities.state",
+          method: "GET",
+          path: "/workloads/entities/:name/:entityId/state",
+          spec: {
+            operationId: "appReadEntityWorkloadState",
+            summary: "Read committed state of an App entity instance",
+            tags: ["app", "workloads"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Entity state" } },
+          },
+          handler: handleWorkloadRoute("entity", "entityState", "rest"),
+        },
+        {
+          id: "app.workloads.schedules.trigger",
+          method: "POST",
+          path: "/workloads/schedules/:name/trigger",
+          spec: {
+            operationId: "appTriggerScheduleWorkload",
+            summary: "Trigger an App schedule workload immediately",
+            tags: ["app", "workloads"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Run receipt" } },
+          },
+          handler: handleWorkloadRoute("schedule", "triggerSchedule", "rpc"),
+        },
+      ],
+    },
+  };
+}

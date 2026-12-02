@@ -4321,6 +4321,10 @@ export function defineDatabaseSchemasService(
                   collection: params.collection,
                   version: readRequiredNumber(input.version, "Schema version"),
                   activate: input.activate === true,
+                  ...(typeof input.description === "string" ? { description: input.description } : {}),
+                  ...(input.interfaces && typeof input.interfaces === "object" && !Array.isArray(input.interfaces)
+                    ? { interfaces: input.interfaces as never }
+                    : {}),
                   fields: fields as never,
                 })),
               };

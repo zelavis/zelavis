@@ -42,6 +42,8 @@ import { runBackendsCommand } from "./backends.js";
 import { runAgentStatusCommand } from "./agent-status.js";
 import { runWorkloadsCommand } from "./workloads.js";
 import { runEdgeCommand } from "./edge.js";
+import { appUsage, runAppCommand, runTypesCommand, typesUsage } from "./app.js";
+import { mcpUsage, runMcpCommand } from "./mcp.js";
 import { ZelavisClientHttpError } from "../sdk/fetch.js";
 import { promptSecret, readAllStdin } from "./prompt.js";
 import { runSetupWizard } from "./setup.js";
@@ -176,6 +178,9 @@ Usage:
   zelavis auth service-accounts <list|create|rotate|revoke> [account-id] [--name <name>] [--permission <permission>] [--project <id>] [--expires-days <days>] [--url <url>] [--token <token>] [--json]
   zelavis data <collections|create-collection|set-columns|get|insert|update|delete|query|page|write|outbox|outbox-emit|outbox-remove> --project <id> [collection|topic] [id] [--data <json>] [--where <json>] [--emit <json>] [--ids <id,id>] [--limit <n>] [--after <cursor>] [--columns <fields|all>] [--url <url>] [--token <token>] [--json]
   zelavis runtime <config|access|settings|update-settings> [--data JSON] [--url <url>] [--token <token>] [--json]
+  ${mcpUsage}
+  ${appUsage}
+  ${typesUsage}
   zelavis environment <identity|health|create-session|update-session|session|close-session|usage|start-process|process|operate-process|events> [id] [--data JSON] [--after CURSOR] [--limit N] [--url <url>] [--token <token>] [--json]
   zelavis shard-placement <get|set-allocation> <project-id> [--nodes a,b --cpu N --memory BYTES --disk BYTES --expected-generation N] [--url <url>] [--token <token>] [--json]
   zelavis fabric <snapshot|health|nodes|node|placements|placement|plan|migrations> [id] [--data JSON] [--url <url>] [--token <token>] [--json]
@@ -709,6 +714,14 @@ const runCliProgram = Effect.fn("CLI.dispatch")(function* (
     }
     if (args[0] === "runtime") {
       (yield* integration(() => runRuntimeCommand(args.slice(1))));
+      return;
+    }
+    if (args[0] === "app" || args[0] === "types") {
+      yield* integration(() => (args[0] === "app" ? runAppCommand : runTypesCommand)(args.slice(1)));
+      return;
+    }
+    if (args[0] === "mcp") {
+      (yield* integration(() => runMcpCommand(args.slice(1))));
       return;
     }
     if (args[0] === "environment") {
