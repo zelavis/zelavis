@@ -39,7 +39,7 @@ export const contentScreen = Effect.fn("ui.contentScreen")(function*(context: Sc
   if (first === "new") return newScreen(context, studio);
   const type = decodeURIComponent(first);
   const row = data.rows.find(entry => entry.name === type);
-  const header = node("div", { class: "actions" }, link("Back to Content", base), link("Open Backend Database", `/projects/${encodeURIComponent(project.id)}/database`));
+  const header = node("div", { class: "actions" }, link("Back to Content", base), link("Open Database", `/projects/${encodeURIComponent(project.id)}/database`));
   if (!row) return page(header, resourceNotice("Unknown content type", `No content type named ${type} is available.`));
   if (second === "fields") return page(header, yield* fieldsScreen(context, scoped, studio, type));
   if (second) return page(header, yield* entryScreen(context, scoped, studio, type, decodeURIComponent(second)));
@@ -57,7 +57,7 @@ function listScreen(context: ScreenContext, studio: Studio, rows: ReturnType<typ
   const pinned = studio.preferences.pinnedTypes ?? [];
   let dragged = "";
 
-  const header = node("div", { class: "actions" }, link("New content type", `${studio.base}/new`, { class: "primary" }), link("Open Backend Database", `${studio.base.replace(/\/content$/, "")}/database`));
+  const header = node("div", { class: "actions" }, link("New content type", `${studio.base}/new`, { class: "primary" }), link("Open Database", `${studio.base.replace(/\/content$/, "")}/database`));
   const table = node("table", {}, node("thead", {}, node("tr", {}, ...["Type", "Entries", "Schema", "Pinned", "Actions"].map(title => node("th", { scope: "col" }, title)))));
   const body = node("tbody");
   for (const row of rows) {

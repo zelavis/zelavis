@@ -1,6 +1,6 @@
 import { bodyFlag, runTable, type CliTable } from "./command-table.js";
 
-const usage = "zelavis runtime <config|access|settings|update-settings> [--data JSON] [--url URL] [--token TOKEN] [--json]";
+const usage = "zelavis runtime <config|menu|access|settings|update-settings> [--data JSON] [--url URL] [--token TOKEN] [--json]";
 
 const table: CliTable = {
   name: "runtime",
@@ -8,6 +8,7 @@ const table: CliTable = {
   valued: ["--data"],
   actions: {
     config: { run: (input) => input.client.runtime.config() },
+    menu: { run: (input) => input.client.runtime.menu() },
     access: { run: (input) => input.client.runtime.access() },
     settings: { run: (input) => input.client.runtime.settings() },
     "update-settings": { run: (input) => input.client.runtime.updateSettings(bodyFlag(input, "--data", "runtime update-settings") as never) },

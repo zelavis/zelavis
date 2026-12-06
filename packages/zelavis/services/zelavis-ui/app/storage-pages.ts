@@ -148,7 +148,7 @@ export const mediaScreen = Effect.fn("ui.mediaScreen")(function*(context: Screen
   island.setAttribute("src", "media-gallery");
   island.setAttribute("props", JSON.stringify({ apiBase: scoped.api.basePath, settingsApi: scoped.api.basePath, orderedPaths }));
   return page(
-    node("div", { class: "actions" }, link("Open Backend Storage", `/projects/${encodeURIComponent(context.projectId ?? "")}/storage`)),
+    node("div", { class: "actions" }, link("Open Storage", `/projects/${encodeURIComponent(context.projectId ?? "")}/storage`)),
     ...(enabled ? [] : [resourceNotice("Storage service is not mounted", "Add platform file storage or enable the storage subsystem to use the media gallery.")]),
     island);
 });

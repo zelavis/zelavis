@@ -4,14 +4,14 @@ import { observeSidebarMotion } from "./sidebar-scrollbar.ts";
 import { register } from "swiper/element/bundle";
 import type { SwiperContainer } from "swiper/element";
 import type { FuzorRouter } from "fuzor/runtime";
-import { type Config, type Project } from "./api.ts";
+import { object, type Config, type Project } from "./api.ts";
 import { backRow, node } from "./dom.ts";
 import type { DashboardHandle } from "./routes.ts";
 
-import { activeItemIndex, canonicalPath, createMenuStore, panelsFor, resolveTrail, workspacePanels, trailForLocation, type Panel } from "./navigation-model.ts";
+import { activeItemIndex, canonicalPath, createMenuStore, panelsFor, resolveTrail, trailForNavigation, workspacePanels, type Panel } from "./navigation-model.ts";
 import { mounted, unmounted } from "./mount.ts";
 import { observeScrollEdges } from "./scroll-edges.ts";
-import { platformMenu, projectMenu } from "./navigation-menu.ts";
+import { managedProjectMenu, stoppedProjectMenu, type MenuItem } from "./navigation-menu.ts";
 
 /**
  * A label wider than its row ends in an ellipsis. Where a pointer hovers (or the keyboard focuses) the row, and motion is
@@ -85,21 +85,29 @@ export function createSidebar(host: HTMLElement, sidebar: HTMLElement, workspace
     const utilityVisible = utilities.sync(projectId, options.config());
     swiper.hidden = utilityVisible;
     host.classList.toggle("utility-open", utilityVisible);
-    const basePanels = panelsFor(projectId, project, runtime, menu);
     const control = options.config();
-    const platformItems = menus.get(undefined) ?? (control ? platformMenu(control, []) : []);
-    const platformPanels = workspacePanels(basePanels, platformItems);
-    const reported = menus.get(projectId) ?? (control && project && runtime
-      ? projectMenu({ control, project, runtime, content: [], tables: [], workloads: {} }) : []);
-    const panels = projectId ? workspacePanels(platformPanels, reported, projectId) : platformPanels;
+    const platformItems = menus.get(undefined);
+    const managed = Boolean(project && Object.keys(object(object(project.recipe).managed)).length > 0);
+    const reported = projectId
+      ? menus.get(projectId)
+        ?? (control && project
+          ? (managed
+            ? managedProjectMenu({ control, project, runtime, content: [], tables: [], workloads: {} })
+            : stoppedProjectMenu(control, project))
+          : undefined)
+      : undefined;
+    const base = panelsFor(projectId, project, runtime, menu);
+    const withPlatform = platformItems ? workspacePanels(base, platformItems) : base;
+    const panels = projectId && reported
+      ? workspacePanels(withPlatform, reported, projectId)
+      : withPlatform;
     const matches = router.matches();
     const handle = matches.at(-1)?.handle as DashboardHandle | undefined;
     const url = new URL(router.url());
     // While the exact Project is loading, retain its route-declared panels; capability filtering follows the response.
     const explicit = url.searchParams.get("sidebar");
     const declared = handle?.sidebarTrail ?? [];
-    const locationTrail = trailForLocation(panels, url);
-    let next = resolveTrail(panels, locationTrail.length ? locationTrail : declared, explicit);
+    let next = trailForNavigation(panels, url, declared);
     if (!project && projectId && explicit === null) next = resolveTrail(panels, ["project"], null);
     const previousDepth = trail.length;
     trail = next;
@@ -138,7 +146,7 @@ export function createSidebar(host: HTMLElement, sidebar: HTMLElement, workspace
         const href = new URL(destination);
         if (dialog !== null && canonicalPath(path) === itemPath) { const kept = new URL(url); for (const key of ["sidebar", "sidebarView"]) { const value = destination.searchParams.get(key); if (value === null) kept.searchParams.delete(key); else kept.searchParams.set(key, value); } kept.searchParams.set("databaseDialog", dialog); href.search = kept.search; }
         const active = position === activeIndex;
-        const anchor = node("a", { href: `${href.pathname}${href.search}`, title: item.label, ...(active ? { class: "active" } : {}), ...(active ? { "aria-current": "page" } : {}) }, iconFor(item.path), node("span", { class: "nav-label" }, node("span", { class: "nav-text" }, item.label)), item.branch ? node("span", { "aria-hidden": "true", class: "chevron" }, "›") : undefined);
+        const anchor = node("a", { href: `${href.pathname}${href.search}`, title: item.label, ...(active ? { class: "active" } : {}), ...(active ? { "aria-current": "page" } : {}) }, iconFor(item.path, item.icon), node("span", { class: "nav-label" }, node("span", { class: "nav-text" }, item.label)), item.branch ? node("span", { "aria-hidden": "true", class: "chevron" }, "›") : undefined);
         nav.append(anchor);
       });
       slide.scrollport.replaceChildren(nav);
@@ -186,5 +194,5 @@ export function createSidebar(host: HTMLElement, sidebar: HTMLElement, workspace
   swiper.addEventListener("swiperslidechange", changed);
   const resized = () => { if (auth) { if (workspace.parentNode !== main) main.append(workspace); return; } sync(snapshot.path, snapshot.projectId, snapshot.project, snapshot.runtime, snapshot.menu); };
   media.addEventListener("change", resized); reduced.addEventListener("change", resized);
-  return { sync, showMenu, clearNavigation() { menus.clear(); }, setWorkspaceNavigation(items: unknown, projectId?: string) { menus.set(projectId, items); resized(); }, closeUtility: utilities.close, setAuth(value: boolean) { auth = value; if (auth) { if (workspace.parentNode !== main) main.append(workspace); mobileSlide.remove(); host.dataset.shellAdopted = "true"; } }, dispose() { mobileBack.removeEventListener("click", openMenu); utilities.dispose(); slides.forEach(slide => slide.dispose()); if (timer) clearTimeout(timer); media.removeEventListener("change", resized); reduced.removeEventListener("change", resized); swiper.removeEventListener("swiperslidechange", changed); stopObservingMotion?.(); swiper.swiper?.destroy(true, true); } };
+  return { sync, showMenu, clearNavigation() { menus.clear(); }, setWorkspaceNavigation(items: MenuItem[], projectId?: string) { menus.set(projectId, items); resized(); }, closeUtility: utilities.close, setAuth(value: boolean) { auth = value; if (auth) { if (workspace.parentNode !== main) main.append(workspace); mobileSlide.remove(); host.dataset.shellAdopted = "true"; } }, dispose() { mobileBack.removeEventListener("click", openMenu); utilities.dispose(); slides.forEach(slide => slide.dispose()); if (timer) clearTimeout(timer); media.removeEventListener("change", resized); reduced.removeEventListener("change", resized); swiper.removeEventListener("swiperslidechange", changed); stopObservingMotion?.(); swiper.swiper?.destroy(true, true); } };
 }

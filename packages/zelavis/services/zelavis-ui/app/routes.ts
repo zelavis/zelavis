@@ -9,10 +9,18 @@ const requestRendered = new Set(["/projects/:projectId/database", "/projects/:pr
 export const clientRoutes: Record<string, string> = Object.fromEntries(declared.filter(route => !requestRendered.has(route.path)).map(route => [route.path, route.path.startsWith("/projects/:projectId/") ? "/project-section/" : route.path === "/projects/:projectId" ? "/project/" : route.path.startsWith("/server/") ? "/server-section/" : route.path.startsWith("/settings/") ? "/settings/" : "/"]));
 Object.assign(clientRoutes, { "/:section*": "/", "/projects/:projectId/:section*": "/project-section/", "/server/:section*": "/server-section/", "/settings/:section*": "/settings/" });
 const routeHandle = (path: string): DashboardHandle => {
-  if (path.startsWith("/projects/:projectId")) { const section = path.split("/")[3]; return handle(section ? section[0].toUpperCase() + section.slice(1) : "Project overview", "project", ...(section && !section.startsWith(":") ? [section] : [])); }
+  if (path.startsWith("/projects/:projectId")) {
+    const section = path.split("/")[3];
+    const title = section === "backend" ? "Server"
+      : section === "runtimes" ? "Deployment backends"
+      : section ? section[0].toUpperCase() + section.slice(1) : "Project overview";
+    return handle(title, "project", ...(section && !section.startsWith(":") ? [section] : []));
+  }
   if (path.startsWith("/server")) return handle(path.split("/")[2] ?? "Server", "server");
   if (isAccountPath(path)) return handle(accountPageTitles[path]);
   if (path.startsWith("/settings")) return handle("Settings", "settings");
+  if (path === "/auth") return handle("Auth", "auth");
+  if (path === "/agents") return handle("Agents", "extensions");
   return handle(path === "/" || path === "/projects" ? "Projects" : path.slice(1));
 };
 export const routeTree: readonly RouteDefinition[] = [{ id: "platform", path: "/", handle: handle("Projects"), children: [

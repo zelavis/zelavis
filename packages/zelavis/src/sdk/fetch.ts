@@ -163,6 +163,13 @@ export type { PluginAuthoringApiRegistry, ZelavisCreateApiFunction, ZelavisMenuA
 import { isSandboxedServicePage, createServicePageFetch } from "./service-page.js";
 
 export type { DatabaseRuntimeApi, DatabaseJsonObject };
+export type {
+  ZelavisRuntimeMenuItem,
+  ZelavisRuntimeMenuResponse,
+  ZelavisRuntimeMenuServiceRef,
+  ZelavisRuntimeMenuTarget,
+} from "../platform/runtime-menu.js";
+import type { ZelavisRuntimeMenuResponse } from "../platform/runtime-menu.js";
 // The database is reached through `zelavis/db`, not re-exported here: its
 // store is a host resource that opens files, and an SDK bundle a browser can
 // load must not carry one.
@@ -471,6 +478,10 @@ export interface ZelavisClient {
     access(): Promise<ZelavisRuntimeAccessResponse>;
     serviceSources(): Promise<{ sources: readonly ServiceSourceDiagnostic[] }>;
     config(): Promise<ZelavisRuntimeConfigResponse>;
+    menu(options?: {
+      readonly includeDynamic?: boolean;
+      readonly projectId?: string;
+    }): Promise<ZelavisRuntimeMenuResponse>;
     settings(): Promise<ZelavisDashboardSettingsResponse>;
     updateSettings(
       update: ZelavisDashboardSettingsUpdate,
@@ -2551,6 +2562,17 @@ export function createZelavisClient(
       },
       config() {
         return json<ZelavisRuntimeConfigResponse>("/runtime/config");
+      },
+      menu(options) {
+        const qs = new URLSearchParams();
+        if (options && typeof options === "object") {
+          if (options.includeDynamic === false) qs.set("includeDynamic", "false");
+          if (typeof options.projectId === "string" && options.projectId.trim()) {
+            qs.set("projectId", options.projectId.trim());
+          }
+        }
+        const suffix = qs.toString() ? `?${qs.toString()}` : "";
+        return json<ZelavisRuntimeMenuResponse>(`/runtime/menu${suffix}`);
       },
       settings() {
         return json<ZelavisDashboardSettingsResponse>("/runtime/settings");

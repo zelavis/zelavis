@@ -18,6 +18,10 @@ const artwork = new Map(Object.entries({
   workloads: "M13 3l-8 11h6l-1 7 9-11h-7z",
   extensions: "M4 9h4V5h4v4h4V5h4v15H4zM9 20v-4h6v4",
   frontend: "M4 5h16v14H4zM4 9h16M7 7h.01",
+  resources: "M3 12h4l3-7 4 14 3-7h4",
+  fabric: "M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM12 12l8-4.5M12 12v9M12 12L4 7.5",
+  runtimes: "M4 6h16v4H4zM4 14h16v4H4zM8 8h.01M8 16h.01",
+  security: "M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z",
   backups: "M4 12a8 8 0 1 0 2-5M4 5v7h6m2-4v5l3 2",
   logs: "M5 5h14v14H5zM8 9h8m-8 3h8m-8 3h5",
   terminal: "M4 5h16v14H4zM7 9l3 3-3 3m6 0h4",
@@ -41,10 +45,12 @@ export function createSidebarIcons(document: Document) {
     svg.append(line);
     return svg;
   });
-  return (path: string) => {
+  return (path: string, iconName?: string) => {
     const [, scope, resource, section] = path.split("?")[0].split("/");
-    const name = scope === "projects" && resource ? section || "overview"
-      : scope === "server" || scope === "settings" ? resource || scope : scope || "projects";
+    const name = iconName ?? (scope === "projects" && section === "backend" ? "server"
+      : scope === "services" ? "extensions"
+      : scope === "projects" && resource ? section || "overview"
+      : scope === "server" || scope === "settings" ? resource || scope : scope || "projects");
     const icon = create(artwork.has(name) ? name : "page");
     icon?.classList.add("sidebar-item-icon");
     icon?.setAttribute("aria-hidden", "true");

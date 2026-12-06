@@ -1,18 +1,18 @@
-import { invitationsPanel } from "./invitations-page.ts";
-import { rolesScreen } from "./roles-page.ts";
-import { projectAuthSettingsCards } from "./project-auth-settings.ts";
-import { accountPageControls, accountSessionsCard, canManageAccounts, createAccountCard, readAuthAccounts } from "./auth-accounts.ts";
 import { Effect } from "effect";
-import { accountAccessEditor, canEditAccountAccess } from "./account-access-editor.ts";
 import { ApiError, array, label, object, request, type Config, type Project } from "./api.ts";
-import { button, empty, field, link, message, node } from "./dom.ts";
+import { assistantScreen } from "./assistant-pages.ts";
+import { authOverviewScreen, authUsersScreen } from "./auth-management-pages.ts";
+import { button, empty, link, node } from "./dom.ts";
 import { emailSettingsCards } from "./email-settings.ts";
+import { permissionsScreen, resourcesScreen, serverOverviewScreen } from "./host-pages.ts";
 import { badge, card, columns, dataRow, flashNotice, page, resourceNotice, rowsCard, setFlash, statCard } from "./page-kit.ts";
 import { dropdown } from "./dropdown.ts";
 import { notRunning, projectContext } from "./project-context.ts";
 import { recipesOf, siteUrl } from "./projects-pages.ts";
 import { upgradeDoneMessage } from "./project-upgrade-model.ts";
-import { providerCard } from "./settings-pages.ts";
+import { rolesScreen } from "./roles-page.ts";
+import { logsScreen } from "./server-pages.ts";
+import { agentsScreen, appearanceScreen, extensionsOverviewScreen, providerCard } from "./settings-pages.ts";
 import { servicePageScreen } from "./service-pages.ts";
 import { formatBytes, mediaScreen, storageScreen } from "./storage-pages.ts";
 import { workloadsScreen } from "./workloads-pages.ts";
@@ -22,8 +22,7 @@ import { crossTenantIndexesScreen } from "./cross-tenant-indexes-page.ts";
 import { databaseImagesScreen } from "./database-images-page.ts";
 import { backupSchedulesPanel } from "./backup-schedules-panel.ts";
 import { shardsScreen } from "./shards-page.ts";
-import { registrationSettingsCard } from "./registration-settings.ts";
-import { activeProjectDomainUrl, projectDomainsScreen, readProjectDomains } from "./project-domains-page.ts";
+import { projectDomainsScreen } from "./project-domains-page.ts";
 import { canAccess, projectDomainAccess } from "./navigation-menu.ts";
 import type { ScreenContext } from "./screens.ts";
 
@@ -44,8 +43,6 @@ const MANAGED_SECTIONS: Record<string, readonly [title: string, detail: string]>
 /** Sections that are still the React workspace. A page leaves this list when it is rebuilt natively. */
 const LEGACY_SECTIONS = new Set<string>();
 
-const usable = (scoped: Config, name: string, hosted: boolean) => { const entry = object(object(scoped.capabilities)[name]); return entry.available === true && (!hosted || entry.used === true); };
-
 export const handlesProjectPath = (context: ScreenContext) => {
   if (!context.projectId) return false;
   const [, , , section, rest] = context.path.split("/");
@@ -58,7 +55,7 @@ export const handlesProjectPath = (context: ScreenContext) => {
 export const projectPagesScreen = Effect.fn("ui.projectPages")(function*(context: ScreenContext) {
   const section = context.path.split("/")[3] ?? "";
   if (section === "domains" && context.projectId) return yield* projectDomainsScreen(context, context.projectId);
-  if (section === "auth" && context.projectId) return yield* projectAuthScreen(context, context.projectId);
+  if (section === "auth" && context.projectId) return yield* authOverviewScreen(context, context.projectId);
   const entered = yield* projectContext(context);
   if (entered.missing) return entered.missing;
   const { project, scoped } = entered;
@@ -74,16 +71,29 @@ export const projectPagesScreen = Effect.fn("ui.projectPages")(function*(context
   }
   if (section === "workloads") return yield* workloadsScreen(context);
   if (section === "content" && scoped) return yield* contentScreen(context, project, scoped);
-  if (section === "settings") return yield* settingsScreen(context, project);
-  if (section === "extensions") return extensionsScreen(base);
-  if (section === "agents") return empty("No agents connected", "The dashboard shell is ready for the agent service boundary.");
+  if (section === "settings") {
+    const sub = context.path.split("/")[4];
+    if (sub === "email") return page(...(yield* emailSettingsCards(context, project.id)));
+    if (sub === "appearance") return yield* appearanceScreen(context);
+    return yield* settingsScreen(context, project, scoped, base);
+  }
+  if (section === "assistant") return yield* assistantScreen(context, project.id);
+  if (section === "extensions") return scoped ? extensionsOverviewScreen(context, { scoped, base }) : notRunning();
+  if (section === "agents") return agentsScreen(project.id);
   if (section === "frontend") return empty("No frontend selected", "This Project serves a placeholder to visitors. A frontend can be a static site or an application that brings its own server.");
-  if (section === "backend") return scoped ? backendScreen(context, base, scoped, hosted !== undefined) : notRunning();
+  if (section === "backend") return scoped ? yield* serverOverviewScreen(context, { base, scoped, hosted: hosted !== undefined }) : notRunning();
   if (hosted && MANAGED_SECTIONS[section]) return yield* managedScreen(context, project, section, hosted, scoped);
+  if (section === "backups") return yield* projectBackupsScreen(context, project, scoped, base);
+  if (section === "fabric" || section === "runtimes" || section === "security" || section === "terminal") {
+    return managedByPlatformScreen(context, project, section, base);
+  }
   if (!scoped) return notRunning();
   context.projectNavigation(project, scoped);
-  if (section === "users") return yield* usersScreen(context, scoped);
+  if (section === "resources") return yield* resourcesScreen(context, { project, scoped, base });
+  if (section === "logs") return yield* logsScreen(context, scoped, base);
+  if (section === "users") return yield* authUsersScreen(context, scoped);
   if (section === "roles") return yield* rolesScreen(context, project.id);
+  if (section === "permissions") return yield* permissionsScreen(context);
   if (section === "storage") return yield* storageScreen(context, scoped);
   if (section === "media") return yield* mediaScreen(context, scoped);
   const servicePage = yield* servicePageScreen(scoped, context.path, project.id);
@@ -126,28 +136,76 @@ const overviewScreen = Effect.fn("ui.projectOverview")(function*(context: Screen
         dataRow("Auth providers", providers.length ? providers.join(", ") : "/auth/methods", providers.length ? "ready" : "offline"))));
 });
 
-function backendScreen(context: ScreenContext, base: string, scoped: Config, hosted: boolean) {
-  const sections = [
-    ["Database", "database", "database", "Tables, document collections, queries, and schemas."],
-    ["Auth", "auth", "auth", "Authentication providers, sessions, and credentials."],
-    ["Storage", "storage", "storage", "Buckets, media assets, uploads, and file storage."],
-    ["Workloads", "workloads", "workloads", "Functions, jobs, schedules, and webhooks."]
-  ].map(([title, path, capability, detail]) => ({ title, path, detail, active: usable(scoped, capability, hosted) }))
-    .filter(section => (!hosted || section.active) && (section.path !== "auth" || canAccess(context.config.access, { permissions: ["project.settings.manage"], scope: { type: "project", projectId: context.projectId } })));
+const MANAGED_BY_PLATFORM: Record<"fabric" | "runtimes" | "security" | "terminal", {
+  readonly title: string;
+  readonly summary: string;
+  readonly detail: string;
+  readonly platformPath: string;
+  readonly projectAction?: (base: string) => { readonly label: string; readonly path: string };
+}> = {
+  fabric: {
+    title: "Fabric",
+    summary: "Managed by Platform",
+    detail: "Cluster nodes, cloud providers, and placement policies are managed by the host Platform. This Project's database shards and replicas can be inspected directly under Database → Shards.",
+    platformPath: "/server/fabric",
+    projectAction: (base) => ({ label: "Open Project Shards", path: `${base}/database/shards` }),
+  },
+  runtimes: {
+    title: "Deployment backends",
+    summary: "Managed by Platform",
+    detail: "Runtime drivers and isolation backends (native process, container, or remote node) are configured by the host Platform. Choose this Project's engine release under Settings.",
+    platformPath: "/server/runtimes",
+    projectAction: (base) => ({ label: "Open Project Settings", path: `${base}/settings` }),
+  },
+  security: {
+    title: "Security",
+    summary: "Managed by Platform",
+    detail: "Host hardening, TLS termination, and infrastructure security checks are managed by the host Platform. Configure this Project's sign-in methods, users, and roles under Auth.",
+    platformPath: "/server/security",
+    projectAction: (base) => ({ label: "Open Project Auth", path: `${base}/auth` }),
+  },
+  terminal: {
+    title: "Terminal",
+    summary: "Managed by Platform",
+    detail: "Interactive host shell access is managed by the host Platform. Inspect this Project's live execution output under Server → Logs.",
+    platformPath: "/server/terminal",
+    projectAction: (base) => ({ label: "Open Project Logs", path: `${base}/logs` }),
+  },
+};
+
+function managedByPlatformScreen(
+  context: ScreenContext,
+  project: Project,
+  section: "fabric" | "runtimes" | "security" | "terminal",
+  base: string,
+) {
+  const spec = MANAGED_BY_PLATFORM[section];
+  const canOpenPlatform = canAccess(context.config.access, { permissions: ["server.manage"], scope: { type: "system" } });
+  const projectLink = spec.projectAction?.(base);
   return page(
-    columns(3, ...sections.map(section => statCard(section.title, section.active ? "ready" : "planned", section.detail))),
-    card("Backend APIs", ...sections.map(section => node("div", { class: "k-row" },
-      node("div", {}, node("p", { class: "k-row-label" }, section.title), node("p", { class: "k-row-detail" }, section.detail)),
-      node("div", { class: "k-row-meta" }, badge(section.active ? "ready" : "planned"), link(`Open ${section.title}`, `${base}/${section.path}`))))),
-    resourceNotice("Project data", "Zelavis data belongs to this Project. For managed apps, the application’s own data remains separate."));
+    columns(2,
+      statCard(spec.title, spec.summary, `Inherited from the host Platform for ${project.name}.`),
+      statCard("Scope", "Project", "When a Zelavis instance attaches its own nodes or cloud providers, these controls activate here directly.")),
+    rowsCard("Managed by Platform",
+      dataRow(spec.title, spec.detail, badge("Managed by Platform")),
+      ...(projectLink ? [dataRow("Project controls", `Open ${project.name}'s own related settings.`, link(projectLink.label, projectLink.path))] : []),
+      ...(canOpenPlatform ? [dataRow("Host Platform", "Open this section on the parent Platform.", link(`Open Platform ${spec.title}`, spec.platformPath))] : [])),
+    resourceNotice("Managed by Platform", spec.detail));
 }
 
-function extensionsScreen(base: string) {
+const projectBackupsScreen = Effect.fn("ui.projectBackups")(function*(context: ScreenContext, project: Project, scoped: Config | undefined, base: string) {
+  const retained = yield* retainedBackupsCard(context, project);
+  const hasDb = scoped && object(object(scoped.capabilities).database).available === true;
+  const imagesNode = hasDb ? yield* databaseImagesScreen(context, scoped) : undefined;
+  if (!retained && !imagesNode) {
+    return page(
+      empty("No backups available", scoped ? "Enable the Project database subsystem to create images and encrypted off-site backup schedules." : "Start this Project to inspect or create database backups."),
+      node("div", { class: "actions" }, link("Project Settings", `${base}/settings`)));
+  }
   return page(
-    columns(3, statCard("Agents", "ready", "AI agents, assistants, and automated workflows.")),
-    card("Project Extensions", node("div", { class: "k-row" }, node("div", {}, node("p", { class: "k-row-label" }, "Agents"), node("p", { class: "k-row-detail" }, "AI agents, assistants, and automated workflows.")), node("div", { class: "k-row-meta" }, badge("ready"), link("Open Agents", `${base}/agents`)))),
-    resourceNotice("Project Extensions", "Extend this project with official plugins, AI assistants, and domain capabilities installed from the marketplace."));
-}
+    ...(retained ? [retained] : []),
+    ...(imagesNode ? [imagesNode] : []));
+});
 
 function backupDetails(entry: Record<string, unknown>): { readonly title: string; readonly detail: string } {
   const name = label(entry.name, "");
@@ -360,20 +418,33 @@ const managedUpdatesScreen = Effect.fn("ui.managedUpdates")(function*(context: S
     resourceNotice("Application software updates", "Managed applications update their own software, themes, and plugins from inside the app. This page manages the Zelavis hosting recipe and integration engine around the app."));
 });
 
-const settingsScreen = Effect.fn("ui.projectSettings")(function*(context: ScreenContext, project: Project) {
+const settingsScreen = Effect.fn("ui.projectSettings")(function*(context: ScreenContext, project: Project, scoped: Config | undefined, base: string) {
   const [provider, recipeCard, backups] = yield* Effect.all([
     providerCard(context, project.id),
     managed(project) ? managedRecipeUpdatesCard(context, project) : Effect.succeed(undefined),
     retainedBackupsCard(context, project),
   ], { concurrency: 3 });
+  const capabilities = scoped
+    ? Object.entries(object(scoped.capabilities)).filter(([, value]) => object(value).available === true).map(([name]) => name).join(", ") || "none"
+    : "stopped";
+  const engine = label(object(object(scoped).runtime).engine, "node");
   return page(
     flashNotice("Saved"),
-    provider,
+    rowsCard("Configuration",
+      dataRow("Project ID", project.id, badge("ready")),
+      dataRow("Project type", project.runtimeKind === "managed" ? "Managed app" : "Zelavis-native app", badge("ready")),
+      ...(scoped ? [
+        dataRow("Root path", label(scoped.rootPath)),
+        dataRow("API prefix", label(scoped.api.basePath)),
+      ] : []),
+      dataRow("Runtime engine", engine),
+      dataRow("Native capabilities", capabilities)),
     recipeCard,
     backups,
-    rowsCard("Project identity", dataRow("Project ID", project.id, badge("draft")), dataRow("Project type", project.runtimeKind === "managed" ? "Managed app" : "Zelavis-native app", badge("ready"))),
-    rowsCard("Project bindings", dataRow("Database tenant", "Project-scoped data is isolated by tenant-aware storage.")),
-    resourceNotice("Global settings moved", "Appearance, runtime services, root path, and server-wide preferences are available from the footer dropdown."));
+    provider,
+    rowsCard("Email delivery", dataRow("SMTP", "Configure how this Project sends email, send a test, and follow deliveries.", link("Open", `${base}/settings/email`))),
+    rowsCard("Appearance", dataRow("Theme", "Configure dashboard light, dark, or system mode.", link("Open", `${base}/settings/appearance`))),
+    rowsCard("Runtime Services", dataRow("Mounted services", "Inspect the subsystems and services registered in this Project runtime.", link("Open", `${base}/extensions`))));
 });
 
 const managedBackupsScreen = Effect.fn("ui.managedBackups")(function*(context: ScreenContext, project: Project, scoped: Config | undefined) {
@@ -421,117 +492,4 @@ const setupScreen = Effect.fn("ui.projectSetup")(function*(context: ScreenContex
     ...("error" in outcome && outcome.error ? [resourceNotice("Setup values", outcome.error)] : []),
     ...reveals.slice(0, 5).map(entry => dataRow(`Revealed by ${label(entry.principalType)}:${label(entry.principalId)}`, `${new Date(Number(entry.at)).toLocaleString()} (${array(entry.revealed).join(", ")})`)),
     ...(hasSecrets && !revealed ? [node("div", { class: "k-row" }, node("div", {}, button("Reveal secrets", () => context.setSearch({ reveal: "1" }), { class: "primary" }), node("p", { class: "muted" }, "Revealing is recorded in the audit trail and needs the project.setup.reveal permission.")))] : [])));
-});
-
-const projectAuthScreen = Effect.fn("ui.projectAuth")(function*(context: ScreenContext, projectId: string) {
-  const manage = canAccess(context.config.access, {
-    permissions: ["project.settings.manage"], scope: { type: "project", projectId },
-  });
-  const [registration, entered] = yield* Effect.all([
-    manage ? registrationSettingsCard(context, projectId) : Effect.succeed(undefined),
-    projectContext(context, { optionalRuntime: manage }),
-  ], { concurrency: 2 });
-  if (entered.missing) return registration ? page(registration) : entered.missing;
-  if (!entered.scoped) {
-    return registration ? page(registration, entered.runtimeError ? message(entered.runtimeError.message, true) : undefined) : notRunning();
-  }
-  const [email, providers] = yield* Effect.all([
-    manage ? emailSettingsCards(context, projectId) : Effect.succeed([]),
-    Effect.result(authProviderCards(context, entered.scoped)),
-  ], { concurrency: 2 });
-  if (providers._tag === "Failure" && !registration) return yield* Effect.fail(providers.failure);
-  const publicAuth = usable(entered.scoped, "appPublicAuth", false);
-  const domains = publicAuth && canAccess(context.config.access, projectDomainAccess(projectId))
-    ? yield* readProjectDomains(context, projectId).pipe(Effect.catch(() => Effect.succeed({ domains: [] })))
-    : { domains: [] };
-  const verifiedSite = domains.domains.map(activeProjectDomainUrl).find(url => url !== undefined);
-  const site = publicAuth && (verifiedSite ?? (object(entered.project.preview).status === "ready"
-    ? siteUrl(entered.project, context.url) : undefined));
-  const authMount = entered.scoped.rootPath.replace(/\/$/u, "");
-  const login = site && /^(?:\/[\w~-]+)*$/u.test(authMount)
-    ? rowsCard("App sign-in",
-      node("a", { href: new URL(`${authMount}/login`, site).href, target: "_blank", rel: "noreferrer" }, "Open App login"),
-      ...(verifiedSite ? [node("a", { href: new URL(`${authMount}/sign-up`, verifiedSite).href, target: "_blank", rel: "noreferrer" }, "Open App signup")] : []))
-    : undefined;
-  const settings = manage ? yield* Effect.result(projectAuthSettingsCards(context, projectId)) : undefined;
-  return page(registration, ...email, login, ...(providers._tag === "Success" ? providers.success : [message(providers.failure.message, true)]),
-    ...(settings === undefined ? [] : settings._tag === "Success" ? settings.success : [message(settings.failure.message, true)]));
-});
-
-const authProviderCards = Effect.fn("ui.projectAuthProviders")(function*(context: ScreenContext, scoped: Config) {
-  const api = scoped.api.basePath;
-  const canConfigure = canAccess(context.config.access, {
-    permissions: ["project.settings.manage", "project.runtime.manage"], scope: { type: "project", projectId: context.projectId },
-  });
-  const providers = array(object(yield* request(`${api}/auth/methods`)).methods).map(object).filter(method => method.signIn === true).map(method => label(method.name));
-  const connections = array(object(yield* request(`${api}/auth/oauth/connections`)).providers).map(object);
-  const configured = connections.filter(entry => entry.configured === true).length;
-  const save = (name: string, body: Record<string, unknown>, text: string) => context.run(request(`${api}/auth/oauth/connections/${encodeURIComponent(name)}`, "PUT", body), () => { setFlash(text); context.refresh(); });
-
-  const provider = field("provider", "Provider name", "text", "github");
-  const issuer = field("issuer", "OIDC issuer URL (optional for GitHub)", "text", "", false);
-  const redirect = field("redirectUri", "Redirect URI", "text", "");
-  const preset = (name: "github" | "google") => {
-    (provider.querySelector("input") as HTMLInputElement).value = name;
-    (issuer.querySelector("input") as HTMLInputElement).value = name === "google" ? "https://accounts.google.com" : "";
-    (redirect.querySelector("input") as HTMLInputElement).value = `${location.origin}${api}/auth/oauth/${name}/callback`;
-  };
-  const form = node("form", { class: "form" },
-    node("div", { class: "actions" }, button("GitHub", () => preset("github")), button("Google", () => preset("google"))),
-    provider, issuer, field("clientId", "Client ID"), field("clientSecret", "Client secret (write-only)", "password", "", false), redirect,
-    node("button", { type: "submit", class: "primary" }, "Save provider"));
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const text = (key: string) => String(data.get(key) ?? "").trim();
-    save(text("provider"), { ...(text("issuer") ? { issuer: text("issuer") } : {}), clientId: text("clientId"), ...(String(data.get("clientSecret") ?? "") ? { clientSecret: String(data.get("clientSecret")) } : {}), redirectUri: text("redirectUri"), enabled: true }, `${text("provider")} is configured and active.`);
-  });
-
-  return [
-    flashNotice("Saved"),
-    columns(3,
-      statCard("Password", providers.some(name => name === "usernamePassword" || name === "emailPassword") ? "active" : "unavailable", "Email or username with the built-in password ceremony."),
-      statCard("Active providers", String(providers.length), providers.join(", ") || "No credential providers registered"),
-      statCard("OAuth connections", String(configured), "Project-owned, write-only provider credentials.")),
-    rowsCard("Sign-in providers",
-      dataRow("Email / password", "Built into Zelavis Auth; passwords are hashed and sessions are Project-scoped.", badge(providers.some(name => name === "usernamePassword" || name === "emailPassword") ? "active" : "unavailable")),
-      ...connections.map(connection => dataRow(label(connection.title ?? connection.provider), connection.configured === true ? `${label(connection.clientId)} · ${label(connection.redirectUri)}${connection.hasClientSecret === true ? " · secret set" : ""}` : "Not configured",
-        connection.configured === true && canConfigure
-          ? button(connection.enabled === true ? "Disable" : "Enable", () => save(label(connection.provider, ""), { ...(connection.issuer ? { issuer: label(connection.issuer) } : {}), clientId: label(connection.clientId, ""), redirectUri: label(connection.redirectUri, ""), enabled: connection.enabled !== true }, `${label(connection.provider)} ${connection.enabled === true ? "disabled" : "enabled"}.`))
-          : badge(connection.configured === true ? connection.enabled === true ? "active" : "disabled" : "available")))),
-    ...(canConfigure ? [card("Configure OAuth or OpenID Connect", form)] : []),
-    resourceNotice("Provider credentials belong to this Project", "Secrets are write-only and remain in the Project runtime. Platform login providers and other Projects use separate configuration.")];
-});
-
-const usersScreen = Effect.fn("ui.projectUsers")(function*(context: ScreenContext, scoped: Config) {
-  const api = `${scoped.api.basePath}/auth`;
-  const accountPage = yield* readAuthAccounts(context, api);
-  const { accounts } = accountPage;
-  const invitations = yield* invitationsPanel(context, context.projectId);
-  const editor = yield* accountAccessEditor(context, accounts, context.projectId);
-  const query = (context.url.searchParams.get("q") ?? "").trim().toLowerCase();
-  const nameOf = (account: Record<string, unknown>) => label(account.displayName ?? account.username ?? account.email ?? account.id);
-  const visible = accounts.filter(account => account.kind === "human" && (!query || [account.displayName, account.email, account.username, account.id].some(value => typeof value === "string" && value.toLowerCase().includes(query))));
-  const search = node("input", { type: "search", name: "q", value: context.url.searchParams.get("q") ?? "", placeholder: "Search users", "aria-label": "Search users" });
-  const form = node("form", { role: "search" }, search);
-  form.addEventListener("submit", event => { event.preventDefault(); context.setSearch({ q: search.value.trim() || undefined }); });
-  const rows = visible.map(account => {
-    const name = nameOf(account);
-    const secondary = account.email && account.email !== name ? label(account.email) : account.username && account.username !== name ? `@${label(account.username)}` : label(account.id);
-    const created = new Date(typeof account.createdAt === "number" ? account.createdAt : label(account.createdAt, ""));
-    return dataRow(name, `${secondary}${Number.isNaN(created.getTime()) ? "" : ` · ${created.toLocaleDateString()}`}`,
-      node("div", { class: "actions" }, badge(label(array(account.roles)[0], "user")),
-        canManageAccounts(context) ? button("Sessions", () => context.setSearch({ accountSessions: label(account.id, "") })) : undefined,
-        canEditAccountAccess(context, account, context.projectId)
-          ? button("Edit access", () => context.setSearch({ accountAccess: label(account.id, "") }), { "aria-label": `Edit access for ${name}` })
-          : undefined));
-  });
-  return page(
-    editor ?? flashNotice("Account access"),
-    yield* accountSessionsCard(context, api, accounts),
-    form,
-    rowsCard("", ...(rows.length ? rows : [dataRow("No users found", "")])),
-    accountPageControls(context, accountPage),
-    invitations,
-    createAccountCard(context, api));
 });

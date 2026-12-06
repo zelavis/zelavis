@@ -1,6 +1,6 @@
 import { Effect } from "effect";
-import { ApiError, array, label, object, request } from "./api.ts";
-import { button, field, link, node } from "./dom.ts";
+import { ApiError, array, label, object, request, type Config } from "./api.ts";
+import { button, empty, field, link, node } from "./dom.ts";
 import { emailSettingsCards } from "./email-settings.ts";
 import { card, dataRow, flashNotice, page, resourceNotice, rowsCard, setFlash } from "./page-kit.ts";
 import type { ScreenContext } from "./screens.ts";
@@ -151,9 +151,42 @@ export const appearanceScreen = Effect.fn("ui.appearanceScreen")(function*(conte
     card("Preview", node("p", {}, "The preview uses the active dashboard tokens. Surface, border, accent, and text colors stay neutral in both light and dark mode."), node("div", { class: "k-row-meta" }, node("span", { class: "k-badge" }, "Dashboard control"))));
 });
 
-export const servicesScreen = Effect.fn("ui.servicesScreen")(function*(context: ScreenContext) {
-  const services = array(context.config.services).map(object);
-  return page(rowsCard("Mounted runtime pieces", ...(services.length
+export function mountedServicesCard(config: ScreenContext["config"]) {
+  const services = array(config.services).map(object);
+  return rowsCard("Mounted services", ...(services.length
     ? services.map(service => dataRow(label(service.name), `${label(service.scope, "extension")} ${label(service.kind, "plugin")} package · ${label(service.apiPath)}`, node("span", { class: "k-badge good" }, "ready")))
-    : [resourceNotice("Runtime config unavailable", "The dashboard config endpoint could not be loaded.")])));
+    : [resourceNotice("No mounted services", "This runtime did not report any services.")]));
+}
+
+export function agentsScreen(projectId?: string) {
+  return empty(
+    "No agents connected",
+    projectId
+      ? "The dashboard shell is ready for the Project agent service boundary."
+      : "The dashboard shell is ready for the Platform agent service boundary.",
+  );
+}
+
+export function extensionsOverviewScreen(context: ScreenContext, options?: { readonly scoped?: Config; readonly base?: string }) {
+  const isProject = options !== undefined;
+  const config = options?.scoped ?? context.config;
+  const agentsPath = options?.base ? `${options.base}/agents` : "/agents";
+  const marketplacePath = options?.base ? `${options.base}/marketplace` : "/marketplace";
+  return page(
+    mountedServicesCard(config),
+    rowsCard("Agents", dataRow(
+      isProject ? "Project agents" : "Platform agents",
+      isProject ? "View agents connected to this Project." : "View agents connected to this Platform.",
+      link("Open Agents", agentsPath),
+    )),
+    rowsCard("Marketplace", dataRow(
+      "Discover extensions",
+      isProject ? "Install plugins and frontends for this Project." : "Install apps, recipes, and plugins for this Platform.",
+      link("Open Marketplace", marketplacePath),
+    )),
+  );
+}
+
+export const servicesScreen = Effect.fn("ui.servicesScreen")(function*(context: ScreenContext) {
+  return extensionsOverviewScreen(context);
 });

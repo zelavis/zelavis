@@ -44,6 +44,8 @@ Server Resources and both Marketplace scopes use Fuzor’s declarative URL-backe
 
 Fuzor owns the canonical browser URL, mounted route matching, history, the outer shell, footer utilities and the persistent Swiper navigation. The sidebar's menus are built in [app/navigation-menu.ts](app/navigation-menu.ts) from the menus services register, the capabilities a Project has, its content types, tables and workloads, and what the signed-in principal may use. The shell also carries the update banner, so **Update now** is one click from any page.
 
+Each Zelavis runtime (both the root Platform and every running native Zelavis App) serves its own versioned, caller-filtered navigation tree at `GET /runtime/menu` with instance-relative paths. The dashboard keeps Platform and Project workspaces in separate recursive slides, rebasing each Project's `/runtime/menu` under `/projects/:projectId` and overlaying parent-owned controls (Domains and Platform-offered Marketplace). Managed apps use their hosting controls.
+
 The canonical Project Database route is native Fuzor server rendering with the Glide Data Grid; **Create table** is a `fuzor/ui` dialog opened by the sidebar's Create Table item through `databaseDialog=create-table`.
 
 ## Fuzor changes this experiment required

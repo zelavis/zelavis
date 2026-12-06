@@ -163,7 +163,7 @@ const ZELAVIS_PROJECT_TO_RUNTIME_PERMISSION: Readonly<
   "project.data.read": Object.freeze(["database.read"]),
   "project.data.write": Object.freeze(["database.read", "database.write"]),
   "project.data.define": Object.freeze(["database.define"]),
-  "project.logs.read": Object.freeze(["workloads.logs.read"]),
+  "project.logs.read": Object.freeze(["workloads.logs.read", "server.logs.read"]),
   "project.runtime.manage": Object.freeze([
     "workloads.manage",
     "workloads.logs.read",
@@ -194,11 +194,16 @@ const ZELAVIS_PROJECT_TO_RUNTIME_PERMISSION: Readonly<
  * held `"*"` on the Platform.
  */
 const ZELAVIS_PROJECT_PERMISSIONS = Object.freeze([
+  "assistant.use",
+  "project.content.read",
   "project.data.read",
   "project.data.write",
   "project.data.define",
   "project.delete",
+  "project.extensions.manage",
   "project.logs.read",
+  "project.marketplace.manage",
+  "project.media.manage",
   "project.runtime.manage",
   "project.settings.manage",
   "project.setup.reveal",

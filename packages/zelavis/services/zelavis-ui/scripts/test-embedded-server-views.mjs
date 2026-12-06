@@ -104,96 +104,6 @@ async function screenshot(page, name) {
   await page.screenshot({ path: join(process.env.PARITY_SHOTS, name + ".png"), fullPage: true });
 }
 
-async function qualifyServiceWorkspace(page) {
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.locator("html").evaluate(root => { root.dataset.dashboardTheme = "light"; });
-  const nativeCardColor = () => page.evaluate(() => {
-    const card = document.createElement("div");
-    card.className = "k-card";
-    document.body.append(card);
-    const color = getComputedStyle(card).backgroundColor;
-    card.remove();
-    return color;
-  });
-  const iframe = page.locator('iframe[title="Auth"]');
-  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-    await page.setViewportSize(viewport);
-    await page.locator(viewport.width < 1024 ? ".mobile-content .mobile-workspace > .workspace-viewport > #workspace" : ".main > .workspace-viewport > #workspace").waitFor();
-    const frame = await (await iframe.elementHandle()).contentFrame();
-    await frame.locator(".zv-card").first().waitFor();
-    const workspace = page.locator("#workspace");
-    await workspace.waitFor({ state: "visible" });
-    // The mobile workspace is visible while its slide is still moving into position.
-    await page.waitForFunction(() => {
-      const workspace = document.querySelector("#workspace");
-      const main = document.querySelector(".main");
-      return workspace && main && Math.abs(workspace.getBoundingClientRect().x - main.getBoundingClientRect().x) < 1;
-    });
-    const { bounds, embedded } = await iframe.evaluate(element => ({
-      bounds: element.closest("#workspace").getBoundingClientRect().toJSON(),
-      embedded: element.getBoundingClientRect().toJSON(),
-    }));
-    for (const edge of ["x", "y", "width", "height"]) {
-      assert.ok(Math.abs(bounds[edge] - embedded[edge]) < 1, `Auth iframe fills the workspace's ${edge} at ${viewport.width}px: ${JSON.stringify(bounds)} / ${JSON.stringify(embedded)}`);
-    }
-    assert.ok(await workspace.evaluate(element =>
-      getComputedStyle(element).overflow === "clip" && element.clientHeight === element.scrollHeight));
-    const gap = await page.locator(".header").evaluate(element => parseFloat(getComputedStyle(element).marginInlineStart));
-    const card = frame.locator(".zv-card").first();
-    const first = await card.boundingBox();
-    const header = await page.locator(".header").boundingBox();
-    assert.equal(first.y - embedded.y, gap, "Auth uses the shared content inset inside its scroll area");
-    assert.equal(first.x, header.x, "Auth cards align with the top bar");
-    assert.equal(first.width, header.width, "Auth cards span the same width as the top bar");
-    if (viewport.width >= 1024) assert.equal(first.y - header.y - header.height, gap, "Auth uses the same top gap as native pages");
-    const frameCardColor = () => frame.locator(".zv-card").first().evaluate(card => getComputedStyle(card).backgroundColor);
-    await frame.waitForFunction(() => document.documentElement.dataset.theme === "light");
-    assert.equal(await frameCardColor(), await nativeCardColor(), "Auth uses the native light card color");
-    await page.locator("html").evaluate(root => { root.dataset.dashboardTheme = "dark"; });
-    await frame.waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === "dark");
-    const dark = await nativeCardColor();
-    assert.equal(dark, "rgb(27, 27, 31)");
-    assert.equal(await frameCardColor(), dark, "Auth uses the native dark card color");
-    await screenshot(page, `auth-workspace-dark-${viewport.width}`);
-    await frame.locator("main").evaluate(main => { main.style.minHeight = "1600px"; });
-    await iframe.and(page.locator("[data-scroll-below]:not([data-scroll-above])")).waitFor();
-    await page.mouse.move(embedded.x + 12, embedded.y + embedded.height / 2);
-    await page.mouse.wheel(0, 280);
-    await frame.waitForFunction(() => window.scrollY > 0);
-    await iframe.and(page.locator("[data-scroll-above][data-scroll-below]")).waitFor();
-    const fades = () => page.locator(".workspace-viewport").evaluate(element =>
-      ["::before", "::after"].map(part => getComputedStyle(element, part).backdropFilter));
-    assert.deepEqual(await fades(), ["blur(4px)", "blur(4px)"], "Auth uses the shell's top and bottom scroll fades");
-    if (viewport.width >= 1024) {
-      // Check the painted pixels as well as the CSS: a filter can exist on the parent without blurring an iframe layer.
-      const stripes = await frame.evaluateHandle(() => {
-        const element = document.createElement("div");
-        element.style.cssText = "position:fixed;inset:0 auto 0 30px;width:80px;z-index:10000;pointer-events:none;background:repeating-linear-gradient(90deg, black 0 2px, white 2px 4px)";
-        document.body.append(element);
-        return element;
-      });
-      const capture = () => Promise.all([embedded.y + 3, embedded.y + embedded.height - 11].map(y =>
-        page.screenshot({ animations: "disabled", clip: { x: embedded.x + 45, y, width: 40, height: 8 } })));
-      const withBlur = await capture();
-      const clearBlur = await page.addStyleTag({ content: ".workspace-viewport::before, .workspace-viewport::after { backdrop-filter:none!important }" });
-      const withoutBlur = await capture();
-      for (let edge = 0; edge < 2; edge++) assert.notDeepEqual(withBlur[edge], withoutBlur[edge], "the shell actually blurs the framed content at the edge");
-      await clearBlur.evaluate(element => element.remove());
-      await stripes.evaluate(element => element.remove());
-      await stripes.dispose();
-    }
-    await frame.evaluate(() => window.scrollTo(0, document.scrollingElement.scrollHeight));
-    await iframe.and(page.locator("[data-scroll-above]:not([data-scroll-below])")).waitFor();
-    assert.equal(await page.evaluate(() => window.scrollY), 0);
-    assert.equal(await workspace.evaluate(element => element.scrollTop), 0);
-    await frame.locator("main").evaluate(main => { main.style.minHeight = ""; window.scrollTo(0, 0); });
-    await page.locator("html").evaluate(root => { root.dataset.dashboardTheme = "light"; });
-    await frame.waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === "light");
-  }
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  console.log("Auth workspace: shared inset, shell fades and native card colors verified at desktop and mobile widths.");
-}
-
 async function configureAccountEmail(request, prefix, linkBaseUrl) {
   const smtp = await startSmtpServer({ after: close => smtpClosers.push(close) }, { tls: "implicit" });
   const path = prefix + "/email/settings";
@@ -337,11 +247,10 @@ async function qualifyPlatformAccountEmail(operator, request, errors) {
   const original = await request(policy);
   const smtp = await configureAccountEmail(request, "", base);
   await operator.goto(base + "/auth");
-  const settings = operator.frameLocator('iframe[title="Auth"]');
-  const section = settings.locator("#registration-form");
+  const section = operator.locator("section.k-card").filter({ has: operator.getByRole("heading", { name: "Public registration" }) });
   await section.getByRole("checkbox", { name: "Allow public registration" }).setChecked(true);
   await section.getByRole("button", { name: "Save", exact: true }).click();
-  await settings.getByText("Registration opened.", { exact: true }).waitFor();
+  await operator.getByText("Registration opened.", { exact: true }).waitFor();
   try {
     for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
       const page = await browser.newPage({ viewport });
@@ -619,12 +528,12 @@ async function qualifySignup(operator, request, errors) {
   assert.equal(await customer.getByLabel("Confirm password").count(), 0);
 
   await operator.goto(dashboard + "/auth");
-  const auth = operator.frameLocator('iframe[title="Auth"]');
-  const toggle = auth.getByRole("checkbox", { name: "Allow public registration" });
-  const save = auth.locator("#registration-save");
+  const authSection = operator.locator("section.k-card").filter({ has: operator.getByRole("heading", { name: "Public registration" }) });
+  const toggle = authSection.getByRole("checkbox", { name: "Allow public registration" });
+  const save = authSection.getByRole("button", { name: "Save", exact: true });
   await toggle.check();
   await save.click();
-  await auth.getByText("Registration opened.", { exact: true }).waitFor();
+  await operator.getByText("Registration opened.", { exact: true }).waitFor();
   await customer.reload();
   const signup = customer.getByRole("link", { name: "Create account" });
   assert.equal(await signup.getAttribute("href"), mount + "/sign-up");
@@ -676,7 +585,7 @@ async function qualifySignup(operator, request, errors) {
   await stale.evaluate(() => { window.stalePassword = document.querySelector("#signup-password"); });
   await toggle.uncheck();
   await save.click();
-  await auth.getByText("Registration closed.", { exact: true }).waitFor();
+  await authSection.getByText("Registration closed.", { exact: true }).waitFor();
   assert.ok((await customer.request.get(api + "/runtime/projects")).ok(), "closing signup preserves an existing session");
   const refusal = stale.waitForResponse(response => response.url() === api + "/auth/username-password/sign-up");
   await stale.getByRole("button", { name: "Create account", exact: true }).click();
@@ -705,7 +614,7 @@ async function choose(page, name, value) {
 async function qualifyAccountAccess(operator, request, customer, customerName, errors) {
   const customerAccount = (await request("/auth/accounts")).accounts.find(account => account.username === customerName);
   const owner = (await request("/auth/accounts")).accounts.find(account => account.roles?.includes("owner"));
-  const users = origin + mount + "/server/access/users?q=kept&filter=Unverified&sidebar=server";
+  const users = origin + mount + "/server/access/users?q=hosting&filter=Unverified&sidebar=server";
   await operator.goto(users);
   assert.equal(await operator.getByRole("button", { name: "Edit access for Server view qualification", exact: true }).count(), 0);
   await operator.getByRole("button", { name: "Edit access for Hosting customer", exact: true }).click();
@@ -716,7 +625,7 @@ async function qualifyAccountAccess(operator, request, customer, customerName, e
   await drawer.waitFor();
   await drawer.press("Escape");
   await operator.waitForURL(url => !url.searchParams.has("accountAccess"));
-  assert.equal(new URL(operator.url()).searchParams.get("q"), "kept");
+  assert.equal(new URL(operator.url()).searchParams.get("q"), "hosting");
   await operator.getByRole("button", { name: "Edit access for Hosting customer", exact: true }).click();
   await drawer.waitFor();
   await choose(operator, "Grant project", "View laboratory");
@@ -728,7 +637,7 @@ async function qualifyAccountAccess(operator, request, customer, customerName, e
   await operator.getByText("Account access saved.", { exact: true }).waitFor();
   const after = new URL(operator.url());
   assert.equal(after.searchParams.has("accountAccess"), false);
-  assert.equal(after.searchParams.get("q"), "kept");
+  assert.equal(after.searchParams.get("q"), "hosting");
   assert.equal(after.searchParams.get("filter"), "Unverified");
   assert.equal(after.searchParams.get("sidebar"), "server");
   assert.equal((await customer.request.get(api + "/runtime/projects")).status(), 401);
@@ -1199,31 +1108,21 @@ async function qualify() {
     const operator = await page.context().newPage();
     operator.on("pageerror", error => errors.push(error.message));
     const platformPolicy = "/auth/registration/settings";
-    const oldStyles = async route => {
-      const response = await route.fetch();
-      await route.fulfill({ response, body: `${await response.text()}\nbody { padding: 1.5rem; }` });
-    };
-    const noLayoutModule = route => route.fulfill({ contentType: "text/javascript", body: "" });
-    await operator.route("**/runtime/service-page.css", oldStyles);
-    await operator.route("**/runtime/service-ui/service-page-layout-*.js", noLayoutModule);
     await operator.goto(`${uiOrigin}/zelavis/auth`);
-    const auth = operator.frameLocator('iframe[title="Auth"]');
-    const platformToggle = auth.getByRole("checkbox", { name: "Allow public registration" });
-    const platformSave = auth.locator("#registration-save");
-    await auth.getByText("Registration is closed.", { exact: true }).waitFor();
-    await qualifyServiceWorkspace(operator);
-    await operator.unroute("**/runtime/service-page.css", oldStyles);
-    await operator.unroute("**/runtime/service-ui/service-page-layout-*.js", noLayoutModule);
+    const platformRegCard = operator.locator("section.k-card").filter({ has: operator.getByRole("heading", { name: "Public registration" }) });
+    const platformToggle = platformRegCard.getByRole("checkbox", { name: "Allow public registration" });
+    const platformSave = platformRegCard.getByRole("button", { name: "Save", exact: true });
+    await platformRegCard.getByText("Registration is closed.", { exact: true }).waitFor();
     assert.equal(await platformSave.isDisabled(), true);
     await platformToggle.check();
     await platformSave.click();
-    await auth.getByText("Registration opened.", { exact: true }).waitFor();
+    await platformRegCard.getByText("Registration opened.", { exact: true }).waitFor();
     assert.equal((await request(platformPolicy)).enabled, true);
     const current = await request(platformPolicy);
     await request(platformPolicy, "PUT", { enabled: false, expectedRevision: current.revision });
     await platformToggle.uncheck();
     await platformSave.click();
-    await auth.getByText(/Registration settings changed/).waitFor();
+    await platformRegCard.getByText(/Registration settings changed/).waitFor();
     assert.equal(await platformToggle.isChecked(), false);
     assert.equal(await platformSave.isDisabled(), true);
 

@@ -1,49 +1,147 @@
 import { VOCABULARY } from "./permission-vocabulary.ts";
-import { invitationsPanel } from "./invitations-page.ts";
-import { accountPageControls, accountSessionsCard, canManageAccounts, createAccountCard, readAuthAccounts } from "./auth-accounts.ts";
 import { Effect } from "effect";
-import { accountAccessEditor, canEditAccountAccess } from "./account-access-editor.ts";
-import { array, label, object, request } from "./api.ts";
-import { button, empty, field, link, node } from "./dom.ts";
+import { array, label, object, request, type Config, type Project } from "./api.ts";
+import { authUsersScreen } from "./auth-management-pages.ts";
+import { button, empty, link, node } from "./dom.ts";
 import { badge, card, columns, dataRow, facts, flashNotice, page, resourceNotice, rowsCard, setFlash, statCard } from "./page-kit.ts";
-import { API_KEY_PRESETS } from "./api-key-presets.ts";
 import type { ScreenContext } from "./screens.ts";
 import { backupSchedulesPanel } from "./backup-schedules-panel.ts";
-import { dropdown } from "./dropdown.ts";
 import { rolesScreen } from "./roles-page.ts";
 import { registrarCards } from "./registrar-panel.ts";
 import { canAccess } from "./navigation-menu.ts";
 import { dnsAutomationCards } from "./dns-automation.ts";
+import { formatBytes } from "./storage-pages.ts";
 
-type HostPath = "/server" | "/server/resources" | "/server/backups" | "/server/runtimes" | "/server/domains" | "/server/database" | "/server/security" | "/server/access" | "/server/access/users" | "/server/access/roles" | "/server/access/permissions";
+type HostPath = "/server" | "/server/resources" | "/server/backups" | "/server/runtimes" | "/server/domains" | "/server/database" | "/server/storage" | "/server/workloads" | "/server/security" | "/server/access" | "/server/access/users" | "/server/access/roles" | "/server/access/permissions";
 
 /** Server pages about the host itself: the overview, backends, domains, the System Store, security and access. */
 
-const sections = [
-  ["Platform Database", "/server/database", "Read-only Platform backend tables and records."],
-  ["Deployment backends", "/server/runtimes", "Native, Docker, and future isolation backend detection and default policy."],
-  ["Resources", "/server/resources", "Processes, host CPU and memory usage, storage, and limits."],
-  ["Security", "/server/security", "Host security posture, checklist, and platform hardening."],
-  ["Fabric", "/server/fabric", "Nodes, placement, routing, balancing, data distribution, and infrastructure providers."],
-  ["Domains", "/server/domains", "Hostnames, TLS, and project bindings."],
-  ["Access", "/server/access", "Principals, grants, users, and permissions."],
-  ["Backups", "/server/backups", "Snapshots, retention, and restore points."],
-  ["Logs", "/server/logs", "The Platform's recent log and the cause behind an error reference."],
-  ["Terminal", "/server/terminal", "A shell on this server, inside tmux."]
-] as const;
-
-export const serverHomeScreen = Effect.fn("ui.serverHomeScreen")(function*(_context: ScreenContext) {
+/** Unified Server overview shared by Platform (`/server`) and every Zelavis App (`/projects/:projectId/backend`). */
+export const serverOverviewScreen = Effect.fn("ui.serverOverviewScreen")(function*(
+  _context: ScreenContext,
+  options?: { readonly base: string; readonly scoped: Config; readonly hosted?: boolean },
+) {
+  const isProject = options !== undefined;
+  const base = options?.base ?? "/server";
+  const hasCap = (name: string) => {
+    const caps = object((options?.scoped ?? _context.config).capabilities);
+    const entry = object(caps[name]);
+    return entry.available === true && (!options?.hosted || entry.used === true);
+  };
+  const items = [
+    {
+      title: "Database",
+      path: `${base}/database`,
+      status: isProject ? (hasCap("database") ? "ready" : "planned") : "ready",
+      detail: isProject
+        ? "Tables, document collections, tenants, shards, images, and queries."
+        : "Read-only Platform System Store tables and records.",
+    },
+    {
+      title: "Storage",
+      path: `${base}/storage`,
+      status: isProject ? (hasCap("storage") ? "ready" : "planned") : (hasCap("storage") ? "ready" : "project-scoped"),
+      detail: isProject
+        ? "Buckets, media assets, uploads, and isolated file storage."
+        : "Project-scoped file storage overview and host disk capacity.",
+    },
+    {
+      title: "Workloads",
+      path: `${base}/workloads`,
+      status: isProject ? (hasCap("workloads") ? "ready" : "planned") : (hasCap("workloads") ? "ready" : "project-scoped"),
+      detail: isProject
+        ? "Functions, jobs, schedules, webhooks, and durable entities."
+        : "Project-scoped workloads overview and host process supervision.",
+    },
+    {
+      title: "Domains",
+      path: `${base}/domains`,
+      status: "ready",
+      detail: isProject
+        ? "Custom hostnames, DNS verification, TLS, and preview links."
+        : "Platform and verified Project hostnames, DNS automation, and registrar.",
+    },
+    {
+      title: "Resources",
+      path: `${base}/resources`,
+      status: isProject ? "ready" : "monitoring",
+      detail: isProject
+        ? "Runtime engine, database footprint, shards, and storage usage."
+        : "Processes, host CPU and memory usage, storage, and limits.",
+    },
+    {
+      title: "Fabric",
+      path: `${base}/fabric`,
+      status: isProject ? "Managed by Platform" : "single-node",
+      detail: isProject
+        ? "Cluster nodes, placement, and cloud capacity inherited from the host Platform."
+        : "Nodes, placement, routing, balancing, data distribution, and infrastructure providers.",
+    },
+    {
+      title: "Deployment backends",
+      path: `${base}/runtimes`,
+      status: isProject ? "Managed by Platform" : "native default",
+      detail: isProject
+        ? "Runtime isolation drivers managed by the host Platform."
+        : "Native, Docker, and future isolation backend detection and default policy.",
+    },
+    {
+      title: "Security",
+      path: `${base}/security`,
+      status: isProject ? "Managed by Platform" : "checklist",
+      detail: isProject
+        ? "Host hardening and TLS managed by the host Platform; configure App auth under Auth."
+        : "Host security posture, checklist, and platform hardening.",
+    },
+    {
+      title: "Backups",
+      path: `${base}/backups`,
+      status: "ready",
+      detail: isProject
+        ? "Database images, encrypted off-site schedules, and pre-upgrade backups."
+        : "Scheduled, encrypted off-site System Store backups and restore points.",
+    },
+    {
+      title: "Logs",
+      path: `${base}/logs`,
+      status: "ready",
+      detail: isProject
+        ? "Filterable Project runtime logs and workload execution history."
+        : "The Platform's recent log and the cause behind an error reference.",
+    },
+    {
+      title: "Terminal",
+      path: `${base}/terminal`,
+      status: isProject ? "Managed by Platform" : "ready",
+      detail: isProject
+        ? "Interactive host shell managed by the host Platform."
+        : "A shell on this server, inside tmux.",
+    },
+  ];
+  const stats = [
+    statCard("Database", items[0]!.status, items[0]!.detail),
+    statCard("Storage", items[1]!.status, items[1]!.detail),
+    statCard("Workloads", items[2]!.status, items[2]!.detail),
+    statCard("Domains", items[3]!.status, items[3]!.detail),
+    statCard("Resources", items[4]!.status, items[4]!.detail),
+    statCard("Fabric", items[5]!.status, items[5]!.detail),
+  ];
   return page(
-    columns(3,
-      statCard("Deployment", "native default", "Backend policy is explicit and existing Projects keep their assignment."),
-      statCard("Resources", "monitoring", "Host CPU, memory, storage, and processes."),
-      statCard("Security", "checklist", "Host security posture and guidance."),
-      statCard("Fabric", "single-node", "The control plane is mounted and ready to grow into a cluster."),
-      statCard("Domains", "Edge", "Inspect Platform and verified Project hostnames."),
-      statCard("Access", "draft", "Manage system principals, grants, and permission scopes.")),
-    rowsCard("Host management", ...sections.map(([title, path, detail]) => dataRow(title, detail, link("Open", path)))),
-    resourceNotice("Server settings", "These controls apply to the Platform installation and its host."));
+    columns(3, ...stats),
+    rowsCard(
+      isProject ? "Project Server" : "Host management",
+      ...items.map(item => dataRow(item.title, item.detail, node("div", { class: "actions" }, badge(item.status), link("Open", item.path)))),
+    ),
+    resourceNotice(
+      isProject ? "Project Server" : "Server settings",
+      isProject
+        ? "Database, Storage, Workloads, Domains, Resources, Backups, and Logs belong to this Project. Host-level controls show Managed by Platform until this instance attaches its own nodes."
+        : "These controls apply to the Platform installation and its host.",
+    ),
+  );
 });
+
+export const serverHomeScreen = (context: ScreenContext) => serverOverviewScreen(context);
 
 /**
  * The Platform's own scheduled, encrypted, off-site backups of its System Store (`runtime/backups`). Restoring
@@ -177,12 +275,64 @@ const LIMITS = [
   ["Outbound traffic", "Track project traffic so small VPS plans do not surprise the user."]
 ] as const;
 
-/** Fuzor owns this URL-backed view and keeps its controls and panels mounted. */
-export const resourcesScreen = Effect.fn("ui.resourcesScreen")(function*(context: ScreenContext) {
+/** Fuzor owns this URL-backed 4-tab view (Overview, Processes, Storage, Limits) for both Platform and Project. */
+export const resourcesScreen = Effect.fn("ui.resourcesScreen")(function*(
+  context: ScreenContext,
+  projectScope?: { readonly project: Project; readonly scoped: Config; readonly base: string },
+) {
   const requested = context.url.searchParams.get("resourceView");
   const view = requested === "processes" || requested === "storage" || requested === "limits" ? requested : "overview";
   const tab = (name: string, title: string) => node("button", { type: "button", "data-fuzor-view-value": name, class: view === name ? "primary" : "", "aria-pressed": String(view === name) }, title);
   const panel = (views: readonly string[], content: HTMLElement) => { content.setAttribute("data-fuzor-view-values", views.join(" ")); content.hidden = !views.includes(view); return content; };
+
+  if (projectScope) {
+    const { project, scoped, base } = projectScope;
+    const api = scoped.api.basePath;
+    const capabilities = object(scoped.capabilities);
+    const hasDb = object(capabilities.database).available === true;
+    const hasStorage = object(capabilities.storage).available === true;
+    const soft = <A>(effect: Effect.Effect<A, unknown>, fallback: A) => effect.pipe(Effect.catch(() => Effect.succeed(fallback)));
+    const [health, tenantsRes, shardsRes, filesRes] = yield* Effect.all([
+      hasDb ? soft(request(`${api}/database/health`), undefined) : Effect.succeed(undefined),
+      hasDb ? soft(request(`${api}/database/tenants`), undefined) : Effect.succeed(undefined),
+      hasDb ? soft(request(`${api}/database/shards`), undefined) : Effect.succeed(undefined),
+      hasStorage ? soft(request(`${api}/storage/files`), undefined) : Effect.succeed(undefined),
+    ], { concurrency: 4 });
+    const healthObj = object(health);
+    const tenants = array(object(tenantsRes).tenants);
+    const shards = array(object(shardsRes).shards);
+    const files = array(object(filesRes).files).map(object);
+    const storageBytes = files.reduce((sum, entry) => sum + Number(entry.size || 0), 0);
+    const runtimeStatus = label(project.runtime.status, "unknown");
+    const runtimeEngine = label(object(object(scoped).runtime).engine, "node");
+    const layout = project.dataLayout ? object(project.dataLayout) : undefined;
+    const canOpenHost = canAccess(context.config.access, { permissions: ["server.manage"], scope: { type: "system" } });
+
+    const workspace = page(
+      node("div", { class: "actions", "aria-label": "Resource views" }, tab("overview", "Overview"), tab("processes", "Processes"), tab("storage", "Storage"), tab("limits", "Limits")),
+      panel(["overview"], columns(3,
+        statCard("Runtime", runtimeStatus, `Engine: ${runtimeEngine}`),
+        statCard("Database", hasDb ? label(healthObj.status, "ready") : "unavailable", hasDb ? `${tenants.length} tenant(s) · ${shards.length} shard(s)` : "Database subsystem not enabled"),
+        statCard("Storage", hasStorage ? formatBytes(storageBytes) : "unavailable", hasStorage ? `${files.length} stored file(s)` : "Storage subsystem not enabled"))),
+      panel(["overview", "processes"], rowsCard("Processes",
+        dataRow("App runtime", `${runtimeStatus} (${runtimeEngine})`, badge(runtimeStatus === "running" ? "ready" : runtimeStatus)),
+        ...(layout?.current !== undefined ? [dataRow("Data layout", `Format ${label(layout.current)}${layout.target !== undefined && layout.target !== layout.current ? ` → target ${label(layout.target)}` : ""}`, badge("active"))] : []),
+        dataRow("Runtime logs", "Inspect live execution logs and workload traces.", link("Open Logs", `${base}/logs`)))),
+      panel(["storage"], rowsCard("Storage",
+        ...(hasDb ? [
+          dataRow("Database tenants", `${tenants.length} active tenant(s)`, link("Open Tenants", `${base}/database/tenants`)),
+          dataRow("Database shards", `${shards.length} shard(s)`, link("Open Shards", `${base}/database/shards`)),
+        ] : []),
+        ...(hasStorage ? [dataRow("Stored files", `${files.length} file(s) · ${formatBytes(storageBytes)}`, link("Open Storage", `${base}/storage`))] : [dataRow("Stored files", "Storage subsystem not enabled", badge("unavailable"))]))),
+      panel(["overview", "limits"], rowsCard("Limits",
+        dataRow("Host resource limits", "CPU, memory, disk, and outbound limits are enforced by the host Platform.", canOpenHost ? link("Open Platform Resources", "/server/resources?resourceView=limits") : badge("Managed by Platform")))),
+    );
+    workspace.setAttribute("data-fuzor-view-query", "resourceView");
+    workspace.setAttribute("data-fuzor-view-default", "overview");
+    workspace.setAttribute("data-fuzor-view-active-class", "primary");
+    return workspace;
+  }
+
   const workspace = page(
     node("div", { class: "actions", "aria-label": "Resource views" }, tab("overview", "Overview"), tab("processes", "Processes"), tab("storage", "Storage"), tab("limits", "Limits")),
     resourceNotice("Host metrics are not collected yet", "This Platform does not report CPU, memory, disk or network usage, so nothing is charted here rather than showing numbers that are not real. The rows below are what this page will cover."),
@@ -246,65 +396,28 @@ export const permissionsScreen = Effect.fn("ui.permissionsScreen")(function*(_co
     resourceNotice("Permission names are still early", "The important part is the core shape: explicit permissions, system/project/service scopes, and endpoint enforcement before dashboard controls."));
 });
 
-export const accessUsersScreen = Effect.fn("ui.accessUsersScreen")(function*(context: ScreenContext) {
-  const api = `${context.config.api.basePath}/auth`;
-  const accountPage = yield* readAuthAccounts(context, api);
-  const { accounts } = accountPage;
-  const serviceAccounts = array(object(yield* request(`${api}/service-accounts`)).serviceAccounts).map(object);
-  const people = accounts.filter(account => account.kind === "human");
-  const invitations = yield* invitationsPanel(context);
-  const editor = yield* accountAccessEditor(context, accounts);
-  const owners = people.filter(account => array(account.roles).includes("owner")).length;
-  const status = node("p", { class: "muted", role: "status" });
-  const token = node("div", { class: "k-notice", hidden: "" });
+export const accessUsersScreen = (context: ScreenContext) => authUsersScreen(context);
 
-  const nameField = field("name", "Key name", "text", "", true);
-  const projectField = field("projectId", "Project ID for a Project client's scoped grants (optional)", "text", "", false);
-  const presetField = node("label", {}, node("span", {}, "What it can do"), dropdown({ name: "preset", label: "What it can do" }, API_KEY_PRESETS.map(preset => ({ value: preset.id, label: `${preset.title}: ${preset.detail}` }))));
-  const daysField = field("days", "Valid for (days)", "number", "90", true);
-  const form = node("form", { class: "k-inline" }, nameField, presetField, daysField, projectField, node("button", { type: "submit", class: "primary" }, "Create API key"));
-  const showToken = (issued: Record<string, unknown>) => {
-    token.hidden = false;
-    token.replaceChildren(node("p", { class: "k-row-label" }, "One-time API key"), node("input", { readonly: "", value: label(issued.token, ""), "aria-label": "Issued API key" }),
-      node("p", { class: "k-row-detail" }, `Use it as a bearer token: zelavis debug processes --url ${location.origin}${context.config.api.basePath.replace(/\/api\/v1$/, "")} --token <key>`));
-    status.textContent = "Key issued. Copy it now; Zelavis will not show it again.";
-  };
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const name = String(data.get("name") ?? "").trim();
-    const projectId = String(data.get("projectId") ?? "").trim();
-    const preset = API_KEY_PRESETS.find(candidate => candidate.id === data.get("preset")) ?? API_KEY_PRESETS[0];
-    const days = Math.max(1, Math.min(3650, Number(data.get("days")) || 90));
-    const grants = preset.id === "client" && projectId ? ["project.view", "project.runtime.manage", "project.settings.manage", "project.users.manage"].map(permission => ({ permission, scope: { type: "project", projectId } })) : [];
-    context.run(request(`${api}/service-accounts`, "POST", { name, permissions: [...preset.permissions], grants, expiresInDays: days }), result => showToken(object(result)));
-  });
-
+const platformStorageScreen = Effect.fn("ui.platformStorageScreen")(function*(context: ScreenContext) {
+  const storageAvailable = object(object(context.config.capabilities).storage).available === true;
   return page(
-    editor ?? flashNotice("Account access"),
-    yield* accountSessionsCard(context, api, accounts),
-    columns(3,
-      statCard("People", String(people.length), `${owners} owner account${owners === 1 ? "" : "s"}.`),
-      statCard("Service accounts", String(serviceAccounts.length), "Scoped machine identities for SDKs, CI, and agents."),
-      statCard("Authority", "core", "Users and clients share the same grants and endpoint enforcement.")),
-    rowsCard("Platform users", ...people.map(account => dataRow(
-      label(account.displayName ?? account.email ?? account.username ?? account.id), label(account.email ?? account.username ?? account.id),
-      node("div", { class: "actions" },
-        badge(label(array(account.roles)[0], "user")),
-        canManageAccounts(context) ? button("Sessions", () => context.setSearch({ accountSessions: label(account.id, "") })) : undefined,
-        canEditAccountAccess(context, account)
-          ? button("Edit access", () => context.setSearch({ accountAccess: label(account.id, "") }), { "aria-label": `Edit access for ${label(account.displayName ?? account.email ?? account.username ?? account.id)}` })
-          : undefined)))),
-    accountPageControls(context, accountPage),
-    invitations,
-    createAccountCard(context, api),
-    card("API keys", form, token, status),
-    rowsCard("Keys", ...serviceAccounts.map(account => dataRow(
-      label(account.displayName ?? account.id), `${label(account.id)} · ${array(account.permissions).length} permissions · ${array(account.grants).length} scoped grants`,
-      node("span", {},
-        button("Rotate", () => context.run(request(`${api}/service-accounts/${encodeURIComponent(label(account.id, ""))}/token`, "POST", { expiresInDays: 90 }), result => showToken(object(result)))),
-        button("Revoke", () => context.run(request(`${api}/service-accounts/${encodeURIComponent(label(account.id, ""))}`, "DELETE"), () => context.refresh()), { class: "danger" }))))),
-    resourceNotice("Use API keys for software", "Scripts, CI, agents and debugging sessions should use a revocable key with only what they need. They should never reuse an owner's browser session or an app user's credentials. Rotating a key revokes the old token at once."));
+    columns(2,
+      statCard("Platform Storage", storageAvailable ? "ready" : "project-scoped", storageAvailable ? "File storage is mounted on this Platform runtime." : "Each Zelavis App manages its own isolated file storage inside its Project workspace."),
+      statCard("Disk & quotas", "Resources", "Inspect host disk usage and storage limits under Server → Resources.")),
+    rowsCard("Storage scope",
+      dataRow("Project storage", "Open any Project's Server → Storage to browse buckets, uploads, and media assets.", link("Open Projects", "/projects")),
+      dataRow("Host disk usage", "View storage capacity and limits for this Platform installation.", link("Open Resources", "/server/resources?resourceView=storage"))));
+});
+
+const platformWorkloadsScreen = Effect.fn("ui.platformWorkloadsScreen")(function*(context: ScreenContext) {
+  const workloadsAvailable = object(object(context.config.capabilities).workloads).available === true;
+  return page(
+    columns(2,
+      statCard("Platform Workloads", workloadsAvailable ? "ready" : "project-scoped", workloadsAvailable ? "Workloads are mounted on this Platform runtime." : "Functions, jobs, schedules, webhooks, and durable entities run inside each Project's isolated runtime."),
+      statCard("Host processes", "Resources", "Inspect live Platform and Project processes under Server → Resources.")),
+    rowsCard("Workloads scope",
+      dataRow("Project workloads", "Open any Zelavis App's Server → Workloads to manage functions, jobs, schedules, webhooks, and entities.", link("Open Projects", "/projects")),
+      dataRow("Running processes", "Monitor active host and Project processes.", link("Open Resources", "/server/resources?resourceView=processes"))));
 });
 
 export const hostScreens = {
@@ -314,6 +427,8 @@ export const hostScreens = {
   "/server/runtimes": runtimesScreen,
   "/server/domains": domainsScreen,
   "/server/database": systemStoreScreen,
+  "/server/storage": platformStorageScreen,
+  "/server/workloads": platformWorkloadsScreen,
   "/server/security": securityScreen,
   "/server/access": accessScreen,
   "/server/access/users": accessUsersScreen,

@@ -50,7 +50,7 @@ export function fieldEditor(spec: FieldSpec, context: FieldContext, onChange: ((
     node("span", { class: "field-title" }, spec.label, ...(spec.required ? [node("small", { class: "k-badge" }, "Required")] : [])),
     ...(spec.description ? [node("small", { class: "muted" }, spec.description)] : []),
     input,
-    ...(spec.definition.type === "file" ? [node("small", { class: "muted" }, "Paste a Zelavis file reference JSON from Media or Backend > Storage.")] : []));
+    ...(spec.definition.type === "file" ? [node("small", { class: "muted" }, "Paste a Zelavis file reference JSON from Media or Server → Storage.")] : []));
 }
 
 function fieldInput(name: string, definition: ContentSchemaDefinition, value: unknown, placeholder: string, context: FieldContext, onChange: ((value: unknown) => void) | undefined): HTMLElement {

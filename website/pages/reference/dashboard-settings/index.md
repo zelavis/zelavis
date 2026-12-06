@@ -14,6 +14,10 @@ PATCH /zelavis/api/v1/runtime/settings
 
 When `rootPath`, API prefix, or API version are customized, the mounted path changes with them.
 
+## Finding settings in the sidebar
+
+Each Zelavis runtime serves its own versioned sidebar menu from `GET /zelavis/api/v1/runtime/menu`. Platform-wide email and appearance live directly under **Settings** on the Platform slide. Entering a native Zelavis App slides into that Project’s own Zelavis workspace menu (with the same unified section order when running the same version, or its own version’s menu when pinned to a different release), where **Server** holds Domains, Database, Storage, and Workloads and **Settings** holds Project settings.
+
 ## Current response shape
 
 `GET` returns:

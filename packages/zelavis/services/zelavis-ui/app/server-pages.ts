@@ -1,6 +1,7 @@
 import { Effect } from "effect";
-import { array, label, object, request } from "./api.ts";
+import { array, label, object, request, type Config } from "./api.ts";
 import { button, empty, link, message, node } from "./dom.ts";
+import { dataRow, rowsCard } from "./page-kit.ts";
 import type { ScreenContext } from "./screens.ts";
 import { dropdown } from "./dropdown.ts";
 
@@ -9,11 +10,14 @@ const heading = (text: string, ...actions: HTMLElement[]) => node("div", { class
 const notice = (text: string) => node("p", { class: "muted" }, text);
 
 /**
- * Server → Logs: the Platform's recent log, newest first, filterable by level and by the reference an
- * "Action failed" message shows. The filters live in the URL, so a reload or a shared link shows the same view.
+ * Server → Logs: recent runtime logs for the Platform (`/server/logs`) or a Project (`/projects/:projectId/logs`),
+ * newest first, filterable by level and correlation reference. Project runtimes with Workloads enabled also show
+ * recent workload execution logs underneath.
  */
-export const logsScreen = Effect.fn("ui.logsScreen")(function*(context: ScreenContext) {
-  const api = context.config.api.basePath;
+export const logsScreen = Effect.fn("ui.logsScreen")(function*(context: ScreenContext, scoped?: Config, base?: string) {
+  const runtime = scoped ?? context.config;
+  const api = runtime.api.basePath;
+  const logsPath = base ? `${base}/logs` : "/server/logs";
   const requestedLevel = context.url.searchParams.get("level") ?? "";
   const requestedReference = (context.url.searchParams.get("ref") ?? "").trim();
   const level = (LEVELS as readonly string[]).includes(requestedLevel) ? requestedLevel : "";
@@ -21,9 +25,18 @@ export const logsScreen = Effect.fn("ui.logsScreen")(function*(context: ScreenCo
   const query = new URLSearchParams({ limit: "300" });
   if (level) query.set("level", level);
   if (reference) query.set("correlationId", reference);
-  const page = object(yield* request(`${api}/runtime/logs?${query}`));
+  const hasWorkloads = Boolean(scoped && object(object(scoped.capabilities).workloads).available === true);
+  const [logPage, workloadLogsRes] = yield* Effect.all([
+    scoped
+      ? request(`${api}/runtime/logs?${query}`).pipe(Effect.map(object), Effect.catch(() => Effect.succeed({ entries: [] } as Record<string, unknown>)))
+      : request(`${api}/runtime/logs?${query}`).pipe(Effect.map(object)),
+    hasWorkloads && context.projectId
+      ? request(`${api}/workloads/logs?projectId=${encodeURIComponent(context.projectId)}`).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      : Effect.succeed(undefined),
+  ], { concurrency: 2 });
   // The API answers oldest first, which suits following; a person reading wants the newest on top.
-  const entries = array(page.entries).map(object).reverse();
+  const entries = array(logPage.entries).map(object).reverse();
+  const workloadEntries = array(object(workloadLogsRes).logs).map(object);
 
   const referenceInput = node("input", { name: "ref", value: reference, placeholder: "8ad2ea39082e4cf6", autocomplete: "off", spellcheck: "false", ...(requestedReference && !reference ? { "aria-invalid": "true" } : {}) });
   const levelSelect = dropdown({ name: "level", label: "Level", value: level ?? "" }, [{ value: "", label: "All levels" }, ...LEVELS.map(entry => ({ value: entry, label: `${entry} and above` }))]);
@@ -47,18 +60,31 @@ export const logsScreen = Effect.fn("ui.logsScreen")(function*(context: ScreenCo
         node("time", { datetime: label(entry.at, "") }, Number.isNaN(when.getTime()) ? label(entry.at) : when.toLocaleString()),
         node("span", { class: "log-level" }, label(entry.level, "info")),
         node("span", { class: "log-source" }, label(entry.source)),
-        ...(correlation ? [link(correlation, `/server/logs?ref=${correlation}`, { class: "log-reference" })] : [])),
+        ...(correlation ? [link(correlation, `${logsPath}?ref=${correlation}`, { class: "log-reference" })] : [])),
       node("p", { class: "log-message" }, label(entry.message, "")),
       ...(typeof entry.detail === "string" ? [node("pre", { class: "log-detail" }, entry.detail)] : [])));
   }
 
+  const workloadSection = hasWorkloads
+    ? [
+        workloadEntries.length
+          ? rowsCard("Workload logs", ...workloadEntries.map(entry =>
+              dataRow(label(entry.status), `${label(entry.workloadId)} · ${entry.responseStatus ? `${label(entry.responseStatus)} · ` : ""}${label(entry.createdAt)} · ${label(entry.output)}`)))
+          : rowsCard("Workload logs", dataRow("No workload executions yet", "Run a function, job, schedule, webhook, or entity to record execution logs.")),
+        ...(base ? [node("div", { class: "actions" }, link("Open Workloads", `${base}/workloads`))] : []),
+      ]
+    : [];
+
   return node("section", { class: "panel" },
     heading("Logs"),
-    notice("What this Platform recorded about itself since it started, newest first. It is kept in memory and emptied by a restart; the service journal keeps the same error lines. Paste the reference from an “Action failed” message to see the cause behind it."),
+    notice(scoped
+      ? "What this Project runtime recorded since it started, newest first. Paste a reference from an error message to isolate a single request."
+      : "What this Platform recorded about itself since it started, newest first. It is kept in memory and emptied by a restart; the service journal keeps the same error lines. Paste the reference from an “Action failed” message to see the cause behind it."),
     filters,
     ...(requestedReference && !reference ? [message("A reference is the hexadecimal code shown with the error.", true)] : []),
-    node("p", { class: "muted" }, `${entries.length} ${entries.length === 1 ? "entry" : "entries"}${page.truncated === true ? " (older entries were dropped)" : ""}`),
-    entries.length ? list : empty("Nothing recorded", reference || level ? "Nothing matches this filter." : "Unexpected request failures appear here with their reference."));
+    node("p", { class: "muted" }, `${entries.length} ${entries.length === 1 ? "entry" : "entries"}${logPage.truncated === true ? " (older entries were dropped)" : ""}`),
+    entries.length ? list : empty("Nothing recorded", reference || level ? "Nothing matches this filter." : "Unexpected request failures appear here with their reference."),
+    ...workloadSection);
 });
 
 /**

@@ -88,7 +88,7 @@ export function mount(host: HTMLElement) {
     const control = config;
     if (!control) return;
     const work = projectId
-      ? project && runtime ? loadProjectMenu(control, project, runtime) : undefined
+      ? project ? loadProjectMenu(control, project, runtime) : undefined
       : loadPlatformMenu(control);
     if (!work) return;
     const requested = new URL(router!.url()).pathname;
@@ -215,6 +215,7 @@ export function mount(host: HTMLElement) {
         const loaded = JSON.parse(raw);
         if (config) receiveConfig({ ...config, access: loaded.access });
         navigation(path, projectId, loaded.project, loaded.runtime, loaded.menu);
+        loadMenu(undefined);
         loadMenu(projectId, loaded.project, loaded.runtime);
       } else navigation(path, projectId);
       return;
@@ -250,7 +251,7 @@ export function mount(host: HTMLElement) {
       if (disposed || version !== generation) return;
       receiveConfig(latest); context.config = latest;
       shellReady();
-      if (!projectId && !publicAuth && path !== "/logout") loadMenu(undefined);
+      if (!publicAuth && path !== "/logout") loadMenu(undefined);
       const seesUpdates = !publicAuth && canAccess(latest.access, { permissions: ["system.updates.view"], scope: { type: "system" } });
       updateBanner.hidden = !seesUpdates;
       if (seesUpdates) stopUpdates = startUpdateWatch(latest.api.basePath);

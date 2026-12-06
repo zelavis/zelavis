@@ -1,8 +1,10 @@
 import "./fuzor-source.mjs";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { chromium } from "@playwright/test";
 import { createNodeHttpServer } from "../../../dist/core/runtime/node-http.js";
+import { buildRuntimeMenu } from "../../../dist/index.js";
 import { closeNodeServer } from "zelavis/runtimes/node";
 import { serverNavigationMenu } from "../src/server-navigation.ts";
 import { zelavisUiFrontend } from "../src/frontend.ts";
@@ -11,6 +13,7 @@ import { mountOf, requestIntoBuild, responseOutOfBuild } from "../src/mount-rewr
 // Keep the API isolated while serving the compiled views through the production HTTP boundary and asset loader.
 // Fuzor's standalone Node server is not the server an installed Zelavis dashboard uses.
 const mount = mountOf("/zelavis");
+const hasFuzorIcon = existsSync(new URL("../node_modules/fuzor/dist/ui/components/icon/index.js", import.meta.url));
 
 let revision = 1, saved = 0, denySave = false;
 const documents = [{ id: "row-a", version: 1, data: { title: "Server A", count: 1, "literal.key": true, ["__proto__"]: { independent: true }, constructor: "database field" } }, { id: "row-b", version: 1, data: { title: "Server B", count: 2 } }];
@@ -36,6 +39,24 @@ const upstream = createServer(async (req, res) => {
   const send = (value, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
   if (path === `${api}/runtime/config`) return send(config);
   if (path === `${proxy}/runtime/config`) return send({ ...config, serviceRegistry: projectRegistry });
+  if (path === `${api}/runtime/menu`) {
+    return send(await buildRuntimeMenu({
+      role: "platform",
+      principal: config.access.principal,
+      capabilities: config.capabilities,
+      services: config.services,
+      includeDynamic: false,
+    }));
+  }
+  if (path === `${proxy}/runtime/menu`) {
+    return send(await buildRuntimeMenu({
+      role: "project",
+      principal: config.access.principal,
+      capabilities: { database: { available: true }, auth: { available: true }, storage: { available: true }, workloads: { available: true }, site: { available: true } },
+      services: [],
+      includeDynamic: false,
+    }));
+  }
   if (path === `${api}/auth/bootstrap`) return send({ available: true, required: false, tokenRequired: true, methods: ["usernamePassword"] });
   if (path === `${api}/auth/registration`) return send({ enabled: false, providers: [] });
   if (!req.headers.cookie?.includes("view-session=owner")) return send({ error: "Unauthorized" }, 401);
@@ -252,6 +273,13 @@ try {
     await page.goto(`${origin}/zelavis/?sidebarView=menu`, { waitUntil: "networkidle" });
     await page.waitForSelector(".dashboard[data-menu-ready]");
     const platformNav = page.getByRole("navigation", { name: "Platform navigation", exact: true });
+    const rootRows = () => platformNav.locator("a").evaluateAll(anchors => anchors.map(anchor => {
+      const icon = anchor.querySelector(".sidebar-item-icon");
+      return { title: anchor.title, element: icon?.localName, name: icon?.getAttribute("name"), artwork: icon?.matches("svg") ? icon.querySelector("path")?.getAttribute("d") : icon?.querySelector("svg path")?.getAttribute("d") };
+    }));
+    const platformRows = await rootRows();
+    assert.ok(platformRows.every(row => row.artwork), "each root item renders its icon");
+    if (hasFuzorIcon) assert.ok(platformRows.every(row => row.element === "fuzor-icon" && row.name?.startsWith("zelavis:")), "the sidebar renders the official Fuzor icon component");
     assert.equal(await page.locator('.navigation-panel nav a[href*="/projects/view-lab"]').count(), 0);
     const projectsLink = platformNav.getByRole("link", { name: "Projects", exact: true });
     await projectsLink.locator("svg").waitFor();
@@ -306,9 +334,16 @@ try {
     await card.getByRole("link", { name: "Open", exact: true }).click();
     await page.waitForURL(url => url.pathname === "/zelavis/projects/view-lab");
     if (mobile) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-    await page.getByRole("navigation", { name: "View laboratory navigation", exact: true }).getByRole("link", { name: "Overview", exact: true }).waitFor();
-    await page.getByRole("button", { name: "Back to Platform", exact: true }).click();
-    await platformNav.getByRole("link", { name: "Projects", exact: true }).waitFor();
+    const projectNav = page.getByRole("navigation", { name: "View laboratory navigation", exact: true });
+    await projectNav.getByRole("link", { name: "Server", exact: true }).waitFor();
+    const projectRows = await projectNav.locator("a").evaluateAll(anchors => anchors.map(anchor => {
+      const icon = anchor.querySelector(".sidebar-item-icon");
+      return { title: anchor.title, element: icon?.localName, name: icon?.getAttribute("name"), artwork: icon?.matches("svg") ? icon.querySelector("path")?.getAttribute("d") : icon?.querySelector("svg path")?.getAttribute("d") };
+    }));
+    assert.ok(projectRows.every(row => row.artwork), "each Project menu item renders its icon");
+    if (hasFuzorIcon) assert.ok(projectRows.every(row => row.element === "fuzor-icon" && row.name?.startsWith("zelavis:")), "the Project slide renders the official Fuzor icon component");
+    await page.locator("swiper-slide.navigation-panel[aria-hidden=false]").getByRole("button", { name: "Back to Platform", exact: true }).click();
+    await page.waitForURL(url => url.pathname === "/zelavis/projects" || url.pathname === "/zelavis/");
     assert.equal(await page.locator('.navigation-panel nav a[title="View laboratory"]').count(), 0);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });

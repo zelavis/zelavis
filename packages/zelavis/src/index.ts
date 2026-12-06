@@ -84,7 +84,22 @@ import { ZELAVIS_BASELINE_SERVICE_ELEMENTS } from "./platform/service-elements.j
 import { injectServiceUi, serviceUiRevision } from "./platform/service-page-ui.js";
 import { readServicePageFile } from "./adapters/_service-page-file.js";
 import { PAGE_CAPABILITY_LIFETIME_MS, mintPageCapability, projectPageRequest, verifyPageCapability } from "./platform/page-capability.js";
+import type { WorkloadsStore } from "./app/workloads/workloads-service.js";
 import { createSystemStoreInspectionRoutes } from "./platform/system-store-inspection.js";
+import {
+  buildRuntimeMenu,
+  type ZelavisRuntimeMenuItem,
+  type ZelavisRuntimeMenuResponse,
+  type ZelavisRuntimeMenuServiceRef,
+  type ZelavisRuntimeMenuTarget,
+} from "./platform/runtime-menu.js";
+export {
+  buildRuntimeMenu,
+  type ZelavisRuntimeMenuItem,
+  type ZelavisRuntimeMenuResponse,
+  type ZelavisRuntimeMenuServiceRef,
+  type ZelavisRuntimeMenuTarget,
+};
 import { platformBackupRoutes } from "./platform/platform-backups.js";
 import type { DatabaseBackupsHost } from "./db/node-backups.js";
 import { createNodeRoutes } from "./platform/node-routes.js";
@@ -2012,6 +2027,10 @@ function resolveRuntimeManagementCore(
     };
     /** Name of the service serving the root path, whichever frontend that is. */
     frontendServiceName?: string;
+    role: "platform" | "project";
+    systemStore?: ZelavisSystemStore;
+    database?: DatabaseRuntimeApi;
+    workloadsStore?: WorkloadsStore;
     capabilities: Readonly<Record<string, { available: boolean }>>;
   },
 ): Promise<ZelavisRuntimeManagementCore> { return presentProtocol(Effect.gen(function* () {
@@ -2700,6 +2719,84 @@ function resolveRuntimeManagementCore(
             body: (yield* integrationValue(createDashboardRuntimeConfig())),
           };
   })),
+        },
+        {
+          id: "runtime.menu",
+          spec: {
+            operationId: "getRuntimeMenu",
+            summary: "Read this Zelavis instance's versioned navigation menu",
+            description:
+              "Returns the caller-filtered, instance-relative navigation menu owned by this Zelavis runtime version (Platform or Project), including live dynamic children such as database tables, content types, workloads, system-store namespaces, and installed extensions.",
+            tags: ["runtime"],
+            queryParams: {
+              includeDynamic: {
+                type: "boolean",
+                description: "Include live dynamic items (tables, content types, workloads, namespaces). Default: true.",
+              },
+              projectId: {
+                type: "string",
+                description: "Optional Project ID when filtering workloads on a single-project runtime.",
+              },
+            },
+            responses: {
+              200: { description: "Versioned runtime navigation menu" },
+            },
+          },
+          method: "GET",
+          path: joinPathParts(
+            context.apiPrefix,
+            context.apiVersion,
+            "runtime/menu",
+          ),
+          handler: ({ principal, query }: { principal?: ZelavisPrincipal; query: URLSearchParams }) =>
+            present(
+              Effect.gen(function* () {
+                const serviceRegistry = yield* integrationValue(readResolvedServiceRegistry());
+                const registryScopes = new Map(
+                  serviceRegistry.map((entry) => [entry.service.name, entry.service.scope] as const),
+                );
+                const serializedServices = context.getServices().map((service) => ({
+                  name: service.name,
+                  scope:
+                    (service as { scope?: "system" | "extension" }).scope ??
+                    registryScopes.get(service.name) ??
+                    ("extension" as const),
+                  menu: serializeServiceMenuForDashboard(service.name, service.menu),
+                  menus: service.menus?.map((menu) =>
+                    serializeServiceMenuForDashboard(service.name, menu),
+                  ),
+                }));
+                const settingsRecord = readBodyObject(
+                  (yield* integrationValue(settingsStore.read())) ?? {},
+                );
+                const includeDynamic = query.get("includeDynamic") !== "false";
+                const requestedProjectId = query.get("projectId") ?? undefined;
+                const menu = yield* integration(() =>
+                  buildRuntimeMenu({
+                    role: context.role,
+                    zelavisVersion: PLATFORM_VERSION,
+                    principal,
+                    capabilities: context.capabilities,
+                    services: serializedServices,
+                    systemStore: context.systemStore,
+                    database: context.database,
+                    workloadsStore: context.workloadsStore,
+                    settings: settingsRecord,
+                    ...(requestedProjectId ? { projectId: requestedProjectId } : {}),
+                    includeDynamic,
+                  }),
+                );
+                return {
+                  status: 200,
+                  headers: {
+                    "cache-control": "private, no-store",
+                    "x-zelavis-menu-revision": menu.revision,
+                    "x-zelavis-version": menu.zelavisVersion,
+                  },
+                  body: menu,
+                };
+              }),
+            ),
         },
         {
           id: "runtime.plugin-operations.list",
@@ -7956,6 +8053,10 @@ export function zelavis(
             ...(frontendPackageService
               ? { frontendServiceName: frontendPackageService.name }
               : {}),
+            role: projectRole ? ("project" as const) : ("platform" as const),
+            ...(systemStore ? { systemStore } : {}),
+            ...(resolvedDatabaseApi ? { database: resolvedDatabaseApi } : {}),
+            ...(workloadsSubsystem ? { workloadsStore: workloadsSubsystem.context.store } : {}),
             capabilities: apiUsage.capabilities({
               server: { available: true },
               fabric: { available: Boolean(fabricSubsystem) },

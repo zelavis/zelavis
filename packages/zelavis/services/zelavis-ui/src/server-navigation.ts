@@ -21,17 +21,80 @@ export const serverNavigationMenu = {
       "pageLabel": "Server"
     },
     {
-      "title": "Deployment backends",
-      "path": "/server/runtimes",
-      "pageLabel": "Deployment backends",
+      "title": "Database",
+      "path": "/server/database",
+      "pageLabel": "Platform Database",
+      "panelLabel": "Platform Database",
       "access": {
         "permissions": [
-          "server.backends.view"
+          "server.database.inspect"
         ],
         "scope": {
           "type": "system"
         }
       }
+    },
+    {
+      "title": "Storage",
+      "path": "/server/storage",
+      "pageLabel": "Storage"
+    },
+    {
+      "title": "Workloads",
+      "path": "/server/workloads",
+      "pageLabel": "Workloads"
+    },
+    {
+      "title": "Domains",
+      "path": "/server/domains",
+      "pageLabel": "Domains",
+      "panelLabel": "Domains",
+      "access": [{ "permissions": ["server.edge.view"], "scope": { "type": "system" } }, { "permissions": ["server.domains.view"], "scope": { "type": "system" } }]
+    },
+    {
+      "title": "Resources",
+      "path": "/server/resources",
+      "pageLabel": "Resources",
+      "panelLabel": "Resources",
+      "access": {
+        "permissions": [
+          "server.resources.view"
+        ],
+        "scope": {
+          "type": "system"
+        }
+      },
+      "items": [
+        {
+          "title": "Overview",
+          "path": "/server/resources",
+          "pageLabel": "Resources"
+        },
+        {
+          "title": "Processes",
+          "path": "/server/resources",
+          "search": {
+            "resourceView": "processes"
+          },
+          "pageLabel": "Processes"
+        },
+        {
+          "title": "Storage",
+          "path": "/server/resources",
+          "search": {
+            "resourceView": "storage"
+          },
+          "pageLabel": "Storage"
+        },
+        {
+          "title": "Limits",
+          "path": "/server/resources",
+          "search": {
+            "resourceView": "limits"
+          },
+          "pageLabel": "Limits"
+        }
+      ]
     },
     {
       "title": "Fabric",
@@ -161,49 +224,17 @@ export const serverNavigationMenu = {
       ]
     },
     {
-      "title": "Resources",
-      "path": "/server/resources",
-      "pageLabel": "Resources",
-      "panelLabel": "Resources",
+      "title": "Deployment backends",
+      "path": "/server/runtimes",
+      "pageLabel": "Deployment backends",
       "access": {
         "permissions": [
-          "server.resources.view"
+          "server.backends.view"
         ],
         "scope": {
           "type": "system"
         }
-      },
-      "items": [
-        {
-          "title": "Overview",
-          "path": "/server/resources",
-          "pageLabel": "Resources"
-        },
-        {
-          "title": "Processes",
-          "path": "/server/resources",
-          "search": {
-            "resourceView": "processes"
-          },
-          "pageLabel": "Processes"
-        },
-        {
-          "title": "Storage",
-          "path": "/server/resources",
-          "search": {
-            "resourceView": "storage"
-          },
-          "pageLabel": "Storage"
-        },
-        {
-          "title": "Limits",
-          "path": "/server/resources",
-          "search": {
-            "resourceView": "limits"
-          },
-          "pageLabel": "Limits"
-        }
-      ]
+      }
     },
     {
       "title": "Security",
@@ -225,63 +256,6 @@ export const serverNavigationMenu = {
           "pageLabel": "Security"
         }
       ]
-    },
-    {
-      "title": "Domains",
-      "path": "/server/domains",
-      "pageLabel": "Domains",
-      "panelLabel": "Domains",
-      "access": [{ "permissions": ["server.edge.view"], "scope": { "type": "system" } }, { "permissions": ["server.domains.view"], "scope": { "type": "system" } }]
-    },
-    {
-      "title": "Access",
-      "path": "/server/access",
-      "pageLabel": "Access",
-      "panelLabel": "Access",
-      "access": {
-        "permissions": [
-          "access.manage"
-        ],
-        "scope": {
-          "type": "system"
-        }
-      },
-      "items": [
-        {
-          "title": "Overview",
-          "path": "/server/access",
-          "pageLabel": "Access"
-        },
-        {
-          "title": "Users",
-          "path": "/server/access/users",
-          "pageLabel": "Users"
-        },
-        {
-          "title": "Roles",
-          "path": "/server/access/roles",
-          "pageLabel": "Roles"
-        },
-        {
-          "title": "Permissions",
-          "path": "/server/access/permissions",
-          "pageLabel": "Permissions"
-        }
-      ]
-    },
-    {
-      "title": "Database",
-      "path": "/server/database",
-      "pageLabel": "Platform Database",
-      "panelLabel": "Platform Database",
-      "access": {
-        "permissions": [
-          "server.database.inspect"
-        ],
-        "scope": {
-          "type": "system"
-        }
-      }
     },
     {
       "title": "Backups",

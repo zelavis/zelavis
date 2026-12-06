@@ -221,7 +221,48 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   });
   for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
     yield* io(() => page.setViewportSize(viewport));
-    for (const start of ["/server/resources", "/server/fabric", "/server", "/projects/parity-lab", "/projects/parity-lab/database"]) yield* crawlSlide(start);
+    for (const start of ["/server/resources", "/server/fabric", "/server", "/settings", "/projects/parity-lab", "/projects/parity-lab/auth", "/projects/parity-lab/backend", "/projects/parity-lab/database"]) yield* crawlSlide(start);
+    const projectPath = "/projects/parity-lab";
+    const nav = label => page.getByRole("navigation", { name: `${label} navigation`, exact: true });
+    const links = label => io(() => nav(label).locator("a").evaluateAll(anchors => anchors.map(anchor => anchor.title)));
+    yield* visit("/projects?sidebarView=menu");
+    const platformRootLabels = yield* links("Platform");
+    assert.ok(platformRootLabels.includes("Projects") && platformRootLabels.includes("Server") && platformRootLabels.includes("Settings"), "Platform root menu comes from GET /runtime/menu");
+    assert.ok(!platformRootLabels.includes("Content"), "Platform root slide never mixes in Project-only Content links");
+    yield* visit("/server?sidebarView=menu");
+    const platformServerLabels = yield* links("Server");
+    assert.deepEqual(platformServerLabels, ["Overview", "Database", "Storage", "Workloads", "Domains", "Resources", "Fabric", "Deployment backends", "Security", "Backups", "Logs", "Terminal"], "Platform Server exposes the full 12-item canonical Server menu");
+    yield* visit("/auth?sidebarView=menu");
+    const platformAuthLabels = yield* links("Auth");
+    assert.deepEqual(platformAuthLabels, ["Overview", "Users", "Roles", "Permissions"], "Platform Auth unifies Overview, Users, Roles, and Permissions");
+    assert.equal(yield* io(() => page.locator("iframe.service-frame").count()), 0, "Platform Auth renders the unified native screen, not an iframe");
+    const authCardHeadings = () => io(() => page.locator("section.k-card h2").evaluateAll(nodes => nodes.map(node => node.textContent?.trim()).filter(Boolean)));
+    const platformAuthHeadings = yield* authCardHeadings();
+    for (const heading of ["Public registration", "Sign-in providers", "Configure OAuth or OpenID Connect", "Sign-in methods", "Passkeys", "Multi-factor authentication", "Signing keys", "Email delivery", "Auth plugins"]) {
+      assert.ok(platformAuthHeadings.includes(heading), `Platform Auth includes unified card "${heading}": ${platformAuthHeadings.join(", ")}`);
+    }
+    yield* visit(`${projectPath}?sidebarView=menu`);
+    assert.deepEqual((yield* io(sidebarState)).map(slide => slide.label), ["Platform navigation", "Parity laboratory navigation"]);
+    const projectRootLabels = yield* links("Parity laboratory");
+    assert.deepEqual(projectRootLabels.slice(0, 4), ["Overview", "Auth", "Marketplace", "Server"]);
+    yield* visit(`${projectPath}/auth?sidebarView=menu`);
+    assert.deepEqual(yield* links("Auth"), platformAuthLabels, "Project Auth has the exact same 4 submenu items as Platform Auth");
+    const projectAuthHeadings = yield* authCardHeadings();
+    for (const heading of ["Public registration", "Sign-in providers", "Configure OAuth or OpenID Connect", "Sign-in methods", "Passkeys", "Multi-factor authentication", "Signing keys", "Email delivery", "Auth plugins"]) {
+      assert.ok(projectAuthHeadings.includes(heading), `Project Auth includes unified card "${heading}": ${projectAuthHeadings.join(", ")}`);
+    }
+    yield* visit(`${projectPath}/backend?sidebarView=menu`);
+    assert.deepEqual((yield* io(sidebarState)).map(slide => slide.label), ["Platform navigation", "Parity laboratory navigation", "Server navigation"]);
+    assert.deepEqual(yield* links("Server"), platformServerLabels, "Project Server has the exact same 12 submenu items as Platform Server");
+    yield* visit("/settings?sidebarView=menu");
+    const platformSettingsLabels = yield* links("Settings");
+    assert.deepEqual(platformSettingsLabels, ["Overview", "Email", "Appearance"], "Platform Settings exposes Overview, Email, and Appearance");
+    yield* visit(`${projectPath}/settings?sidebarView=menu`);
+    assert.deepEqual(yield* links("Settings"), platformSettingsLabels, "Project Settings has the exact same 3 submenu items as Platform Settings");
+    yield* visit(`${projectPath}/backend?sidebarView=menu`);
+    const back = page.locator("swiper-slide.navigation-panel[aria-hidden=false]").getByRole("button", { name: /^Back to / });
+    yield* io(() => back.click());
+    yield* io(() => page.waitForURL(url => url.pathname === `/zelavis${projectPath}` && url.searchParams.get("sidebar") === "project"));
   }
   yield* io(() => page.setViewportSize({ width: 1440, height: 1000 }));
   // A service page gets the component runtime without asking, both as a trusted frame and as the sandboxed frame an
@@ -348,10 +389,9 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   yield* visit("/projects/ext-lab/ext-page");
   const framed = yield* io(() => page.locator("iframe.service-frame").getAttribute("src"));
   assert.match(framed ?? "", /\/runtime\/page-capabilities\//, "the dashboard frames the extension page at a capability URL");
-  // The sidebar puts an extension's menu in the Extensions slide, never in a trusted one such as Backend.
-  const sidebar = yield* io(() => page.locator("nav, aside, .sidebar").first().innerText());
-  assert.ok(/Extensions\nAgents\nExt Page\s*$/.test(sidebar), `the extension's menu is the Extensions slide's: ${JSON.stringify(sidebar.slice(-120))}`);
-  assert.ok(!/Workloads\n›?\n?Ext Page/.test(sidebar), "and is not beside the Backend items");
+  const projectSidebar = yield* io(sidebarState);
+  assert.deepEqual(projectSidebar.map(slide => slide.label), ["Platform navigation", "Extension laboratory navigation", "Extensions navigation"]);
+  assert.equal(projectSidebar.at(-1).active[0]?.text, "Ext Page");
   assert.equal(yield* io(() => page.locator("iframe.service-frame").getAttribute("sandbox")), "allow-scripts allow-forms", "an extension's page is sandboxed without the dashboard's origin");
   console.log("Project extension page: served through its capability, sandboxed frame ran its own script with the components defined.");
   const anonymous = yield* io(() => fetch(new URL(capability.src, origin)));

@@ -1300,6 +1300,7 @@ test("zelavis keeps the Platform server control plane when optional mounted serv
     ),
     [
       "runtime.config",
+      "runtime.menu",
       "runtime.plugin-operations.list",
       "runtime.services.read",
       "runtime.services.sources",

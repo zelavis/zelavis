@@ -1,8 +1,9 @@
 import { servicePages } from "./service-pages.ts";
 import { object, type Config, type Project } from "./api.ts";
 import { unmounted } from "./mount.ts";
+import type { MenuItem } from "./navigation-menu.ts";
 
-export type PanelItem = { label: string; path: string; branch?: string };
+export type PanelItem = { label: string; path: string; branch?: string; icon?: string };
 export type Panel = { id: string; label: string; path: string; items: PanelItem[] };
 /** The Projects overview selects a Project. Its own navigation is mounted for that route. */
 export function panelsFor(projectId?: string, project?: Project, runtime?: Config, menu?: unknown): Panel[] {
@@ -63,6 +64,7 @@ export function workspacePanels(base: readonly Panel[], values: unknown, project
   const result: Panel[] = [root, ...base.filter(panel => !replaced.includes(panel.id)).map(panel => ({ ...panel, items: [...panel.items] }))];
   const parent = projectId ? { ...base.find(panel => panel.id === "project")!, items: [] as Panel["items"] } : root;
   if (projectId) result.push(parent);
+  const panelIds = new Set(result.map(panel => panel.id));
   const append = (panel: Panel, entries: unknown[], prefix: string) => {
     for (const raw of entries) {
       const entry = object(raw);
@@ -71,11 +73,34 @@ export function workspacePanels(base: readonly Panel[], values: unknown, project
       for (const [key, value] of Object.entries(object(entry.search))) if (typeof value === "string") query.set(key, value);
       const path = entry.path + (query.size ? `?${query}` : "");
       const children = Array.isArray(entry.items) ? entry.items : [];
-      const id = entry.path === "/server" ? "server" : `${prefix}-${entry.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-      const item = { label: entry.title, path, ...(children.length ? { branch: id } : {}) };
-      const existing = panel.items.findIndex(value => value.label === item.label || value.path === item.path && !query.size);
-      if (existing >= 0) { if (!children.length && panel.items[existing].branch) Object.assign(item, { branch: panel.items[existing].branch }); panel.items.splice(existing, 1, item); } else panel.items.push(item);
-      if (children.length) { const child: Panel = { id, label: entry.title, path, items: [] }; const previous = result.findIndex(panel => panel.id === id); if (previous >= 0) result.splice(previous, 1, child); else result.push(child); append(child, children, id); }
+      const existing = panel.items.findIndex(item => item.path === path);
+      const previousBranch = panel.items[existing]?.branch;
+      const explicitRaw = typeof entry.panelId === "string" && /^[a-z][a-z0-9-]*$/.test(entry.panelId) ? entry.panelId : undefined;
+      const explicitId = explicitRaw
+        ? (projectId ? `${prefix}-${explicitRaw}` : explicitRaw)
+        : undefined;
+      const builtIn = !projectId && panel.id === "platform" && (path === "/server" || path === "/settings") ? path.slice(1) : undefined;
+      const stem = `${prefix}-${entry.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+      let branch = previousBranch;
+      if (children.length && !branch) {
+        const preferred = explicitId ?? builtIn ?? stem;
+        branch = preferred;
+        if (projectId || (preferred !== "server" && preferred !== "settings")) {
+          for (let suffix = 2; panelIds.has(branch); suffix++) branch = `${preferred}-${suffix}`;
+        }
+        panelIds.add(branch);
+      }
+      const icon = typeof entry.icon === "string" ? entry.icon : undefined;
+      const item = { label: entry.title, path, ...(branch ? { branch } : {}), ...(icon ? { icon } : {}) };
+      if (existing >= 0) panel.items[existing] = item;
+      else panel.items.push(item);
+      if (children.length && branch) {
+        const child: Panel = { id: branch, label: entry.title, path, items: [] };
+        const previous = result.findIndex(panel => panel.id === branch);
+        if (previous >= 0) result[previous] = child;
+        else result.push(child);
+        append(child, children, branch);
+      }
     }
   };
   append(parent, values, projectId ? "project-menu" : "platform-menu");
@@ -87,14 +112,14 @@ export function workspacePanels(base: readonly Panel[], values: unknown, project
  *
  * A single slot is not enough. The dashboard loads a menu beside each page and leaves an unchanged one alone, so after
  * the Platform's menu replaced a Project's in one slot, coming back found the Project's menu "unchanged", did not set it
- * again, and the sidebar fell back to the basic menu with no Backend, Tenants or Plugin Tables.
+ * again, and the sidebar fell back to the basic menu without the Project's destinations.
  */
 export function createMenuStore() {
-  const menus = new Map<string, unknown>();
+  const menus = new Map<string, MenuItem[]>();
   const key = (projectId?: string) => projectId ?? "";
   return {
-    set(projectId: string | undefined, items: unknown) { menus.set(key(projectId), items); },
-    get(projectId?: string): unknown { return menus.get(key(projectId)); },
+    set(projectId: string | undefined, items: MenuItem[]) { menus.set(key(projectId), items); },
+    get(projectId?: string) { return menus.get(key(projectId)); },
     clear() { menus.clear(); },
   };
 }
@@ -156,4 +181,22 @@ export function trailForLocation(panels: readonly Panel[], url: URL): string[] {
     visit(project, ["project"]);
   }
   return best.ids;
+}
+
+export function trailForNavigation(panels: readonly Panel[], url: URL, declared: readonly string[]): Panel[] {
+  const explicit = url.searchParams.get("sidebar");
+  const inferred = trailForLocation(panels, url);
+  const fallback = inferred.length ? inferred : declared;
+  const trail = resolveTrail(panels, fallback, explicit);
+  if (!explicit || !inferred.length) return trail;
+  const requestedDepth = explicit.split("/").filter(id => id && id !== "projects").length;
+  if (trail.length - 1 < requestedDepth) return resolveTrail(panels, fallback, null);
+  if (trail[1]?.id !== "project" || inferred[0] !== "project") return trail;
+
+  // Saved Project links can name a slide that used to contain this page. Recover its current home.
+  const last = trail.at(-1)!;
+  const current = unmounted(url.pathname);
+  const hasPage = canonicalPath(new URL(last.path, url.origin).pathname) === canonicalPath(current)
+    || activeItemIndex(last.items, { current, search: url.searchParams, trail: [] }) >= 0;
+  return hasPage ? trail : resolveTrail(panels, fallback, null);
 }

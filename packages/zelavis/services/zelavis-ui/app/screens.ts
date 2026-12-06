@@ -4,6 +4,7 @@ import { accountScreen } from "./account-pages.ts";
 import type { ApiError, Config, Project } from "./api.ts";
 import { empty } from "./dom.ts";
 import { assistantScreen } from "./assistant-pages.ts";
+import { authOverviewScreen } from "./auth-management-pages.ts";
 import { logoutScreen, setupScreen } from "./auth-pages.ts";
 import { publicAuthScreen, publicAuthPaths } from "./auth-public.ts";
 import { API_PREFIX, ROOT, resolveReturnTo } from "./mount.ts";
@@ -15,7 +16,7 @@ import { handlesProjectPath, projectPagesScreen } from "./project-pages.ts";
 import { projectsOverviewScreen } from "./projects-pages.ts";
 import { servicePageScreen } from "./service-pages.ts";
 import { logsScreen, terminalScreen } from "./server-pages.ts";
-import { servicesScreen, settingsScreen } from "./settings-pages.ts";
+import { agentsScreen, servicesScreen, settingsScreen } from "./settings-pages.ts";
 
 export interface ScreenContext {
   config: Config;
@@ -32,6 +33,7 @@ export interface ScreenContext {
 }
 export const loadScreen = Effect.fn("new-ui.loadScreen")(function*(context: ScreenContext) {
   if (context.path === "/assistant") return yield* assistantScreen(context);
+  if (context.path === "/auth") return yield* authOverviewScreen(context);
   if (publicAuthPaths.some(path => path === context.path)) return yield* publicAuthScreen({
     api: context.config.api.basePath, prefix: API_PREFIX, path: context.path, mount: ROOT,
     destination: resolveReturnTo(context.url.searchParams.get("returnTo"), context.url.origin),
@@ -48,6 +50,7 @@ export const loadScreen = Effect.fn("new-ui.loadScreen")(function*(context: Scre
   if (context.path === "/" || context.path === "/projects") return yield* projectsOverviewScreen(context);
   if (context.path.startsWith("/settings")) return yield* settingsScreen(context);
   if (context.path === "/services") return yield* servicesScreen(context);
+  if (context.path === "/agents") return agentsScreen();
   if (context.path === "/marketplace") return yield* platformMarketplace(context, "platform");
   if (context.projectId && /^\/projects\/[^/]+\/marketplace\/?$/.test(context.path)) {
     const entered = yield* projectContext(context);
