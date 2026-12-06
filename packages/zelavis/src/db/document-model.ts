@@ -608,6 +608,8 @@ export interface FindDocumentsInput {
   readonly orderBy?: ReadonlyArray<DocumentSort>;
   readonly limit?: number;
   readonly offset?: number;
+  /** Optional pushed-down field paths to project from `document.data` inside the DB read layer. */
+  readonly select?: ReadonlyArray<string>;
 }
 
 /**
@@ -913,6 +915,7 @@ export interface DocumentsApi {
   readonly findById: (input: {
     readonly collection: string;
     readonly id: string;
+    readonly select?: ReadonlyArray<string>;
   }) => Effect.Effect<Document | undefined>;
   /**
    * Every matching document, ordered and sliced as asked.

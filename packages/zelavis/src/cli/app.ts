@@ -5,7 +5,7 @@ import { createZelavisClient, type ZelavisClient } from "../sdk/fetch.js";
 import { withAuthSessionFile } from "./auth-session-file.js";
 
 export const appUsage =
-  "zelavis app <capabilities|openapi|collections|workloads|collection|function|job|entity|schedule> [args...] [--project ID] [--tenant ID] [--data JSON] [--url URL] [--token TOKEN] [--session-file FILE] [--json]";
+  "zelavis app <capabilities|openapi|graphql|graphql-schema|soap|wsdl|collections|workloads|collection|function|job|entity|schedule> [args...] [--project ID] [--tenant ID] [--data JSON] [--url URL] [--token TOKEN] [--session-file FILE] [--json]";
 
 export const typesUsage =
   "zelavis types [--project ID] [--tenant ID] [--out FILE] [--url URL] [--token TOKEN] [--session-file FILE] [--json]";
@@ -164,6 +164,54 @@ export function runAppCommand(args: readonly string[]): Promise<void> {
               if (subcommand === "openapi") {
                 const doc = yield* integrationValue(app.openApi());
                 console.log(JSON.stringify(doc, null, 2));
+                return;
+              }
+              if (subcommand === "graphql-schema") {
+                const schema = yield* integrationValue(app.graphqlSchema());
+                if (flags.jsonOutput) {
+                  console.log(JSON.stringify(schema, null, 2));
+                } else {
+                  process.stdout.write(schema.sdl);
+                }
+                return;
+              }
+              if (subcommand === "graphql") {
+                const queryStr = flags.positional[1];
+                if (!queryStr) {
+                  throw new Error(`app graphql requires a GraphQL query string. ${appUsage}`);
+                }
+                const res = yield* integrationValue(
+                  app.graphql(
+                    queryStr,
+                    Object.keys(payload).length > 0 ? payload : undefined,
+                    flags.positional[2],
+                  ),
+                );
+                console.log(JSON.stringify(res, null, 2));
+                if (res.errors && res.errors.length > 0) {
+                  process.exitCode = 1;
+                }
+                return;
+              }
+              if (subcommand === "wsdl") {
+                const wsdlDoc = yield* integrationValue(app.wsdl());
+                if (flags.jsonOutput) {
+                  console.log(JSON.stringify(wsdlDoc, null, 2));
+                } else {
+                  process.stdout.write(wsdlDoc.wsdl);
+                }
+                return;
+              }
+              if (subcommand === "soap") {
+                const operation = flags.positional[1];
+                if (!operation) {
+                  throw new Error(`app soap requires a SOAP operation name. ${appUsage}`);
+                }
+                const res = yield* integrationValue(app.soap(operation, payload));
+                console.log(JSON.stringify({ status: res.status, version: res.version, result: res.result, fault: res.fault }, null, 2));
+                if (res.fault) {
+                  process.exitCode = 1;
+                }
                 return;
               }
               if (subcommand === "collections") {

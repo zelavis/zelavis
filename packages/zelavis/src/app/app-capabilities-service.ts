@@ -4,18 +4,27 @@ import {
   buildCapabilityGraph,
   computeCapabilityGraphRevision,
   createInterfaceLensRegistry,
+  executeGraphQL,
+  executeSoapRequest,
+  formatSoapFaultEnvelope,
+  graphqlInterfaceLens,
   isCapabilityVisibleInLens,
   mcpInterfaceLens,
+  normalizeLensSelectFields,
   openapiInterfaceLens,
+  projectCapabilityToMcpTool,
+  soapInterfaceLens,
   typescriptInterfaceLens,
   type ZelavisCapabilityDescriptor,
   type ZelavisCapabilityGraph,
   type ZelavisCapabilityProducer,
   type ZelavisInterfaceLens,
   type ZelavisInterfaceLensId,
+  type ZelavisLensExecutionPlan,
+  type ZelavisLensExecutionResult,
 } from "../core/capabilities/index.js";
 import { createToolListSubscriptions } from "../core/mcp/subscriptions.js";
-import { createZelavisMcpHttpHandler, type ZelavisMcpHttpHandler } from "../core/mcp/index.js";
+import { buildMcpToolRequest, createZelavisMcpHttpHandler, type ZelavisMcpHttpHandler } from "../core/mcp/index.js";
 import type {
   ZelavisEndpointGroup,
   ZelavisPrincipal,
@@ -24,7 +33,7 @@ import type {
   ZelavisServerExecutionContext,
 } from "../core/runtime/contracts.js";
 import { principalHasPermission } from "../core/runtime/request-dispatcher.js";
-import { integration, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
+import { evaluate, integration, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
 import {
   CollectionCapabilityExecutionError,
   compileCollectionSchemaCapabilities,
@@ -74,6 +83,15 @@ export interface AppCapabilityBuildContext {
 
 export interface AppCapabilitiesController {
   graphForTenant(tenantId: string): Promise<ZelavisCapabilityGraph>;
+  executePlan(
+    plan: ZelavisLensExecutionPlan,
+    context?: {
+      readonly principal?: ZelavisPrincipal;
+      readonly platform?: ZelavisServerExecutionContext["platform"];
+      readonly request?: Request;
+      readonly baseOrigin?: string;
+    },
+  ): Promise<ZelavisLensExecutionResult>;
   close(): Promise<void>;
 }
 
@@ -239,6 +257,8 @@ export function createAppCapabilitiesEndpointGroup(
   // Older MCP clients need the same Effect handler through their handshake.
   const subscribeTools = createToolListSubscriptions();
   const mcpInvocations = new WeakSet<Request>();
+  const graphqlInvocations = new WeakSet<Request>();
+  const soapInvocations = new WeakSet<Request>();
   const handlers = new Map<string, { handler: ZelavisMcpHttpHandler; requests: number }>();
   const maxCatalogues = 64;
   const acquireMcpCatalogue = (tenantId: string, graph: ZelavisCapabilityGraph) =>
@@ -280,8 +300,238 @@ export function createAppCapabilitiesEndpointGroup(
       return catalogue;
     });
 
+  const executeLensPlan: AppCapabilitiesController["executePlan"] = (plan, caller) =>
+    present(
+      Effect.gen(function* () {
+        const { capability, lens, args, projection } = plan;
+        const principal = caller?.principal;
+        const normalizedFields = normalizeLensSelectFields(projection?.fields);
+        const outputFormat = projection?.format === "row" ? ("row" as const) : ("document" as const);
+        const tenantId = resolveAppTenantId(plan.tenantId, principal);
+
+        if (capability.origin.kind === "collection") {
+          if (!options.database) {
+            throw new AppCapabilityHttpError(503, "Project database is unavailable.");
+          }
+          const collection = capability.origin.collection;
+          if (!collection || isReservedCollectionName(collection)) {
+            throw new AppCapabilityHttpError(404, `Collection "${collection}" not found.`);
+          }
+          const tenant = options.database.forTenant(tenantId);
+          const activeSchema = yield* integration(() => tenant.schemas.getActive(collection));
+          if (!activeSchema) {
+            throw new AppCapabilityHttpError(
+              404,
+              `Collection "${collection}" has no active schema in Tenant "${tenantId}".`,
+            );
+          }
+          const action = capability.action as Parameters<typeof executeCollectionCapability>[0]["action"];
+          const compiled = compileCollectionSchemaCapabilities(activeSchema, { appApiPrefix });
+          const liveCap = compiled.capabilities.find((c) => c.action === action);
+          if (!liveCap) {
+            throw new AppCapabilityHttpError(
+              404,
+              `Capability "${String(action)}" is not active on collection "${collection}".`,
+            );
+          }
+          authorizeAppCapability(liveCap, principal, lens);
+          if (action === "related" && args.direction !== "inbound") {
+            const edge = deriveDeclarations(activeSchema.version, activeSchema.fields).edges.find(
+              (item) => item.name === args.edge,
+            );
+            if (edge && edge.collection !== collection) {
+              const target = yield* integration(() => tenant.schemas.getActive(edge.collection));
+              const read = target && compileCollectionSchemaCapabilities(target, { appApiPrefix })
+                .capabilities.find((candidate) => candidate.action === "get");
+              if (!read || isReservedCollectionName(edge.collection) || !canUseCapability(read, principal)) {
+                throw new AppCapabilityHttpError(403, "Related collection is unavailable to this caller.");
+              }
+            }
+          }
+
+          const queryParams = new URLSearchParams();
+          for (const qKey of Object.keys(liveCap.input.queryParams)) {
+            const val = args[qKey];
+            if (val !== undefined && val !== null) {
+              queryParams.set(qKey, Array.isArray(val) ? val.join(",") : String(val));
+            }
+          }
+          if (args.select !== undefined && !queryParams.has("select")) {
+            queryParams.set("select", Array.isArray(args.select) ? args.select.join(",") : String(args.select));
+          }
+          if (typeof args.format === "string" && !queryParams.has("format")) {
+            queryParams.set("format", args.format);
+          }
+          const docId = typeof args.id === "string" ? args.id : undefined;
+          const bodyPayload = isRecord(args.body) ? args.body : args;
+          const execRes = yield* integration(() =>
+            executeCollectionCapability({
+              tenant,
+              schema: activeSchema,
+              action,
+              id: docId,
+              query: queryParams,
+              body: bodyPayload,
+              ...(projection ? { projection } : {}),
+            }),
+          );
+          return {
+            status: execRes.status,
+            body: execRes.body,
+            meta: {
+              path: "direct-db" as const,
+              dataLens: capability.origin.dataLens,
+              pushedProjection: Boolean(normalizedFields && normalizedFields.length > 0),
+              ...(normalizedFields ? { pushedFields: normalizedFields } : {}),
+              format: outputFormat,
+            },
+          };
+        }
+
+        if (capability.origin.kind === "workload") {
+          if (!options.workloadsStore) {
+            throw new AppCapabilityHttpError(503, "Project workloads store is unavailable.");
+          }
+          const workloadType = capability.origin.workloadType;
+          const name = capability.origin.workloadName;
+          const messageTag = capability.origin.messageTag;
+          const list = yield* integration(() =>
+            Promise.resolve(
+              options.workloadsStore!.list({
+                ...(options.projectId ? { projectId: options.projectId } : {}),
+                type: workloadType,
+              }),
+            ),
+          );
+          const workload = list.find(
+            (w) => w.enabled && w.name === name && (w.type !== "schedule" || w.tenant === tenantId),
+          );
+          if (!workload) {
+            throw new AppCapabilityHttpError(404, `${workloadType} workload "${name}" not found.`);
+          }
+          const compiled = yield* integration(() =>
+            compileWorkloadCapabilities(workload, { appApiPrefix }),
+          );
+          const execAction: Parameters<typeof executeWorkloadCapability>[0]["action"] =
+            workloadType === "function"
+              ? "invokeFunction"
+              : workloadType === "job"
+                ? "enqueueJob"
+                : workloadType === "schedule"
+                  ? "triggerSchedule"
+                  : capability.action === "state"
+                    ? "entityState"
+                    : "entitySend";
+          const liveCap = compiled.capabilities.find(
+            (candidate) =>
+              workloadType !== "entity" ||
+              (candidate.origin.kind === "workload" &&
+                candidate.origin.messageTag === messageTag &&
+                candidate.action === (execAction === "entitySend" ? "send" : "state")),
+          );
+          if (!liveCap) {
+            throw new AppCapabilityHttpError(404, "Workload capability is unavailable.");
+          }
+          authorizeAppCapability(liveCap, principal, lens);
+          const entityId = typeof args.entityId === "string"
+            ? args.entityId
+            : typeof args.id === "string"
+              ? args.id
+              : undefined;
+          const bodyPayload = isRecord(args.body) ? args.body : args;
+          const baseOrigin = caller?.baseOrigin ?? "http://localhost";
+          const syntheticReq = caller?.request
+            ? new Request(caller.request.url, {
+                method: "POST",
+                headers: caller.request.headers,
+              })
+            : new Request(`${baseOrigin}${capability.http.path}`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+              });
+          const execRes = yield* integration(() =>
+            executeWorkloadCapability({
+              store: options.workloadsStore!,
+              database: options.database,
+              tenant: options.database ? options.database.forTenant(tenantId) : undefined,
+              tenantId,
+              workload,
+              action: execAction,
+              entityId,
+              messageTag,
+              request: syntheticReq,
+              body: bodyPayload,
+            }),
+          );
+          return {
+            status: execRes.status,
+            body: execRes.body,
+            meta: {
+              path: "direct-workload" as const,
+              pushedProjection: false,
+              format: outputFormat,
+            },
+          };
+        }
+
+        // Route / extension capability fallback via runtime dispatch
+        const dispatch = options.getRuntimeDispatch?.();
+        if (!dispatch) {
+          return {
+            status: 503,
+            body: { error: "App runtime is unavailable." },
+            meta: { path: "http-fallback" as const, pushedProjection: false, format: outputFormat },
+          };
+        }
+        const toolDef = projectCapabilityToMcpTool(capability);
+        const toolReq = buildMcpToolRequest(toolDef, args, {
+          baseOrigin: caller?.baseOrigin ?? "http://localhost",
+          callerHeaders: caller?.request?.headers,
+        });
+        const url = new URL(toolReq.url);
+        url.searchParams.set("tenantId", tenantId);
+        const invocation = new Request(url, toolReq);
+        if (lens === "graphql") graphqlInvocations.add(invocation);
+        else if (lens === "soap") soapInvocations.add(invocation);
+        else if (lens === "mcp") mcpInvocations.add(invocation);
+        const response = yield* integration(() =>
+          dispatch(invocation, { principal, platform: caller?.platform }),
+        );
+        const text = yield* integration(() => response.text());
+        let parsed: unknown = text;
+        if (text.trim().length > 0) {
+          const attempt = yield* Effect.result(evaluate((): unknown => JSON.parse(text)));
+          if (attempt._tag === "Success") parsed = attempt.success;
+        }
+        return {
+          status: response.status,
+          body: parsed,
+          meta: { path: "http-fallback" as const, pushedProjection: false, format: outputFormat },
+        };
+      }).pipe(
+        Effect.catchCause((cause) => {
+          const mapped = mapAppError(Cause.squash(cause));
+          return Effect.succeed({
+            status: mapped.status ?? 500,
+            body: mapped.body,
+            meta: {
+              path:
+                plan.capability.origin.kind === "collection"
+                  ? ("direct-db" as const)
+                  : plan.capability.origin.kind === "workload"
+                    ? ("direct-workload" as const)
+                    : ("http-fallback" as const),
+              pushedProjection: false,
+              format: plan.projection?.format === "row" ? ("row" as const) : ("document" as const),
+            },
+          });
+        }),
+      ),
+    );
+
   const controller: AppCapabilitiesController = {
     graphForTenant,
+    executePlan: executeLensPlan,
     close: () => present(Effect.gen(function* () {
       const stale = [...handlers.values()];
       handlers.clear();
@@ -340,7 +590,13 @@ export function createAppCapabilitiesEndpointGroup(
               `Capability "${action}" is not active on collection "${collection}".`,
             );
           }
-          const interfaceLens = mcpInvocations.has(ctx.request) ? "mcp" : lens;
+          const interfaceLens = mcpInvocations.has(ctx.request)
+            ? "mcp"
+            : graphqlInvocations.has(ctx.request)
+              ? "graphql"
+              : soapInvocations.has(ctx.request)
+                ? "soap"
+                : lens;
           authorizeAppCapability(cap, ctx.principal, interfaceLens);
           if (action === "related" && isRecord(ctx.body) && ctx.body.direction !== "inbound") {
             const edge = deriveDeclarations(activeSchema.version, activeSchema.fields).edges.find((item) => item.name === (ctx.body as { edge?: unknown }).edge);
@@ -400,7 +656,14 @@ export function createAppCapabilitiesEndpointGroup(
               candidate.action === (execAction === "entitySend" ? "send" : "state")),
           );
           if (!cap) throw new AppCapabilityHttpError(404, "Workload capability is unavailable.");
-          authorizeAppCapability(cap, ctx.principal, mcpInvocations.has(ctx.request) ? "mcp" : lens);
+          const workloadLens = mcpInvocations.has(ctx.request)
+            ? "mcp"
+            : graphqlInvocations.has(ctx.request)
+              ? "graphql"
+              : soapInvocations.has(ctx.request)
+                ? "soap"
+                : lens;
+          authorizeAppCapability(cap, ctx.principal, workloadLens);
           return yield* integration(() =>
             executeWorkloadCapability({
               store: options.workloadsStore!,
@@ -535,6 +798,325 @@ export function createAppCapabilitiesEndpointGroup(
                     etag: `"${generated.revision}"`,
                   },
                   body: generated.source,
+                };
+              }),
+            ),
+        },
+        {
+          id: "app.capabilities.graphql.schema",
+          method: "GET",
+          path: "/graphql/schema.graphql",
+          spec: {
+            operationId: "getAppGraphQLSchema",
+            summary: "Read this App's projected GraphQL SDL schema",
+            description: "Projects active collections, ReferenceField relation edges, Data-Lens queries, and workloads into GraphQL SDL.",
+            tags: ["app", "graphql"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+              format: { type: "string", enum: ["sdl", "json"], description: "Return raw SDL text (`sdl`) or `{ revision, sdl }` JSON (`json`)." },
+            },
+            responses: { 200: { description: "GraphQL SDL schema" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const projection = graphqlInterfaceLens.project(visibleGraph);
+                if (ctx.query.get("format") === "json") {
+                  return {
+                    status: 200,
+                    headers: {
+                      "content-type": "application/json",
+                      "cache-control": "no-store",
+                      etag: `"${projection.revision}"`,
+                    },
+                    body: { revision: projection.revision, sdl: projection.sdl },
+                  };
+                }
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "text/plain; charset=utf-8",
+                    "cache-control": "no-store",
+                    etag: `"${projection.revision}"`,
+                  },
+                  body: projection.sdl,
+                };
+              }),
+            ),
+        },
+        {
+          id: "app.capabilities.graphql.execute",
+          method: "POST",
+          path: "/graphql",
+          spec: {
+            operationId: "executeAppGraphQL",
+            summary: "Execute a GraphQL query or mutation against this App's Capability Graph",
+            description: "Supports queries, mutations, variables, fragments, aliases, directives, introspection (`__schema`/`__type`), and batched `ReferenceField` relation loading under the caller's Tenant and permissions.",
+            tags: ["app", "graphql"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            requestBody: {
+              required: true,
+              schema: {
+                type: "object",
+                required: ["query"],
+                properties: {
+                  query: { type: "string" },
+                  variables: { type: "object", additionalProperties: true },
+                  operationName: { type: "string" },
+                },
+              },
+            },
+            responses: { 200: { description: "GraphQL execution result `{ data, errors? }`" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const origin = ctx.request.headers.get("origin");
+                if (
+                  origin !== null &&
+                  origin !== new URL(ctx.request.url).origin &&
+                  !options.allowedMcpOrigins?.includes(origin)
+                ) {
+                  return { status: 403, body: { errors: [{ message: "Cross-origin GraphQL request refused." }] } };
+                }
+                const rawBody = ctx.body;
+                if (!isRecord(rawBody) || typeof rawBody.query !== "string" || !rawBody.query.trim()) {
+                  return {
+                    status: 400,
+                    body: { errors: [{ message: "GraphQL request body must include a non-empty `query` string." }] },
+                  };
+                }
+                const gqlQuery = rawBody.query;
+                const gqlVariables = isRecord(rawBody.variables) ? rawBody.variables : undefined;
+                const gqlOperationName = typeof rawBody.operationName === "string" ? rawBody.operationName : undefined;
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const projection = graphqlInterfaceLens.project(visibleGraph);
+                const baseOrigin = new URL(ctx.request.url).origin;
+                const tenant = options.database ? options.database.forTenant(tenantId) : undefined;
+
+                const result = yield* integration(() =>
+                  executeGraphQL({
+                    projection,
+                    query: gqlQuery,
+                    variables: gqlVariables,
+                    operationName: gqlOperationName,
+                    invokeCapability: (cap, args, pushedProjection) =>
+                      executeLensPlan(
+                        {
+                          capability: cap,
+                          lens: "graphql",
+                          tenantId,
+                          args,
+                          ...(pushedProjection ? { projection: pushedProjection } : {}),
+                        },
+                        {
+                          principal: ctx.principal,
+                          platform: ctx.platform,
+                          request: ctx.request,
+                          baseOrigin,
+                        },
+                      ),
+                    resolveRelatedDocuments: tenant
+                      ? (targetCollection, ids, targetSelect) =>
+                          present(
+                            Effect.gen(function* () {
+                              const out = new Map<string, Record<string, unknown>>();
+                              if (isReservedCollectionName(targetCollection) || ids.length === 0) return out;
+                              // Verify the caller can read the target collection on the GraphQL lens!
+                              const readCap = visibleGraph.capabilities.find(
+                                (c) =>
+                                  c.origin.kind === "collection" &&
+                                  c.origin.collection === targetCollection &&
+                                  c.action === "get" &&
+                                  isCapabilityVisibleInLens(c, "graphql") &&
+                                  canUseCapability(c, ctx.principal),
+                              );
+                              if (!readCap) return out;
+                              const loaded = yield* Effect.forEach(
+                                ids,
+                                (id) =>
+                                  integration(() =>
+                                    tenant.documents.findById({
+                                      collection: targetCollection,
+                                      id,
+                                      ...(targetSelect && targetSelect.length > 0 ? { select: targetSelect } : {}),
+                                    }),
+                                  ).pipe(
+                                    Effect.map((doc) => [id, doc] as const),
+                                  ),
+                                { concurrency: 4 },
+                              );
+                              for (const [id, doc] of loaded) {
+                                if (doc) out.set(id, doc as unknown as Record<string, unknown>);
+                              }
+                              return out;
+                            }),
+                          )
+                      : undefined,
+                  }),
+                );
+
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "application/json",
+                    "cache-control": "no-store",
+                  },
+                  body: result,
+                };
+              }),
+            ),
+        },
+        ...(["/soap/wsdl", "/soap"] as const).map((wsdlPath) => ({
+          id: wsdlPath === "/soap/wsdl" ? "app.capabilities.soap.wsdl" : "app.capabilities.soap.wsdlQuery",
+          method: "GET" as const,
+          path: wsdlPath,
+          spec: {
+            operationId: wsdlPath === "/soap/wsdl" ? "getAppSoapWsdl" : "getAppSoapWsdlQuery",
+            summary: "Read this App's live WSDL 1.1 / XSD 1.0 contract",
+            description: "Projects all caller-visible collections, Data Lenses, and workloads into a WS-I document/literal wrapped WSDL 1.1 document.",
+            tags: ["app", "soap"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string" as const, description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            responses: { 200: { description: "WSDL 1.1 XML document" } },
+          },
+          handler: (ctx: ZelavisRouteContext<AppCapabilitiesController>) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const reqUrl = new URL(ctx.request.url);
+                const soapEndpointUrl = `${reqUrl.origin}${reqUrl.pathname.replace(/\/wsdl$/, "")}`;
+                const projection = soapInterfaceLens.project(visibleGraph, {
+                  endpointUrl: soapEndpointUrl,
+                });
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "application/wsdl+xml; charset=utf-8",
+                    "x-zelavis-capability-revision": projection.revision,
+                    "cache-control": "no-store",
+                  },
+                  body: projection.wsdl,
+                };
+              }),
+            ),
+        })),
+        {
+          id: "app.capabilities.soap.execute",
+          rawRequestBody: true,
+          method: "POST",
+          path: "/soap",
+          spec: {
+            operationId: "executeAppSoap",
+            summary: "Execute a SOAP 1.1 or SOAP 1.2 XML operation against this App's Capability Graph",
+            description: "Accepts SOAP 1.1 (`text/xml`) and SOAP 1.2 (`application/soap+xml`) envelopes with strict XML bounds and XXE protection under the caller's Tenant and permissions.",
+            tags: ["app", "soap"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            responses: { 200: { description: "SOAP 1.1 or 1.2 XML response envelope" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const contentType = ctx.request.headers.get("content-type");
+                const isSoap12 = contentType?.toLowerCase().includes("application/soap+xml") ?? false;
+                const soapVersion = isSoap12 ? "1.2" : "1.1";
+                const soapContentType = isSoap12 ? "application/soap+xml; charset=utf-8" : "text/xml; charset=utf-8";
+                const origin = ctx.request.headers.get("origin");
+                if (
+                  origin !== null &&
+                  origin !== new URL(ctx.request.url).origin &&
+                  !options.allowedMcpOrigins?.includes(origin)
+                ) {
+                  return {
+                    status: 403,
+                    headers: {
+                      "content-type": soapContentType,
+                      "cache-control": "no-store",
+                    },
+                    body: formatSoapFaultEnvelope(soapVersion, {
+                      code: "Client",
+                      message: "Cross-origin SOAP request refused.",
+                      status: 403,
+                    }),
+                  };
+                }
+                const xmlBody = yield* integration(() => ctx.request.text());
+                const tenantAttempt = yield* Effect.result(
+                  evaluate(() => resolveAppTenantId(readRequestedTenant(ctx), ctx.principal)),
+                );
+                if (tenantAttempt._tag === "Failure") {
+                  const mapped = mapAppError(tenantAttempt.failure);
+                  const mappedStatus = mapped.status ?? 500;
+                  const errMsg = isRecord(mapped.body) && typeof mapped.body.error === "string"
+                    ? mapped.body.error
+                    : "Tenant access denied.";
+                  return {
+                    status: mappedStatus,
+                    headers: {
+                      "content-type": soapContentType,
+                      "cache-control": "no-store",
+                    },
+                    body: formatSoapFaultEnvelope(soapVersion, {
+                      code: mappedStatus >= 500 ? "Server" : "Client",
+                      message: errMsg,
+                      status: mappedStatus,
+                    }),
+                  };
+                }
+                const tenantId = tenantAttempt.success;
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const reqUrl = new URL(ctx.request.url);
+                const baseOrigin = reqUrl.origin;
+                const projection = soapInterfaceLens.project(visibleGraph, {
+                  endpointUrl: `${baseOrigin}${reqUrl.pathname}`,
+                });
+                const result = yield* integration(() =>
+                  executeSoapRequest({
+                    projection,
+                    xmlBody,
+                    soapActionHeader: ctx.request.headers.get("soapaction"),
+                    contentTypeHeader: contentType,
+                    invokeCapability: (cap, args) =>
+                      executeLensPlan(
+                        {
+                          capability: cap,
+                          lens: "soap",
+                          tenantId,
+                          args,
+                        },
+                        {
+                          principal: ctx.principal,
+                          platform: ctx.platform,
+                          request: ctx.request,
+                          baseOrigin,
+                        },
+                      ),
+                  }),
+                );
+                return {
+                  status: result.status,
+                  headers: {
+                    "content-type": result.contentType,
+                    "cache-control": "no-store",
+                  },
+                  body: result.xml,
                 };
               }),
             ),

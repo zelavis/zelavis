@@ -1,12 +1,17 @@
 import { isFiniteNumber, isRecord } from "../core/json-validation.js";
 import * as Effect from "effect/Effect";
 import {
+  applyLensOutputFormat,
   combineCapabilityInputSchema,
+  normalizeLensSelectFields,
+  parseSelectQueryParam,
   type ZelavisCapabilityDescriptor,
   type ZelavisCapabilityProducer,
   type ZelavisCapabilityProducerOutput,
   type ZelavisCollectionLensSummary,
   type ZelavisInterfaceExposurePolicy,
+  type ZelavisLensOutputFormat,
+  type ZelavisLensProjection,
   type ZelavisResourceDescriptor,
 } from "../core/capabilities/index.js";
 import type { ZelavisAccessRequirement } from "../core/runtime/contracts.js";
@@ -400,6 +405,8 @@ export function compileCollectionSchemaCapabilities(
     offset: { type: "integer" as const, description: "Number of matching documents to skip." },
     orderBy: { type: "string" as const, description: "Optional field path to sort by." },
     direction: { type: "string" as const, enum: ["asc", "desc"], description: "Sort direction." },
+    select: { type: "string" as const, description: "Optional comma-separated `data` field paths to project inside `zelavis/db`." },
+    format: { type: "string" as const, enum: ["document", "row"], description: "Output Lens shape: nested `document` (default) or flat tabular `row`." },
   };
   capabilities.push({
     id: `collections.${collection}.list`,
@@ -458,6 +465,16 @@ export function compileCollectionSchemaCapabilities(
       },
       limit: { type: "integer", default: 50 },
       offset: { type: "integer" },
+      select: {
+        type: "array",
+        items: { type: "string" },
+        description: "Optional `data` field paths to project inside `zelavis/db`.",
+      },
+      format: {
+        type: "string",
+        enum: ["document", "row"],
+        description: "Output Lens shape: nested `document` (default) or flat tabular `row`.",
+      },
     },
     additionalProperties: false,
   };
@@ -1117,6 +1134,8 @@ export function executeCollectionCapability(input: {
   readonly id?: string;
   readonly query: URLSearchParams;
   readonly body: unknown;
+  /** Optional pushed-down Lens projection (`fields` and `format: "document" | "row"`). */
+  readonly projection?: ZelavisLensProjection;
 }): Promise<{ readonly status: number; readonly body: unknown }> {
   return present(
     Effect.gen(function* () {
@@ -1127,6 +1146,18 @@ export function executeCollectionCapability(input: {
           ? (input.body as Record<string, unknown>)
           : {};
       const declarations = deriveDeclarations(schema.version, schema.fields);
+      const bodySelect = Array.isArray(bodyObj.select)
+        ? bodyObj.select.filter((item): item is string => typeof item === "string")
+        : undefined;
+      const selectFields = normalizeLensSelectFields(
+        input.projection?.fields ?? bodySelect ?? parseSelectQueryParam(input.query.get("select")),
+      );
+      const rawFormat = input.projection?.format ?? bodyObj.format ?? input.query.get("format");
+      const outputFormat: ZelavisLensOutputFormat = rawFormat === "row" ? "row" : "document";
+      const finish = (status: number, body: unknown) => ({
+        status,
+        body: applyLensOutputFormat(body, outputFormat),
+      });
 
       if (action === "list") {
         const rawLimit = input.query.get("limit");
@@ -1141,9 +1172,10 @@ export function executeCollectionCapability(input: {
             limit,
             ...(offset !== undefined ? { offset } : {}),
             ...(orderByField ? { orderBy: [{ path: orderByField, direction }] } : {}),
+            ...(selectFields ? { select: selectFields } : {}),
           }),
         );
-        return { status: 200, body: { documents } };
+        return finish(200, { documents });
       }
 
       if (action === "query") {
@@ -1160,20 +1192,27 @@ export function executeCollectionCapability(input: {
             ...(orderBy ? { orderBy } : {}),
             limit,
             ...(offset !== undefined ? { offset } : {}),
+            ...(selectFields ? { select: selectFields } : {}),
           }),
         );
-        return { status: 200, body: { documents } };
+        return finish(200, { documents });
       }
 
       if (action === "get") {
         if (!input.id) {
           throw new CollectionCapabilityExecutionError(400, "Document ID is required.");
         }
-        const doc = yield* integration(() => tenant.documents.findById({ collection, id: input.id! }));
+        const doc = yield* integration(() =>
+          tenant.documents.findById({
+            collection,
+            id: input.id!,
+            ...(selectFields ? { select: selectFields } : {}),
+          }),
+        );
         if (!doc) {
           throw new CollectionCapabilityExecutionError(404, `Document "${input.id}" not found in "${collection}".`);
         }
-        return { status: 200, body: doc };
+        return finish(200, doc);
       }
 
       if (action === "create") {
@@ -1284,9 +1323,10 @@ export function executeCollectionCapability(input: {
             ...(typeof bodyObj.prefix === "boolean" ? { prefix: bodyObj.prefix } : {}),
             ...(typeof bodyObj.highlight === "boolean" ? { highlight: bodyObj.highlight } : {}),
             limit,
+            ...(selectFields ? { select: selectFields } : {}),
           }),
         );
-        return { status: 200, body: { documents } };
+        return finish(200, { documents });
       }
 
       if (action === "aggregate") {
@@ -1353,9 +1393,10 @@ export function executeCollectionCapability(input: {
               direction,
             },
             limit,
+            ...(selectFields ? { select: selectFields } : {}),
           }),
         );
-        return { status: 200, body: { documents } };
+        return finish(200, { documents });
       }
 
       if (action === "spatial") {
@@ -1391,9 +1432,10 @@ export function executeCollectionCapability(input: {
             collection,
             geometry: geometryFilter,
             limit,
+            ...(selectFields ? { select: selectFields } : {}),
           }),
         );
-        return { status: 200, body: { documents } };
+        return finish(200, { documents });
       }
 
       // action === "similar"
@@ -1424,9 +1466,10 @@ export function executeCollectionCapability(input: {
           },
           ...(search ? { search } : {}),
           limit: k,
+          ...(selectFields ? { select: selectFields } : {}),
         }),
       );
-      return { status: 200, body: { documents } };
+      return finish(200, { documents });
     }),
   );
 }

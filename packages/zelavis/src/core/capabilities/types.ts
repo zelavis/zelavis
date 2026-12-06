@@ -34,6 +34,8 @@ export type ZelavisInterfaceLensId =
   | "cli"
   | "mcp"
   | "typescript"
+  | "graphql"
+  | "soap"
   | (string & {});
 
 export interface ZelavisInterfaceExposurePolicy {

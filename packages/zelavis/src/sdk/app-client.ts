@@ -5,6 +5,14 @@ import type {
   ZelavisAppCapabilityManifest,
   ZelavisGeneratedAppTypes,
 } from "../core/capabilities/types.js";
+import type { GraphQLExecutionResult } from "../core/capabilities/graphql.js";
+import {
+  buildSoapRequestEnvelope,
+  DEFAULT_SOAP_TARGET_NAMESPACE,
+  parseSoapResponseEnvelope,
+  type SoapFaultDetail,
+  type SoapProtocolVersion,
+} from "../core/capabilities/soap.js";
 import { integrationValue, present } from "../core/runtime/effect-boundary.js";
 import type {
   ZelavisClientRequestOptions,
@@ -24,15 +32,27 @@ export interface ZelavisDynamicCollectionClient<TRecord = Record<string, unknown
     readonly offset?: number;
     readonly orderBy?: string;
     readonly direction?: "asc" | "desc";
-  }): Promise<{ readonly documents: readonly Record<string, unknown>[] }>;
+    readonly select?: readonly string[];
+    readonly format?: "document" | "row";
+  }): Promise<{ readonly documents?: readonly Record<string, unknown>[]; readonly rows?: readonly Record<string, unknown>[] }>;
   query(input?: {
     readonly equals?: Partial<TRecord>;
     readonly where?: readonly Record<string, unknown>[];
     readonly orderBy?: readonly { readonly path: string; readonly direction?: "asc" | "desc" }[];
     readonly limit?: number;
     readonly offset?: number;
-  }): Promise<{ readonly documents: readonly Record<string, unknown>[] }>;
-  get(idOrInput: string | { readonly id: string }): Promise<Record<string, unknown>>;
+    readonly select?: readonly string[];
+    readonly format?: "document" | "row";
+  }): Promise<{ readonly documents?: readonly Record<string, unknown>[]; readonly rows?: readonly Record<string, unknown>[] }>;
+  get(
+    idOrInput:
+      | string
+      | {
+          readonly id: string;
+          readonly select?: readonly string[];
+          readonly format?: "document" | "row";
+        },
+  ): Promise<Record<string, unknown>>;
   create(
     input:
       | { readonly data: TRecord; readonly id?: string; readonly idempotencyKey?: string }
@@ -124,6 +144,28 @@ export interface ZelavisAppClient {
   capabilities(): Promise<ZelavisAppCapabilityManifest>;
   openApi(): Promise<Record<string, unknown>>;
   types(): Promise<ZelavisGeneratedAppTypes>;
+  graphql(
+    query: string,
+    variables?: Readonly<Record<string, unknown>>,
+    operationName?: string,
+  ): Promise<GraphQLExecutionResult>;
+  graphqlSchema(): Promise<{ readonly revision: string; readonly sdl: string }>;
+  soap(
+    operation: string,
+    args?: Readonly<Record<string, unknown>>,
+    options?: { readonly version?: SoapProtocolVersion; readonly targetNamespace?: string },
+  ): Promise<{
+    readonly status: number;
+    readonly version: SoapProtocolVersion;
+    readonly result?: unknown;
+    readonly fault?: SoapFaultDetail;
+    readonly xml: string;
+  }>;
+  soapRaw(
+    envelopeXml: string,
+    options?: { readonly soapAction?: string; readonly version?: SoapProtocolVersion },
+  ): Promise<{ readonly status: number; readonly contentType: string; readonly xml: string }>;
+  wsdl(): Promise<{ readonly revision: string; readonly wsdl: string }>;
   readonly collections: Readonly<Record<string, ZelavisDynamicCollectionClient>>;
   readonly workloads: ZelavisAppWorkloadsClient;
 }
@@ -277,6 +319,8 @@ export function createAppClient(deps: {
         if (input?.offset !== undefined) qs.set("offset", String(input.offset));
         if (input?.orderBy) qs.set("orderBy", input.orderBy);
         if (input?.direction) qs.set("direction", input.direction);
+        if (input?.select && input.select.length > 0) qs.set("select", input.select.join(","));
+        if (input?.format) qs.set("format", input.format);
         const suffix = qs.toString() ? `?${qs.toString()}` : "";
         return appJson(`${colPath}${suffix}`, { method: "GET" });
       },
@@ -285,7 +329,13 @@ export function createAppClient(deps: {
       },
       get(idOrInput) {
         const id = typeof idOrInput === "string" ? idOrInput : idOrInput.id;
-        return appJson(`${colPath}/${encodeURIComponent(id)}`, { method: "GET" });
+        const qs = new URLSearchParams();
+        if (typeof idOrInput === "object") {
+          if (idOrInput.select && idOrInput.select.length > 0) qs.set("select", idOrInput.select.join(","));
+          if (idOrInput.format) qs.set("format", idOrInput.format);
+        }
+        const suffix = qs.toString() ? `?${qs.toString()}` : "";
+        return appJson(`${colPath}/${encodeURIComponent(id)}${suffix}`, { method: "GET" });
       },
       create(input) {
         const isEnvelope =
@@ -421,6 +471,92 @@ export function createAppClient(deps: {
     capabilities: () => appJson<ZelavisAppCapabilityManifest>("/capabilities", { method: "GET" }),
     openApi: () => appJson<Record<string, unknown>>("/openapi.json", { method: "GET" }),
     types: () => appJson<ZelavisGeneratedAppTypes>("/types.d.ts?format=json", { method: "GET" }),
+    graphql: (query, variables, operationName) =>
+      appJson<GraphQLExecutionResult>("/graphql", {
+        method: "POST",
+        body: {
+          query,
+          ...(variables !== undefined ? { variables } : {}),
+          ...(operationName !== undefined ? { operationName } : {}),
+        },
+      }),
+    graphqlSchema: () =>
+      appJson<{ readonly revision: string; readonly sdl: string }>("/graphql/schema.graphql?format=json", {
+        method: "GET",
+      }),
+    soapRaw: (envelopeXml, soapOptions) =>
+      present(
+        Effect.gen(function* () {
+          const version = soapOptions?.version ?? "1.1";
+          const headers: Record<string, string> = {
+            "content-type": version === "1.2"
+              ? "application/soap+xml; charset=utf-8"
+              : "text/xml; charset=utf-8",
+          };
+          if (soapOptions?.soapAction) {
+            headers.soapaction = `"${soapOptions.soapAction}"`;
+          }
+          const response = yield* integrationValue(
+            deps.request(withTenant(`${basePrefix}/soap`), {
+              method: "POST",
+              headers,
+              body: envelopeXml,
+            }),
+          );
+          const xml = yield* integrationValue(response.text());
+          return {
+            status: response.status,
+            contentType: response.headers.get("content-type") ?? headers["content-type"]!,
+            xml,
+          };
+        }),
+      ),
+    soap: (operation, args = {}, soapOptions) =>
+      present(
+        Effect.gen(function* () {
+          const version = soapOptions?.version ?? "1.1";
+          const targetNamespace = soapOptions?.targetNamespace ?? DEFAULT_SOAP_TARGET_NAMESPACE;
+          const envelope = buildSoapRequestEnvelope(operation, args, { version, targetNamespace });
+          const headers: Record<string, string> = {
+            "content-type": version === "1.2"
+              ? `application/soap+xml; charset=utf-8; action="${targetNamespace}#${operation}"`
+              : "text/xml; charset=utf-8",
+            ...(version === "1.1" ? { soapaction: `"${targetNamespace}#${operation}"` } : {}),
+          };
+          const response = yield* integrationValue(
+            deps.request(withTenant(`${basePrefix}/soap`), {
+              method: "POST",
+              headers,
+              body: envelope,
+            }),
+          );
+          const xml = yield* integrationValue(response.text());
+          const decoded = parseSoapResponseEnvelope(xml);
+          return {
+            status: response.status,
+            version: decoded.version,
+            ...(decoded.result !== undefined ? { result: decoded.result } : {}),
+            ...(decoded.fault ? { fault: decoded.fault } : {}),
+            xml,
+          };
+        }),
+      ),
+    wsdl: () =>
+      present(
+        Effect.gen(function* () {
+          const response = yield* integrationValue(
+            deps.request(withTenant(`${basePrefix}/soap/wsdl`), { method: "GET" }),
+          );
+          const wsdl = yield* integrationValue(response.text());
+          if (!response.ok) {
+            throw new Error(`Failed to fetch WSDL (HTTP ${response.status}): ${wsdl}`);
+          }
+          return {
+            revision: response.headers.get("x-zelavis-capability-revision") ?? "",
+            wsdl,
+          };
+        }),
+      ),
     collections: collectionsProxy,
     workloads: {
       functions: functionsProxy,

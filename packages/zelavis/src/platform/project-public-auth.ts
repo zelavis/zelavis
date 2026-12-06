@@ -62,12 +62,12 @@ export function isProjectServiceWebhook(method: string, pathname: string, apiBas
 // The App data plane is a separate allow-list from Auth and provider ingress.
 const publicAppRoutes: ReadonlyMap<string, readonly string[]> = new Map([
   ["GET", [
-    "/app/capabilities", "/app/openapi.json", "/app/types.d.ts", "/app/mcp",
+    "/app/capabilities", "/app/openapi.json", "/app/types.d.ts", "/app/graphql/schema.graphql", "/app/soap/wsdl", "/app/soap", "/app/mcp",
     "/app/collections/:collection", "/app/collections/:collection/:id",
     "/app/workloads/entities/:name/:id/state",
   ]],
   ["POST", [
-    "/app/mcp", "/app/collections/:collection",
+    "/app/mcp", "/app/graphql", "/app/soap", "/app/collections/:collection",
     ...["query", "search", "aggregate", "related", "spatial", "similar"]
       .map((action) => `/app/collections/:collection/${action}`),
     "/app/workloads/functions/:name", "/app/workloads/jobs/:name",

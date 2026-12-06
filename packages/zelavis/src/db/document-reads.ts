@@ -1,5 +1,6 @@
 /** The documents API's reads for one tenant: queries planned, answered in order, and summarized. */
 import { Effect, Stream } from "effect";
+import { projectDataFields } from "../core/capabilities/lens-kernel.js";
 import { covarianceOf, histogramOf } from "./measure-statistics.js";
 import type { Json } from "./json.js";
 import {
@@ -1141,10 +1142,23 @@ export const documentReads = (core: DocumentCore) => {
     findById: (input) =>
       Effect.gen(function* () {
         const seq = yield* lookup(documentNs(input.collection), input.id);
-        return seq === undefined ? undefined : yield* readDocument(seq);
+        if (seq === undefined) return undefined;
+        const doc = yield* readDocument(seq);
+        if (!doc || !input.select || input.select.length === 0) return doc;
+        return {
+          ...doc,
+          data: projectDataFields(doc.data, input.select) as Document["data"],
+        };
       }),
 
-    findMany: (input) => findDocuments(input),
+    findMany: (input) =>
+      Effect.map(findDocuments(input), (docs) => {
+        if (!input.select || input.select.length === 0) return docs;
+        return docs.map((doc) => ({
+          ...doc,
+          data: projectDataFields(doc.data, input.select) as Document["data"],
+        }));
+      }),
 
     searchStatistics: (input) =>
       Effect.gen(function* () {

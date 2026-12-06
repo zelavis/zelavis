@@ -227,6 +227,7 @@ export interface TenantRuntimeApi {
     readonly findById: (input: {
       collection: string;
       id: string;
+      select?: ReadonlyArray<string>;
     }) => Promise<Document | undefined>;
     readonly findMany: (input: FindDocumentsInput) => Promise<ReadonlyArray<Document>>;
     readonly searchStatistics: (input: FindDocumentsInput & { readonly search: string }) => Promise<SearchStatistics>;

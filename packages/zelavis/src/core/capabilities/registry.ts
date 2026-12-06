@@ -11,6 +11,8 @@ import {
   normalizeMcpToolName,
 } from "../mcp/route-policy.js";
 import type { ZelavisMcpToolDefinition } from "../mcp/tools.js";
+import { graphqlInterfaceLens } from "./graphql.js";
+import { soapInterfaceLens } from "./soap.js";
 import type {
   ZelavisAppCapabilityManifest,
   ZelavisCapabilityDescriptor,
@@ -791,6 +793,8 @@ export function createInterfaceLensRegistry(
     [mcpInterfaceLens.id, mcpInterfaceLens],
     [sdkInterfaceLens.id, sdkInterfaceLens],
     [typescriptInterfaceLens.id, typescriptInterfaceLens],
+    [graphqlInterfaceLens.id, graphqlInterfaceLens],
+    [soapInterfaceLens.id, soapInterfaceLens],
   ]);
   for (const lens of extraLenses) {
     lenses.set(lens.id, lens);
