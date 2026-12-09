@@ -46,7 +46,9 @@ this skill is the one to fix.
    App-private dispatcher or server contract.
 4. **Backends** (`src/backends/<id>`): backend policy, capability and intent, with no `node:`
    imports. **Adapters** (`src/adapters`): every host filesystem, process, socket, native,
-   command and virtualization effect.
+   command and virtualization effect. Group private bindings by responsibility. The
+   Node HTTP transport belongs in `adapters/network/`. Preserve public entry points
+   and root adapter paths used across installed releases.
 5. **First-party product services** (`packages/zelavis/services/*`): a face, never an
    authority. Removing `@zelavis/auth` costs the settings page, not the ability to sign in.
 6. **Optional services** (`zelavis-services/*`): provider and domain capabilities, published
@@ -96,7 +98,7 @@ Keep these green, and read them before changing what they guard:
 
 - `test/capability-parity.test.mjs`: every route has an SDK method and a CLI command.
 - `test/backends-host-boundary.test.mjs`: `zelavis/backends` imports no `node:` module (host
-  probes come from `src/adapters/_node-backend-host.ts`).
+  probes come from `src/adapters/runtime/_node-backend-host.ts`).
 - `test/provider-adapter-boundary.test.mjs`: Alchemy is imported only from the capacity adapter.
 - `test/project-host-footprint.test.mjs`: a persistent Project host loads only supervision and
   handover.

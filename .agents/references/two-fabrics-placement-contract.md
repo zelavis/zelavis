@@ -12,7 +12,7 @@ there, a rebalance of the old shard's ranges onto it, and releasing the old one.
   The Node a reservation names is proposed by consistent hashing with bounded loads (`src/core/fabric/bounded-load.ts`).
   The operator's allocation (`fabric.app-data-allocation.v1`) has its routes, SDK and CLI (`runtime/shard-placement`).
 - **A remote shard is a remote key-value engine.** `zelavis/db` reaches storage only through `KvEngine`, so the Agent hosts
-  the shard's SQLite engine (`src/adapters/_remote-shard-host.ts`, under a signed Platform grant, with its own durable
+  the shard's SQLite engine (`src/adapters/agent/_remote-shard-host.ts`, under a signed Platform grant, with its own durable
   epoch high-water) and the Project's writer process runs the unchanged store over a client engine
   (`src/db/engines/remote-kv.ts`). The writer claim, partition revisions, fences, `RoutedBy` and `db.movement` run
   unchanged. A remote Tenant-operation transport (a remote `ObjectStoreApi`) was rejected: `transact` takes a closure.

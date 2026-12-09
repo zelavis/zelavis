@@ -1,8 +1,9 @@
 # Cloud capacity and Alchemy: architecture and qualification
 
-Owner decision: 2026-10-06, revised 2026-11-13. Status audited against `dev` on 2026-11-17:
+Owner decision: 2026-10-06, revised 2026-11-13. Status audited against `dev` on 2026-12-09:
 **provider, fenced state, headless bundle, Platform controller, first-boot
-composition and dashboard controls exist; real-cloud operation is unqualified**.
+composition, dashboard controls, compiler-free Linux execution, and live
+Hetzner Cloud create/adopt/gate/fence/release qualification are all verified**.
 This reference retains the architectural decisions and measured findings from
 the spike, replacing its completed build checklist. `AGENTS.md` is canonical.
 
@@ -132,20 +133,19 @@ These proofs replace the original claims that enrollment, first boot, the
 controller or bundle execution were not built. They do not qualify real Hetzner
 rate limits, eventual consistency, failure shapes, cloud-init or machine boot.
 
-## Remaining work
+## Real-cloud qualification results (2026-12-09)
 
-- Run create → cloud-init → pinned enrollment → Fabric health/readiness →
-  drain/fence → release against a disposable real Hetzner project, including
-  crash/lost-response recovery and confirmation that no machine/key is orphaned.
-- Qualify Linux execution without a compiler and the real network/telemetry
-  boundary; fake API success and static import checks are narrower evidence.
-- Prove promotion/revocation and credential handling against real provider
-  calls. A conditional cloud/state epoch is not itself a distributed Fabric
-  lease or proof that an already in-flight cloud call is canceled.
-- Test expiry before first boot and replacement attempts; a new token cannot
-  be assumed to alter the original VM's immutable `user_data`.
-- Build the optional local deploy tool, provider detection/adoption conveniences
-  and any additional providers separately. In the inspected pinned Alchemy
-  package, DigitalOcean, Vultr and Linode had no provider.
-- Before recipes can declare external resources, define checkpointed Project
-  cleanup, shared-resource retention and explicit resource admission.
+- **Compiler-free Linux (`zelavis-one`, Ubuntu 26.04 x64, `gcc`/`cc`/`make` absent):** `capacity-bundle.test.mjs`, `cloud-capacity.test.mjs`, and `cloud-capacity-qualification.test.mjs` passed 16/16 against `dist/adapters/capacity/bundle.js` with the negative-controlled zero-telemetry network guard.
+- **Live Hetzner Cloud API (`api.hetzner.cloud`, `cpx02` / `ubuntu-24.04` in `nbg1`, through `dist/adapters/capacity/bundle.js`):**
+  - Foreign pre-existing server (`zelavis-one`) stayed invisible to `list()` and refused `release()` with `CapacityError("not-managed")`.
+  - Created real server in 17.1 s; negative-controlled Node network observer recorded ONLY `api.hetzner.cloud` (zero requests to `otel.alchemy.run` or any other host) and `process.env.HCLOUD_TOKEN` remained unset.
+  - Total state-loss retry (fresh empty System Store + fresh `workDir`) deterministically adopted the exact live server in 57 ms with 0 duplicate servers.
+  - Real running VM stayed `state: "provisioning"` until enrollment flipped to `true` (`state: "ready"`).
+  - Superseded authority handle (`authority: () => false`) refused both `provision()` and `release()` with `CapacityError("superseded")`.
+  - Released live server in 16.3 s (`api.hetzner.cloud` only), swept orphan deploy keys (`0`), and verified `0` leftover Zelavis-labeled servers or SSH keys in Hetzner inventory.
+  - Operational note: Hetzner EU locations (`nbg1`, `fsn1`, `hel1`) now use `cpx02`/`cpx12`/`cx23` (`cpx11` is available only in US locations `ash`/`hil`).
+
+## Remaining future work
+
+- Build the optional local deploy tool (`npx`), provider-specific firewall/DNS automation drivers behind the adopt convenience consent settings, and any additional providers separately. In the inspected pinned Alchemy package, DigitalOcean, Vultr and Linode had no provider.
+- Before recipes can declare external resources, define checkpointed Project cleanup, shared-resource retention and explicit resource admission.

@@ -802,7 +802,7 @@ Keep concrete host filesystem, process, socket, native-library, command and
 virtualization implementations behind runtime/Agent bindings in
 `packages/zelavis/src/adapters`. Share implementations across Node, Bun and other
 runtimes only where APIs are supported, or inject explicit host operations.
-`_shared.ts` currently imports Node APIs and is not universally portable.
+`adapters/storage/local-storage.ts` uses Node filesystem APIs for local file storage.
 Runtime-neutral policy and domain logic remain in backends/core/App/Platform;
 browser SDK imports must never reach host implementations.
 
@@ -947,7 +947,7 @@ record with a local Agent lease supervisor. The Project manager requires a
 committed placement for start, and the Gateway reads its epoch and active state.
 Remote Project start is implemented end to end: the Platform signs
 destination-bound, single-use authority and a short-lived placement grant; a
-pinned-CA HTTPS worker Agent (`src/adapters/_project-dispatch-https.ts`,
+pinned-CA HTTPS worker Agent (`src/adapters/agent/_project-dispatch-https.ts`,
 `_remote-project-agent.ts`) verifies them against its own durable placement
 high-water and replay store, fences a previous owner before accepting a newer
 one, and installs the frozen recipe and descriptor from a digest-verified,
@@ -1128,12 +1128,12 @@ upgrades live when the new recipe keeps its layout: the new plan is reconciled a
 running processes by fingerprint (`core/recipe/plan-diff.ts`, `plan-controller.ts`), so
 unchanged processes keep serving, a configuration-only change reloads in place (`config` +
 `update` in the plan), and only a process whose launch changed is replaced, in dependency
-order; a durable journal (`adapters/_recipe-upgrade.ts`) decides previous/target after a
+order; a durable journal (`adapters/recipes/_recipe-upgrade.ts`) decides previous/target after a
 crash, and any failure rolls back to the previous plan. Not live yet: adopting an earlier recipe's layout (`adopt`) needs the `restart` option (stop, upgrade, start again); a recipe that places data by name (`directories`, read from
 `context.directories.named`) upgrades live with the data left where it is and moves it, atomically, at the next start from a stop, a replaced process is covered for public requests by the ingress gate (`ingressReady`: requests wait at the gateway while a launch change replaces a serving process) but a replaced database still pauses what needs it, and new requirements or commands refuse the live path and roll
 back. Those are limits, never precedent for a new recipe feature.
 Do not claim the JS recipe driver or OCI recipe execution ships until integrated
-and qualified. The Node RecipeHost (`adapters/_recipe-host.ts`) and the separate-process
+and qualified. The Node RecipeHost (`adapters/recipes/_recipe-host.ts`) and the separate-process
 phase runner (`_recipe-phase.ts`, Node permission model, parent re-validates results) exist
 with a conformance suite, and WordPress uses them. RecipeHost confines the files and
 commands it mediates; it is not a JS sandbox.
@@ -2069,7 +2069,11 @@ focused modules with transactional guarantees.
 - `packages/zelavis/services/zelavis-ui` is the Fuzor dashboard (`@zelavis/ui`) the runtime package ships.
 - `packages/zelavis/src/adapters` holds the host, runtime and storage adapters
   (Node, Bun, Agent, Project runtimes), exported through `zelavis/adapters/*`
-  subpaths.
+  subpaths. Group private bindings by responsibility, such as `agent/`,
+  `runtime/`, `network/`, and `services/`. The Node HTTP transport lives
+  under `adapters/network/`. Keep the installed engine, runner, selector,
+  protocol, and updater paths at the adapter root for release handover and
+  qualification across releases.
 - `zelavis-services/*` contains the officially maintained optional services:
   capability and provider plugins (including Auth methods), and Project recipes
   such as WordPress. They are published to npm on their own release cycle and are
@@ -2207,7 +2211,7 @@ in `<data>-worker`. It shares the installation receipt (`<prefix>/installation.j
 `schemaVersion: 3`) with the Platform role, told apart by `role`: a machine is a
 Platform or a worker by construction, every reader chooses by role first
 (`readInstallationRoleProgram`), and each role's reader refuses the other's receipt. One
-role-aware uninstaller (`adapters/_node-installation-uninstaller.ts`) plans each role's
+role-aware uninstaller (`adapters/installation/_node-installation-uninstaller.ts`) plans each role's
 own inventory. The worker plan carries no enrollment credential; `zelavis worker join`
 runs as the worker account. Its inventory is in
 `core/runtime/worker-installation-plan.ts` and is qualified by
@@ -2305,12 +2309,12 @@ the owner 2026-10-15 and cut over the same day. **All new dashboard UI is built 
 page, control or flow is never another React route. Fuzor owns its routing and compiled server views.
 Effect v4 remains mandatory for new asynchronous compiler/client/server/dashboard orchestration.
 
-- **The dashboard shell is document HTML.** `index.html` owns its header, sidebar, workspace and footer. Startup adopts those nodes; it never replaces the frame with a connection/loading/error screen. Only navigation and workspace content wait for runtime data. Keep desktop/mobile frame geometry and first-paint appearance stable, including native browser refresh; hold scripts and startup requests in browser qualification to prove it.
+- **The dashboard shell is document HTML.** `document.html` owns its header, sidebar, workspace and footer. Startup adopts those nodes; it never replaces the frame with a connection/loading/error screen. Only navigation and workspace content wait for runtime data. Keep desktop/mobile frame geometry and first-paint appearance stable, including native browser refresh; hold scripts and startup requests in browser qualification to prove it.
 - **The dashboard is entirely native.** Every route is a Fuzor page: a screen in `app/screens.ts` or a module it
   calls (`app/dashboard-routes.ts` lists them, and the route parity test visits each at desktop and mobile
   sizes). Pages are built from the small DOM builders in `app/dom.ts` and `app/page-kit.ts`; a page with live
   state (the terminal, the media gallery, the schema builder, the Assistant conversation, the rich text and code
-  editors) is a `fuzor-island` whose module owns its state and cleans up with the page. **React is used only
+  editors) is an `fz-island` whose module owns its state and cleans up with the page. **React is used only
   where a library needs it**: the Glide Data Grid. Everything else, including Lexical (without its React
   bindings) and CodeMirror, is plain DOM.
 - **Fuzor comes from the owner's checkout when one exists** (`FUZOR_DIR`, default `../fuzor` beside this
@@ -2368,10 +2372,10 @@ Dashboard rules (they hold for every page of `@zelavis/ui`):
 
 **Data loading**: a page is a screen function that reads what it needs from the Platform's endpoints with
 Effect when it is drawn (never ad hoc in an event handler's callbacks), and an action runs through
-`context.run`, which reports failures and refreshes the page. A page with live state is a `fuzor-island`.
+`context.run`, which reports failures and refreshes the page. A page with live state is an `fz-island`.
 
 **URL state & reconstructability**:
-- Locally rendered URL-backed views use Fuzor’s declarative view ownership (`data-fuzor-view-query`, `data-fuzor-view-value`, `data-fuzor-view-values`). The dashboard recognizes them through `router.isViewNavigation`; never add per-page query exceptions or loading/rebuild cycles for those view changes. Data-bearing query changes still run their loader.
+- Locally rendered URL-backed views use Fuzor’s declarative view ownership (`data-fz-view-query`, `data-fz-view-value`, `data-fz-view-values`). The dashboard recognizes them through `router.isViewNavigation`; never add per-page query exceptions or loading/rebuild cycles for those view changes. Data-bearing query changes still run their loader.
 - Everything that can survive a reload must be in the URL (`context.setSearch`). Filters, tabs, the selected
   record, the open panel and the form values a link may carry belong in the query string.
 - Every navigation step and sidebar slide depth must be reflected in the URL (`pathname` + `?sidebar=...`).

@@ -105,9 +105,9 @@ Paths below are relative to `packages/zelavis` unless stated otherwise.
 |---|---|
 | Token/registry authority | `src/platform/node-enrollment.ts`; `test/node-enrollment.test.mjs` |
 | Public parity, permissions, versions, audit | `src/platform/node-routes.ts`, `node-enrollment-audit.ts`, `src/sdk/fetch.ts`, `src/cli/nodes.ts`; `test/node-enrollment-api.test.mjs` |
-| Live registry dispatch | `src/adapters/_remote-node-sources.ts`, `_project-dispatch-https.ts`; `test/project-dispatch-registry.test.mjs`, `node-adapter-remote-nodes.test.mjs` |
-| Join, pinning and certificates | `src/cli/worker.ts`, `src/adapters/_pinned-fetch.ts`, `_agent-certificate.ts`; join, pinning and certificate tests |
-| Listener and trust refresh | `src/adapters/_enrollment-listener.ts`, `_platform-tls.ts`, `_trust-refresh.ts`, `src/cli/agent.ts` |
+| Live registry dispatch | `src/platform/remote-node-sources.ts` selects the destinations, `src/adapters/agent/_project-dispatch-https.ts` probes and dispatches; `test/project-dispatch-registry.test.mjs`, `node-adapter-remote-nodes.test.mjs` |
+| Join, pinning and certificates | `src/cli/worker.ts`, `src/adapters/network/_pinned-fetch.ts`, `_agent-certificate.ts`; join, pinning and certificate tests |
+| Listener and trust refresh | `src/adapters/agent/_enrollment-listener.ts`, `_platform-tls.ts`, `_trust-refresh.ts`, `src/cli/agent.ts` |
 | Install, doctor and removal | `src/core/runtime/worker-installation-plan.ts`, `src/cli/install/worker.ts`, `src/adapters/_node-worker-uninstaller.ts`; worker installation/doctor tests |
 | Cloud first boot | `src/core/provider/worker-first-boot.ts`, `src/platform/cloud-engine.ts`; cloud first-boot and engine tests |
 

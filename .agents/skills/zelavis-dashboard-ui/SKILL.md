@@ -10,7 +10,7 @@ The dashboard is `@zelavis/ui` in `packages/zelavis/services/zelavis-ui`.
 
 ## Rendering and lifecycle
 
-- `index.html` owns the static shell (header, sidebar, workspace and footer).
+- `document.html` owns the static shell (header, sidebar, workspace and footer).
   Startup adopts it; loading and errors stay inside its content slots. Preserve
   desktop/mobile frame geometry and apply saved appearance before first paint.
   Browser qualification must hold scripts and startup data across native refresh
@@ -29,7 +29,7 @@ The dashboard is `@zelavis/ui` in `packages/zelavis/services/zelavis-ui`.
   and every change goes through the ordinary APIs from `app/database-workspace.ts`.
 - Use `Effect.fn`/`Effect.gen` for asynchronous loading and orchestration. A screen
   loads its data when drawn; actions use `context.run` to report errors and refresh.
-- Live views own their state and cleanup in a `fuzor-island`. Use plain DOM for
+- Live views own their state and cleanup in an `fz-island`. Use plain DOM for
   Lexical and CodeMirror. React is needed only by the Glide Data Grid adapter
   (`app/grids/glide.ts`, loaded lazily), the one grid the dashboard ships.
 - Add new route patterns to `app/dashboard-routes.ts`; parity visits each at
@@ -75,8 +75,8 @@ The dashboard is `@zelavis/ui` in `packages/zelavis/services/zelavis-ui`.
 - Preserve the slide-based sidebar and existing visual language. Each item,
   including parents, navigates to a dedicated content page. Back changes both
   slide and content. Placeholders still need meaningful content.
-- For locally rendered URL-backed views, use Fuzor’s `data-fuzor-view-query` root,
-  `data-fuzor-view-value` controls and `data-fuzor-view-values` panels. The router
+- For locally rendered URL-backed views, use Fuzor’s `data-fz-view-query` root,
+  `data-fz-view-value` controls and `data-fz-view-values` panels. The router
   owns projection and cleanup; `router.isViewNavigation` recognizes their query
   ownership. Do not add per-page query exceptions or full-screen loading/rebuilds
   for these view changes. Data-bearing filters still need their normal loader.
