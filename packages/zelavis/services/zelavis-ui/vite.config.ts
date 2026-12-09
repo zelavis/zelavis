@@ -28,7 +28,7 @@ export default defineConfig(({ isSsrBuild }) => ({
           const registry = createIconRegistry({ zelavis: provider });
           registerIcon();
           return name => {
-            const icon = document.createElement("fuzor-icon");
+            const icon = document.createElement("fz-icon");
             icon.registry = registry;
             icon.setAttribute("name", "zelavis:" + name);
             return icon;

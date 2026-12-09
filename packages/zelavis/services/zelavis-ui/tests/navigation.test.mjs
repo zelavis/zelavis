@@ -225,41 +225,58 @@ test("a table URL opens the Database slide and a system view URL the System Tabl
           path: "/database",
           items: [
             { title: "Create Table", path: "/database", search: { databaseDialog: "create-table" } },
-            { title: "Tenants", path: "/database/tenants" },
-            { title: "Cross-Tenant Indexes", path: "/database/cross-tenant-indexes" },
-            { title: "Shards", path: "/database/shards" },
-            { title: "Images", path: "/database/images" },
+            { title: "API Explorer", path: "/database/api" },
             { title: "orders", path: "/database", search: { databaseTenant: "zelavis-app", databaseTable: "orders" } },
             { title: "Plugin Tables", path: "/database", search: { databaseTenant: "service:auth", databaseTable: "settings" }, items: [{ title: "auth · settings", path: "/database", search: { databaseTenant: "service:auth", databaseTable: "settings" } }] },
-            { title: "System Tables", path: "/database", search: { databaseSystemView: "events" }, items: [{ title: "Events", path: "/database", search: { databaseSystemView: "events" } }, { title: "Schemas", path: "/database", search: { databaseSystemView: "schemas" } }] },
+            {
+              title: "System Tables",
+              path: "/database",
+              search: { databaseSystemView: "events" },
+              items: [
+                { title: "Tenants", path: "/database/tenants" },
+                { title: "Cross-Tenant Indexes", path: "/database/cross-tenant-indexes" },
+                { title: "Shards", path: "/database/shards" },
+                { title: "Images", path: "/database/images" },
+                { title: "Events", path: "/database", search: { databaseSystemView: "events" } },
+                { title: "Schemas", path: "/database", search: { databaseSystemView: "schemas" } },
+              ],
+            },
           ],
         },
       ],
     },
   ], { control: { services: [], access: ownerAccess }, project });
   const panels = workspacePanels(panelsFor(project.id, project), rebased, project.id);
-  const trail = search => trailForLocation(panels, new URL(`http://test/projects/${encodeURIComponent(project.id)}/database?${search}`));
+  const trail = (pathname, search = "") => trailForLocation(panels, new URL(`http://test/projects/${encodeURIComponent(project.id)}/database${pathname}${search}`));
   const last = ids => ids.at(-1);
-  assert.match(last(trail("databaseTenant=zelavis-app&databaseTable=orders")), /database$/);
-  assert.match(last(trail("databaseTenant=zelavis-app&databaseSystemView=events")), /system-tables$/);
-  assert.match(last(trail("databaseTenant=service%3Aauth&databaseTable=settings")), /plugin-tables$/);
-  assert.match(last(trail("databaseTenant=service%3Aauth&databaseSystemView=schemas")), /system-tables$/);
+  assert.match(last(trail("", "?databaseTenant=zelavis-app&databaseTable=orders")), /database$/);
+  assert.match(last(trail("/api")), /database$/);
+  assert.match(last(trail("/tenants")), /system-tables$/);
+  assert.match(last(trail("/cross-tenant-indexes")), /system-tables$/);
+  assert.match(last(trail("/shards")), /system-tables$/);
+  assert.match(last(trail("/images")), /system-tables$/);
+  assert.match(last(trail("", "?databaseTenant=zelavis-app&databaseSystemView=events")), /system-tables$/);
+  assert.match(last(trail("", "?databaseTenant=service%3Aauth&databaseTable=settings")), /plugin-tables$/);
+  assert.match(last(trail("", "?databaseTenant=service%3Aauth&databaseSystemView=schemas")), /system-tables$/);
 
   // Only the slide a page belongs to lights up
   const base = `/projects/${encodeURIComponent(project.id)}/database`;
   const holder = panels.find(panel => panel.items.some(item => item.label === "Plugin Tables"));
-  const active = (pathname, search = "") => {
+  const sysPanel = panels.find(panel => panel.items.some(item => item.label === "Tenants"));
+  const active = (panel, pathname, search = "") => {
     const url = new URL(`http://test${base}${pathname}${search}`);
     const t = trailForLocation(panels, url);
-    const index = activeItemIndex(holder.items, { current: url.pathname, search: url.searchParams, trail: t });
-    return index < 0 ? undefined : holder.items[index].label;
+    const index = activeItemIndex(panel.items, { current: url.pathname, search: url.searchParams, trail: t });
+    return index < 0 ? undefined : panel.items[index].label;
   };
-  assert.equal(active("/tenants"), "Tenants");
-  assert.equal(active("/cross-tenant-indexes"), "Cross-Tenant Indexes");
-  assert.equal(active("/shards"), "Shards");
-  assert.equal(active("", "?databaseTenant=zelavis-app&databaseTable=orders"), "orders");
-  assert.equal(active("", "?databaseSystemView=events"), "System Tables");
-  assert.equal(active("", "?databaseTenant=service%3Aauth&databaseTable=settings"), "Plugin Tables");
+  assert.equal(active(holder, "/api"), "API Explorer");
+  assert.equal(active(holder, "/tenants"), "System Tables");
+  assert.equal(active(sysPanel, "/tenants"), "Tenants");
+  assert.equal(active(sysPanel, "/cross-tenant-indexes"), "Cross-Tenant Indexes");
+  assert.equal(active(sysPanel, "/shards"), "Shards");
+  assert.equal(active(holder, "", "?databaseTenant=zelavis-app&databaseTable=orders"), "orders");
+  assert.equal(active(holder, "", "?databaseSystemView=events"), "System Tables");
+  assert.equal(active(holder, "", "?databaseTenant=service%3Aauth&databaseTable=settings"), "Plugin Tables");
 });
 
 test("items that share a path and differ by a query parameter never light together", () => {

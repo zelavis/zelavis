@@ -86,7 +86,7 @@ function editorScreen(context: ScreenContext, scoped: Config, base: string, work
   const run = editing ? [button("Run", () => context.run(request(`${api}/workloads/${encodeURIComponent(label(workload.id, ""))}/run`, "POST", {}), result => {
     output.replaceChildren(node("div", { class: "k-notice" }, node("p", { class: "k-row-label" }, "Run output"), node("pre", {}, label(object(result).output, ""))));
   }))] : [];
-  const island = document.createElement("fuzor-island");
+  const island = document.createElement("fz-island");
   island.setAttribute("src", "code-editor");
   island.setAttribute("props", JSON.stringify({ value: code, minHeight: 520, ariaLabel: "Workload JavaScript editor" }));
   island.addEventListener("code-change", event => { code = String((event as CustomEvent<string>).detail); });

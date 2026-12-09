@@ -327,6 +327,35 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   }), capability.src));
   page.off("response", onCapability);
   for (const file of ["auth.html", "service-ui.js", "service-ui.css", "service-page.css"]) assert.ok(fromCapability.some(entry => entry.startsWith(`200 ${file} `)), `the sandboxed capability frame loads ${file}: ${fromCapability.join(", ")}`);
+  // Direct top-level navigation to a page-capability URL must still enforce an opaque sandboxed origin via CSP,
+  // denying ambient Platform cookies and same-origin API access even outside an <iframe sandbox>.
+  const directTab = yield* io(() => context.newPage());
+  try {
+    const directRes = yield* io(() => directTab.goto(origin + capability.src, { waitUntil: "domcontentloaded" }));
+    assert.equal(directRes?.status(), 200);
+    assert.equal(directRes?.headers()["content-security-policy"], "sandbox allow-scripts allow-forms");
+    const directIsolation = yield* io(() => directTab.evaluate(async () => {
+      let apiResult = "blocked";
+      try {
+        const res = await fetch("/zelavis/api/v1/runtime/config", { credentials: "include" });
+        apiResult = `status:${res.status}`;
+      } catch {
+        apiResult = "blocked";
+      }
+      let cookieAccess = "blocked";
+      try {
+        cookieAccess = document.cookie ? "leaked" : "empty";
+      } catch {
+        cookieAccess = "blocked";
+      }
+      return { origin: window.origin, apiResult, cookieAccess };
+    }));
+    assert.equal(directIsolation.origin, "null", "direct capability navigation must have an opaque origin");
+    assert.equal(directIsolation.apiResult, "blocked", "direct capability navigation must not reach same-origin authenticated APIs");
+    assert.notEqual(directIsolation.cookieAccess, "leaked");
+  } finally {
+    yield* io(() => directTab.close());
+  }
   // An extension installed inside a Project: a real folder service in the Project's own services folder, with a page that
   // loads its own script and stylesheet. Its page is read from the Project's runtime, through the Platform's Gateway, at a
   // capability URL, by a sandboxed frame that sends no session.

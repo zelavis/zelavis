@@ -32,7 +32,7 @@ function mountWorkspace(host: HTMLElement, initial: Props): PersistentClient {
   // Tenant of its own, so it alone offers the Tenant choice.
   const title = node("div", { class: "database-title" });
   const tabs = node("div", { class: "grid-controls" });
-  const head = node("div", { class: "database-head" }, title, tabs, link("Manage tenants", `/projects/${encodeURIComponent(String(props.projectId))}/database/tenants`));
+  const head = node("div", { class: "database-head" }, title, tabs, link("API Explorer", `/projects/${encodeURIComponent(String(props.projectId))}/database/api`), link("Manage tenants", `/projects/${encodeURIComponent(String(props.projectId))}/database/tenants`));
   const gridHost = node("div", { class: "persistent-grid" });
   const trail: string[] = []; let trailKey = "";
   const paging = node("div", { class: "grid-controls" });
@@ -48,7 +48,7 @@ function mountWorkspace(host: HTMLElement, initial: Props): PersistentClient {
   // Choosing a Tenant applies at once: a system view stays open for the new Tenant; a table does not carry over, since the other Tenant has its own.
   tenant.querySelector("zv-select")!.addEventListener("change", event => {
     const name = (event.currentTarget as DropdownElement).value;
-    search({ databaseTenant: name, ...(props.systemView ? {} : { databaseTable: undefined }), databaseRow: undefined, databaseAfter: undefined, databaseWhere: undefined, databaseSort: undefined, databaseHide: undefined });
+    search({ databaseTenant: name, ...(props.systemView ? {} : { databaseTable: undefined }), databaseRow: undefined, databaseAfter: undefined, databaseWhere: undefined, databaseSort: undefined, databaseHide: undefined, databasePin: undefined });
   });
   let disposed = false;
   const lifetime = new AbortController();
@@ -79,7 +79,7 @@ function mountWorkspace(host: HTMLElement, initial: Props): PersistentClient {
   // Creating a table is a dialog the sidebar's Create Table opens through URL state; Content has its own Add Content Type page.
   const createDialog = content ? undefined : mountCreateTable(host, {
     api: String(props.apiBase), tenants: tenantList(), tenant: String(props.tenant),
-    created: (chosen, table) => search({ databaseTenant: chosen, databaseTable: table, databaseSystemView: undefined, databaseDialog: undefined, databaseRow: undefined, databaseAfter: undefined, databaseWhere: undefined, databaseSort: undefined, databaseHide: undefined }),
+    created: (chosen, table) => search({ databaseTenant: chosen, databaseTable: table, databaseSystemView: undefined, databaseDialog: undefined, databaseRow: undefined, databaseAfter: undefined, databaseWhere: undefined, databaseSort: undefined, databaseHide: undefined, databasePin: undefined }),
     dismissed: () => search({ databaseDialog: undefined }),
   });
   function controls() {
@@ -112,7 +112,7 @@ function mountWorkspace(host: HTMLElement, initial: Props): PersistentClient {
   if (panelTabs) tabs.append(panelTabs.records, panelTabs.schema);
   if (props.schemaPanel) {
     actions.hidden = true; paging.hidden = true;
-    schemaEditor = mountSchemaEditor(gridHost, { api: String(props.apiBase), tenant: String(props.tenant), collection: String(props.collection), schemasJson: String(props.schemasJson ?? "[]"), selectedVersion: String(props.selectedSchemaVersion ?? ""), draftScope: props.draftScope, projectId: props.projectId, select: version => search({ schemaVersion: version }), run: work => {
+    schemaEditor = mountSchemaEditor(gridHost, { api: String(props.apiBase), tenant: String(props.tenant), collection: String(props.collection), schemasJson: String(props.schemasJson ?? "[]"), recordsJson: typeof props.recordsJson === "string" ? props.recordsJson : undefined, selectedVersion: String(props.selectedSchemaVersion ?? ""), draftScope: props.draftScope, projectId: props.projectId, select: version => search({ schemaVersion: version }), run: work => {
       Effect.runFork(Effect.gen(function*() {
         const result = yield* Effect.exit(work);
         if (disposed) return;

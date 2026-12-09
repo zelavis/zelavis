@@ -29,7 +29,7 @@
         <span class="breadcrumb" data-shell-title>Workspace</span>
         <span class="experiment">Fuzor preview</span>
         <button type="button" data-shell-action="signout" disabled>Sign out</button>
-        <fuzor-button type="button" data-shell-action="refresh" disabled>Refresh</fuzor-button>
+        <fz-button type="button" data-shell-action="refresh" disabled>Refresh</fz-button>
       </header>
       <div class="update-slot"></div>
       <div class="errors" aria-live="polite"></div>
@@ -42,7 +42,7 @@
         </div>
         <div class="workspace-viewport">
           <div class="content" id="workspace" tabindex="-1" inert>
-            <!--fuzor:outlet-start--><fuzor-router></fuzor-router><!--fuzor:outlet-end-->
+            <fz-outlet></fz-outlet>
             <div data-screen-content>
               <section class="shell-workspace-pending" role="status" aria-label="Loading workspace">
                 <div class="shell-placeholder-heading" aria-hidden="true"></div>

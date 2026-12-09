@@ -44,7 +44,7 @@ export function mount(host: HTMLElement) {
   const content = required<HTMLDivElement>("#workspace");
   const stopObservingWorkspace = mountContentArea(content);
   const legacyContent = required<HTMLDivElement>("[data-screen-content]");
-  const outlet = required<HTMLElement>("fuzor-router");
+  const outlet = required<HTMLElement>("fz-router");
   const errors = required<HTMLDivElement>(".errors");
   const updateBanner = required<HTMLDivElement>(".update-slot");
   const unmountUpdateBanner = mountUpdateBanner(updateBanner);

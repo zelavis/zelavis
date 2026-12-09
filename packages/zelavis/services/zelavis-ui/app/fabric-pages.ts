@@ -106,6 +106,10 @@ const nodesPage = Effect.fn("ui.fabricNodes")(function*(context: ScreenContext) 
   const api = `${context.config.api.basePath}/runtime/nodes`;
   const loaded = yield* Effect.all([request(api), request(`${api}/platform`)]).pipe(Effect.result);
   if (loaded._tag === "Failure") return page(resourceNotice("Nodes are not available", reason(loaded.failure)));
+  const [auditResult, policyResult] = yield* Effect.all([
+    request(`${api}/audit`).pipe(Effect.catch(() => Effect.succeed(undefined))),
+    request(`${api}/update-policy`).pipe(Effect.catch(() => Effect.succeed(undefined))),
+  ]);
   const list = object(loaded.success[0]);
   const platform = object(object(loaded.success[1]).endpoint);
   const hasPlatform = typeof platform.url === "string" && typeof platform.fingerprint === "string";
@@ -136,12 +140,81 @@ const nodesPage = Effect.fn("ui.fabricNodes")(function*(context: ScreenContext) 
     });
   });
 
-  return page(
+  const sections: HTMLElement[] = [
     rowsCard("Fabric nodes", ...(nodeRows.length || pendingRows.length ? [...nodeRows, ...pendingRows] : [dataRow("No nodes enrolled", "Add a machine below. This Platform keeps running Projects itself until one joins.")])),
     card("Add a machine you manage",
       node("p", {}, "Install the worker role on the machine, then run the command shown here as root. The token works once."),
       hasPlatform ? form : resourceNotice("This installation does not accept nodes yet", "Start it with an enrollment port (zelavis serve --enrollment-port) so machines have somewhere to join."),
-      issued));
+      issued),
+  ];
+
+  if (policyResult !== undefined) {
+    const policy = object(object(policyResult).policy);
+    const mode = dropdown(
+      { name: "mode", label: "Worker update mode", value: label(policy.mode, "manual") },
+      [
+        { value: "manual", label: "Manual approval" },
+        { value: "auto", label: "Automatic rollout" },
+      ],
+    );
+    const channel = dropdown(
+      { name: "channel", label: "Worker update channel", value: label(policy.channel, "patch") },
+      [
+        { value: "patch", label: "Patch releases only" },
+        { value: "minor", label: "Minor and patch releases" },
+      ],
+    );
+    const drain = node("input", {
+      type: "checkbox",
+      name: "drainBeforeUpdate",
+      ...(policy.drainBeforeUpdate !== false ? { checked: "" } : {}),
+    });
+    const maxConcurrent = node("input", {
+      name: "maxConcurrent",
+      type: "number",
+      min: "1",
+      max: "16",
+      value: label(policy.maxConcurrent, "1"),
+      "aria-label": "Max concurrent worker updates",
+    });
+    const policyForm = node("form", { class: "filters" },
+      mode,
+      channel,
+      node("label", {}, drain, node("span", {}, "Drain Projects before update")),
+      node("label", {}, node("span", {}, "Max concurrent"), maxConcurrent),
+      node("button", { type: "submit", class: "primary" }, "Save policy"),
+    );
+    policyForm.addEventListener("submit", event => {
+      event.preventDefault();
+      const data = new FormData(policyForm);
+      context.run(request(`${api}/update-policy`, "PUT", {
+        mode: String(data.get("mode") ?? mode.value ?? "manual"),
+        channel: String(data.get("channel") ?? channel.value ?? "patch"),
+        drainBeforeUpdate: drain.checked,
+        maxConcurrent: Number(data.get("maxConcurrent") ?? maxConcurrent.value ?? "1"),
+      }), () => context.refresh());
+    });
+    sections.push(card("Worker update policy",
+      node("p", {}, "Controls how enrolled workers roll forward after the Platform updates. Workers newer than the Platform are always refused at enrollment."),
+      policyForm,
+      node("p", { class: "muted", "data-testid": "worker-update-policy-status" },
+        `Current policy: ${label(policy.mode, "manual")} (${label(policy.channel, "patch")} channel, max ${label(policy.maxConcurrent, "1")} concurrent, ${policy.drainBeforeUpdate === false ? "no drain" : "drain before update"}).`),
+    ));
+  }
+
+  if (auditResult !== undefined) {
+    const entries = array(object(auditResult).entries).map(object);
+    const auditRows = entries.length
+      ? entries.map(entry => dataRow(
+        label(entry.nodeId, "Unspecified node"),
+        `${when(entry.at)}${typeof entry.reason === "string" ? ` · ${entry.reason}` : ""}${typeof entry.version === "string" ? ` · v${entry.version}` : ""}`,
+        badge(label(entry.outcome, "unknown")),
+      ))
+      : [dataRow("No enrollment attempts recorded", "Successful and refused enrollment attempts appear here without tokens, certificates, or addresses.")];
+    sections.push(rowsCard("Enrollment audit", ...auditRows));
+  }
+
+  return page(...sections);
 });
 
 const cloudPage = Effect.fn("ui.fabricCloud")(function*(context: ScreenContext) {

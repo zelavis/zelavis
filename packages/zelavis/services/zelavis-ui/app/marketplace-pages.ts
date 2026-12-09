@@ -99,13 +99,13 @@ export const marketplaceScreen = Effect.fn("ui.marketplaceScreen")(function*(con
     if (reason) return node("span", { role: "tab", "aria-selected": "false", "aria-disabled": "true", title: reason, class: "mk-tab disabled" }, text);
     const target = new URL(context.url);
     if (id === "apps") target.searchParams.delete("tab"); else target.searchParams.set("tab", id);
-    return link(text, `${context.path}${target.search}${target.hash}`, { role: "tab", "data-fuzor-view-value": id, "aria-selected": String(id === activeTab), class: `mk-tab${id === activeTab ? " active" : ""}` });
+    return link(text, `${context.path}${target.search}${target.hash}`, { role: "tab", "data-fz-view-value": id, "aria-selected": String(id === activeTab), class: `mk-tab${id === activeTab ? " active" : ""}` });
   }));
   const search = node("input", { type: "search", name: "q", value: query, placeholder: "Search the marketplace…", "aria-label": "Search the marketplace" });
   const searchForm = node("form", { role: "search" }, search);
   searchForm.addEventListener("submit", event => { event.preventDefault(); context.setSearch({ q: search.value || undefined }); });
 
-  const forTab = (tab: Tab, element: HTMLElement) => { element.setAttribute("data-fuzor-view-values", tab); element.hidden = tab !== activeTab; return element; };
+  const forTab = (tab: Tab, element: HTMLElement) => { element.setAttribute("data-fz-view-values", tab); element.hidden = tab !== activeTab; return element; };
   const sections: (Node | undefined)[] = [flashNotice("Marketplace"), node("div", { class: "toolbar" }, tabs, searchForm), ...enabledTabs.map(([tab]) => forTab(tab, node("p", { class: "muted" }, INTRO[tab])))];
 
   if (allowlist) {
@@ -201,8 +201,8 @@ export const marketplaceScreen = Effect.fn("ui.marketplaceScreen")(function*(con
     sections.push(dialog);
   }
   const workspace = page(...sections);
-  workspace.setAttribute("data-fuzor-view-query", "tab");
-  workspace.setAttribute("data-fuzor-view-default", "apps");
-  workspace.setAttribute("data-fuzor-view-active-class", "active");
+  workspace.setAttribute("data-fz-view-query", "tab");
+  workspace.setAttribute("data-fz-view-default", "apps");
+  workspace.setAttribute("data-fz-view-active-class", "active");
   return workspace;
 });

@@ -22,6 +22,7 @@ import { crossTenantIndexesScreen } from "./cross-tenant-indexes-page.ts";
 import { databaseImagesScreen } from "./database-images-page.ts";
 import { backupSchedulesPanel } from "./backup-schedules-panel.ts";
 import { shardsScreen } from "./shards-page.ts";
+import { apiExplorerScreen } from "./api-explorer-page.ts";
 import { projectDomainsScreen } from "./project-domains-page.ts";
 import { canAccess, projectDomainAccess } from "./navigation-menu.ts";
 import type { ScreenContext } from "./screens.ts";
@@ -47,7 +48,7 @@ export const handlesProjectPath = (context: ScreenContext) => {
   if (!context.projectId) return false;
   const [, , , section, rest] = context.path.split("/");
   // Tables and Domains use compiled Fuzor server views; operator pages are native screens here.
-  if (section === "database") return rest === "tenants" || rest === "cross-tenant-indexes" || rest === "images" || rest === "shards";
+  if (section === "database") return rest === "api" || rest === "tenants" || rest === "cross-tenant-indexes" || rest === "images" || rest === "shards";
   if (section === "domains" && !rest) return false;
   return !section || !LEGACY_SECTIONS.has(section);
 };
@@ -64,6 +65,7 @@ export const projectPagesScreen = Effect.fn("ui.projectPages")(function*(context
   if (section === "") return yield* overviewScreen(context, project, scoped, hosted);
   if (section === "database" && scoped) {
     const view = context.path.split("/")[4];
+    if (view === "api") return yield* apiExplorerScreen(context, scoped, project.id);
     if (view === "cross-tenant-indexes") return yield* crossTenantIndexesScreen(context, scoped, base);
     if (view === "images") return yield* databaseImagesScreen(context, scoped);
     if (view === "shards") return yield* shardsScreen(context, scoped, project.id);

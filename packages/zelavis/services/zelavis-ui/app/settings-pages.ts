@@ -107,7 +107,7 @@ export const settingsScreen = Effect.fn("ui.settingsScreen")(function*(context: 
     context.run(request(`${api}/runtime/edge/onboard`, "POST", { mode: mode.value, ...(name ? { hostname: name } : {}) }), result => { hostnameResult.replaceChildren(node("pre", { class: "json" }, JSON.stringify(result, null, 2))); });
   });
 
-  const updates = document.createElement("fuzor-island");
+  const updates = document.createElement("fz-island");
   updates.setAttribute("src", "update-card");
   const [provider, audit] = [yield* providerCard(context), yield* auditCard(context)];
 

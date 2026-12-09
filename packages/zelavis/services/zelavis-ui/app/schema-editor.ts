@@ -1,16 +1,34 @@
 import { draftJournal } from "./grids/drafts.ts";
 import { Effect } from "effect";
-import type { CollectionFieldEntry } from "zelavis/db/schema";
-import { ApiError, request } from "./api.ts";
+import { diffCollectionSchemas, type CollectionFieldEntry, type SchemaDiffDocumentSample } from "zelavis/db/schema";
+import { ApiError, array, object, request } from "./api.ts";
 import { button, field, message, node } from "./dom.ts";
 import { dropdown, setDropdownOptions, type DropdownElement } from "./dropdown.ts";
+import { badge, dataRow, rowsCard } from "./page-kit.ts";
 import { nextSchemaVersion, parseSchemaFields, schemaMetadata, schemaVersions } from "./schema-model.ts";
 import { collectionApiAccess, saveCollectionApiAccess } from "./collection-api-access.ts";
 
 export { nextSchemaVersion, parseSchemaFields, schemaVersions };
 
-export function mountSchemaEditor(host: HTMLElement, options: { api: string; tenant: string; collection: string; schemasJson: string; selectedVersion?: string; draftScope?: unknown; projectId?: unknown; run(effect: Effect.Effect<unknown, unknown>): void; select(version: string): void }) {
+function parseSampleDocuments(raw: string | undefined): SchemaDiffDocumentSample[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((entry): entry is { id: string; data: Record<string, unknown> } =>
+        Boolean(entry) && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string" &&
+        Boolean((entry as { data?: unknown }).data) && typeof (entry as { data?: unknown }).data === "object" && !Array.isArray((entry as { data?: unknown }).data),
+      )
+      .map(entry => ({ id: entry.id, data: entry.data }));
+  } catch {
+    return [];
+  }
+}
+
+export function mountSchemaEditor(host: HTMLElement, options: { api: string; tenant: string; collection: string; schemasJson: string; recordsJson?: string; selectedVersion?: string; draftScope?: unknown; projectId?: unknown; run(effect: Effect.Effect<unknown, unknown>): void; select(version: string): void }) {
   let schemas = schemaVersions(options.schemasJson);
+  let samples: SchemaDiffDocumentSample[] = parseSampleDocuments(options.recordsJson);
   let draftVersion: number | undefined;
   const selected = () => schemas.find(schema => schema.version === draftVersion) ?? schemas.find(schema => String(schema.version) === options.selectedVersion) ?? schemas.find(schema => schema.active) ?? schemas.at(-1);
   let draft = JSON.stringify(selected()?.fields ?? [], null, 2);
@@ -28,7 +46,23 @@ export function mountSchemaEditor(host: HTMLElement, options: { api: string; ten
   const versions = dropdown({ label: "Schema version" }, []);
   const text = node("textarea", { rows: "16", maxlength: "1048576", "aria-label": "Schema fields JSON" }, draft);
   const list = node("ol", { class: "schema-fields" });
+  const diffHost = node("div", { class: "schema-diff-preview", "aria-live": "polite" });
   const base = `${options.api}/database/schemas/${encodeURIComponent(options.collection)}`;
+  const scanLiveButton = button("Scan live records for migration preview", () => {
+    submit(
+      request(`${options.api}/database/documents/${encodeURIComponent(options.collection)}?tenantId=${encodeURIComponent(options.tenant)}&limit=100`).pipe(
+        Effect.tap((body) => Effect.sync(() => {
+          const docs = array(object(body).documents ?? body);
+          samples = docs
+            .map(object)
+            .filter(doc => typeof doc.id === "string" && doc.data !== null && typeof doc.data === "object" && !Array.isArray(doc.data))
+            .map(doc => ({ id: String(doc.id), data: doc.data as Record<string, unknown> }));
+          report = `Scanned ${samples.length} live record${samples.length === 1 ? "" : "s"} for schema migration impact.`;
+          redraw();
+        })),
+      ),
+    );
+  });
   /** What the last activation declared and skipped: kept across the refresh that follows it. */
   let report = "";
   const active = () => schemas.find((schema) => schema.active);
@@ -61,7 +95,23 @@ export function mountSchemaEditor(host: HTMLElement, options: { api: string; ten
     try {
       const entries = parseSchemaFields(text.value);
       for (const [index, entry] of entries.entries()) list.append(node("li", {}, node("span", {}, `${entry.field.label || entry.name} · ${entry.name} · ${entry.field._tag}${entry.field.required ? " · required" : ""}`), button("Move up", () => { const next = [...entries]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; setFields(next); }, { ...(index === 0 ? { disabled: "" } : {}), "aria-label": `Move ${entry.name} up` }), button("Remove", () => { if (window.confirm(`Remove field ${entry.name} from this draft? Existing records are retained.`)) setFields(entries.filter((_, at) => at !== index)); }, { "aria-label": `Remove field ${entry.name}` })));
-    } catch (cause) { status.replaceChildren(message(String(cause), true)); }
+      const preview = diffCollectionSchemas(active()?.fields ?? [], entries, samples);
+      const diffRows = preview.changes.length
+        ? preview.changes.map(change => dataRow(
+            `${change.field} (${change.kind})`,
+            `${change.summary}${change.sampleAffectedIds.length ? ` Examples: ${change.sampleAffectedIds.join(", ")}.` : ""}`,
+            badge(change.severity === "breaking" ? "failed" : change.severity === "warning" ? "degraded" : "ready"),
+          ))
+        : [dataRow("No changes", preview.summary, badge("ready"))];
+      diffHost.replaceChildren(
+        rowsCard("Migration impact preview", ...diffRows),
+        node("p", { class: "muted" }, preview.summary),
+        scanLiveButton,
+      );
+    } catch (cause) {
+      status.replaceChildren(message(String(cause), true));
+      diffHost.replaceChildren();
+    }
   }
   function setFields(fields: readonly CollectionFieldEntry[]) { text.value = JSON.stringify(fields, null, 2); draft = text.value; dirty = true; draftVersion ??= selected()?.version; retain(); redraw(); }
   text.addEventListener("input", () => { draft = text.value; dirty = true; draftVersion ??= selected()?.version; retain(); redraw(); });
@@ -94,7 +144,7 @@ export function mountSchemaEditor(host: HTMLElement, options: { api: string; ten
     dirty = false; draftVersion = undefined; retain();
   })));
   const activate = button("Activate selected schema", () => { const schema = selected(); if (schema && window.confirm(`Activate schema v${schema.version} for future writes? Existing records are retained.`)) submit(Effect.map(request(`${base}/activate`, "POST", { tenantId: options.tenant, version: schema.version }), body => { report = describeActivation(body); })); }, selected()?.active || !selected() ? { disabled: "" } : {});
-  host.replaceChildren(node("h2", {}, "Collection schema"), message("Schema versions govern future writes. Existing records are retained. Raw JSON supports all field metadata and nested definitions."), access.element, versions, activate, list, builder, node("label", {}, "Fields JSON", text), save, button("Discard schema draft", () => { if (!window.confirm("Discard this unsaved schema draft?")) return; dirty = false; draftVersion = undefined; draft = JSON.stringify(selected()?.fields ?? [], null, 2); text.value = draft; retain(); redraw(); }), status, journalStatus);
+  host.replaceChildren(node("h2", {}, "Collection schema"), message("Schema versions govern future writes. Existing records are retained. Raw JSON supports all field metadata and nested definitions."), access.element, versions, activate, list, diffHost, builder, node("label", {}, "Fields JSON", text), save, button("Discard schema draft", () => { if (!window.confirm("Discard this unsaved schema draft?")) return; dirty = false; draftVersion = undefined; draft = JSON.stringify(selected()?.fields ?? [], null, 2); text.value = draft; retain(); redraw(); }), status, journalStatus);
   redraw();
   return {
     update(next: { schemasJson: string; selectedVersion?: string }) {

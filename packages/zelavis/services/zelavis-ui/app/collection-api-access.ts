@@ -9,6 +9,11 @@ type Exposure = NonNullable<StoredCollectionSchema["interfaces"]>;
 const interfaces = [
   ["rest", "REST"],
   ["rpc", "HTTP query and action routes"],
+  ["graphql", "GraphQL (queries, mutations & subscriptions)"],
+  ["soap", "SOAP 1.1 / 1.2 & WSDL"],
+  ["jsonrpc", "JSON-RPC 2.0 & OpenRPC"],
+  ["odata", "OData v4"],
+  ["connect", "gRPC / Connect (.proto)"],
   ["mcp", "MCP tools"],
   ["openapi", "OpenAPI description"],
   ["typescript", "TypeScript declarations"],

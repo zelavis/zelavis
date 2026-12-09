@@ -144,7 +144,7 @@ export const mediaScreen = Effect.fn("ui.mediaScreen")(function*(context: Screen
   // Gallery order is a Project preference, so it is read from and written to the Project's own runtime.
   const settings = object(yield* request(`${scoped.api.basePath}/runtime/settings`).pipe(Effect.catch(() => Effect.succeed({}))));
   const orderedPaths = array(object(object(settings.preferences).media).orderedPaths).map(String);
-  const island = document.createElement("fuzor-island");
+  const island = document.createElement("fz-island");
   island.setAttribute("src", "media-gallery");
   island.setAttribute("props", JSON.stringify({ apiBase: scoped.api.basePath, settingsApi: scoped.api.basePath, orderedPaths }));
   return page(

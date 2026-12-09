@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { chromium } from "@playwright/test";
-import { createNodeHttpServer } from "../../../dist/core/runtime/node-http.js";
+import { createNodeHttpServer } from "../../../dist/adapters/network/node-http.js";
 import { buildRuntimeMenu } from "../../../dist/index.js";
 import { closeNodeServer } from "zelavis/runtimes/node";
 import { serverNavigationMenu } from "../src/server-navigation.ts";
@@ -279,7 +279,7 @@ try {
     }));
     const platformRows = await rootRows();
     assert.ok(platformRows.every(row => row.artwork), "each root item renders its icon");
-    if (hasFuzorIcon) assert.ok(platformRows.every(row => row.element === "fuzor-icon" && row.name?.startsWith("zelavis:")), "the sidebar renders the official Fuzor icon component");
+    if (hasFuzorIcon) assert.ok(platformRows.every(row => row.element === "fz-icon" && row.name?.startsWith("zelavis:")), "the sidebar renders the official Fuzor icon component");
     assert.equal(await page.locator('.navigation-panel nav a[href*="/projects/view-lab"]').count(), 0);
     const projectsLink = platformNav.getByRole("link", { name: "Projects", exact: true });
     await projectsLink.locator("svg").waitFor();
@@ -341,7 +341,7 @@ try {
       return { title: anchor.title, element: icon?.localName, name: icon?.getAttribute("name"), artwork: icon?.matches("svg") ? icon.querySelector("path")?.getAttribute("d") : icon?.querySelector("svg path")?.getAttribute("d") };
     }));
     assert.ok(projectRows.every(row => row.artwork), "each Project menu item renders its icon");
-    if (hasFuzorIcon) assert.ok(projectRows.every(row => row.element === "fuzor-icon" && row.name?.startsWith("zelavis:")), "the Project slide renders the official Fuzor icon component");
+    if (hasFuzorIcon) assert.ok(projectRows.every(row => row.element === "fz-icon" && row.name?.startsWith("zelavis:")), "the Project slide renders the official Fuzor icon component");
     await page.locator("swiper-slide.navigation-panel[aria-hidden=false]").getByRole("button", { name: "Back to Platform", exact: true }).click();
     await page.waitForURL(url => url.pathname === "/zelavis/projects" || url.pathname === "/zelavis/");
     assert.equal(await page.locator('.navigation-panel nav a[title="View laboratory"]').count(), 0);
@@ -399,18 +399,18 @@ try {
       link.remove();
     });
     await page.waitForURL(/\/zelavis\/projects\/view-lab\/domains/, { timeout: 10000 });
-    await page.locator("fuzor-router.server-workspace [data-domains-connect]").waitFor();
-    assert.ok(await page.locator("fuzor-router.server-workspace").getByRole("heading", { name: "Connect a hostname", exact: true }).isVisible(), "static Domains card renders immediately without waiting for data");
-    const skeletons = page.locator("fuzor-router.server-workspace [data-project-domains] [data-fz-skeleton]");
+    await page.locator("fz-router.server-workspace [data-domains-connect]").waitFor();
+    assert.ok(await page.locator("fz-router.server-workspace").getByRole("heading", { name: "Connect a hostname", exact: true }).isVisible(), "static Domains card renders immediately without waiting for data");
+    const skeletons = page.locator("fz-router.server-workspace [data-project-domains] [data-fz-skeleton]");
     assert.equal(await skeletons.count(), 2, "compile-time layout-matched skeleton cards appear while data is pending");
     assert.equal(await skeletons.first().getAttribute("aria-hidden"), "true");
     assert.equal(await skeletons.first().evaluate(el => el.inert), true);
-    assert.equal(await page.locator("fuzor-router.server-workspace [data-domains-workspace]").getAttribute("data-fz-state"), "pending");
+    assert.equal(await page.locator("fz-router.server-workspace [data-domains-workspace]").getAttribute("data-fz-state"), "pending");
     releaseDomainsData();
-    await page.locator('fuzor-router.server-workspace [data-domain="app.example.com"]').waitFor();
+    await page.locator('fz-router.server-workspace [data-domain="app.example.com"]').waitFor();
     assert.equal(await skeletons.count(), 0, "skeleton cards are removed atomically when real rows commit");
-    assert.equal(await page.locator("fuzor-router.server-workspace [data-domains-workspace]").getAttribute("data-fz-state"), "ready");
-    assert.equal(await page.locator("fuzor-router.server-workspace a[data-domain-open]").getAttribute("href"), "https://app.example.com/");
+    assert.equal(await page.locator("fz-router.server-workspace [data-domains-workspace]").getAttribute("data-fz-state"), "ready");
+    assert.equal(await page.locator("fz-router.server-workspace a[data-domain-open]").getAttribute("href"), "https://app.example.com/");
   } finally {
     releaseDomainsData();
     await page.unroute("**/_fuzor/data/**", holdDomainsData);
@@ -425,9 +425,9 @@ try {
   try {
     await page.goForward();
     await page.waitForURL(/\/zelavis\/projects\/view-lab\/domains/, { timeout: 10000 });
-    assert.equal(await page.locator("fuzor-router.server-workspace [data-project-domains] [data-fz-skeleton]").count(), 1, "repeat visit adapts skeleton count to observed geometry");
+    assert.equal(await page.locator("fz-router.server-workspace [data-project-domains] [data-fz-skeleton]").count(), 1, "repeat visit adapts skeleton count to observed geometry");
     releaseSecondDomainsData();
-    await page.locator('fuzor-router.server-workspace [data-domain="app.example.com"]').waitFor();
+    await page.locator('fz-router.server-workspace [data-domain="app.example.com"]').waitFor();
   } finally {
     releaseSecondDomainsData();
     await page.unroute("**/_fuzor/data/**", holdSecondDomainsData);
@@ -783,10 +783,10 @@ try {
     assert.equal(JSON.parse(await json.inputValue()).title, `Utility draft ${library}`);
     const first = JSON.parse(await json.inputValue());
     await json.fill(JSON.stringify({ ...first, title: `Unsaved ${library}` }, null, 2));
-    await page.evaluate(() => { const swiper = document.querySelector("swiper-container"); window.viewIdentity = { input: document.querySelector('[aria-label="Selected record JSON"]'), client: document.querySelector("fuzor-client[data-fuzor-component]"), swiper, index: swiper.swiper.activeIndex, grid: document.querySelector(".database-grid").firstElementChild }; });
+    await page.evaluate(() => { const swiper = document.querySelector("swiper-container"); window.viewIdentity = { input: document.querySelector('[aria-label="Selected record JSON"]'), client: document.querySelector("fz-client[data-fz-component]"), swiper, index: swiper.swiper.activeIndex, grid: document.querySelector(".database-grid").firstElementChild }; });
     await refresh();
     assert.equal(JSON.parse(await json.inputValue()).title, `Unsaved ${library}`);
-    assert.ok(await page.evaluate(() => { const id = window.viewIdentity; return id.input === document.querySelector('[aria-label="Selected record JSON"]') && id.client === document.querySelector("fuzor-client[data-fuzor-component]") && id.swiper === document.querySelector("swiper-container") && id.index === id.swiper.swiper.activeIndex && id.grid === document.querySelector(".database-grid").firstElementChild; }), `${library}: state and DOM owners retained`);
+    assert.ok(await page.evaluate(() => { const id = window.viewIdentity; return id.input === document.querySelector('[aria-label="Selected record JSON"]') && id.client === document.querySelector("fz-client[data-fz-component]") && id.swiper === document.querySelector("swiper-container") && id.index === id.swiper.swiper.activeIndex && id.grid === document.querySelector(".database-grid").firstElementChild; }), `${library}: state and DOM owners retained`);
     await page.getByRole("button", { name: "Stage record JSON", exact: true }).click();
     await refresh();
     assert.equal(await page.getByRole("button", { name: "Save changes", exact: true }).isEnabled(), true);
@@ -804,7 +804,7 @@ try {
     console.log(`${library}: retained grid/inspector/sidebar and draft; failed save retained draft; retry persisted it`);
   }
   assert.equal(saved, 1);
-  await page.evaluate(() => { window.viewIdentity = { swiper: document.querySelector("swiper-container"), client: document.querySelector("fuzor-client[data-fuzor-component]") }; });
+  await page.evaluate(() => { window.viewIdentity = { swiper: document.querySelector("swiper-container"), client: document.querySelector("fz-client[data-fz-component]") }; });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Selected record JSON").fill('{"title":"Mobile draft"}');
   const mobileSwitches = page.getByRole("navigation", { name: "Sidebar view switches" });
@@ -817,7 +817,7 @@ try {
   await page.locator(".sidebar-utilities").getByRole("button", { name: "Back to navigation", exact: true }).click();
   await page.getByLabel("Selected record JSON").waitFor({ state: "visible" });
   assert.equal(JSON.parse(await page.getByLabel("Selected record JSON").inputValue()).title, "Mobile draft");
-  await page.evaluate(() => { window.viewIdentity = { swiper: document.querySelector("swiper-container"), client: document.querySelector("fuzor-client[data-fuzor-component]") }; });
+  await page.evaluate(() => { window.viewIdentity = { swiper: document.querySelector("swiper-container"), client: document.querySelector("fz-client[data-fz-component]") }; });
 
   await mobileSwitches.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByRole("button", { name: "Open navigation", exact: true }).click();
@@ -827,7 +827,7 @@ try {
   await page.goBack();
   await page.getByLabel("Selected record JSON").waitFor({ state: "visible" });
   assert.equal(JSON.parse(await page.getByLabel("Selected record JSON").inputValue()).title, "Mobile draft");
-  assert.ok(await page.evaluate(() => window.viewIdentity.swiper === document.querySelector("swiper-container") && window.viewIdentity.client === document.querySelector("fuzor-client[data-fuzor-component]")));
+  assert.ok(await page.evaluate(() => window.viewIdentity.swiper === document.querySelector("swiper-container") && window.viewIdentity.client === document.querySelector("fz-client[data-fz-component]")));
   await page.reload({ waitUntil: "networkidle" });
   await page.getByLabel("Selected record JSON").waitFor({ state: "visible" });
   assert.equal(JSON.parse(await page.getByLabel("Selected record JSON").inputValue()).title, "Mobile draft");

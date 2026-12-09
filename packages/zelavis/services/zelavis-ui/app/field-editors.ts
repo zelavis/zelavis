@@ -67,7 +67,7 @@ function fieldInput(name: string, definition: ContentSchemaDefinition, value: un
 
   if (isRichTextSchemaField(name, definition)) {
     if (disabled) return node("textarea", { rows: "6", disabled: "", placeholder }, textOf(value));
-    const island = document.createElement("fuzor-island");
+    const island = document.createElement("fz-island");
     island.setAttribute("src", "rich-text");
     island.setAttribute("props", JSON.stringify({ value: textOf(value), placeholder, mediaItems: context.media, fileItems: context.files }));
     island.addEventListener("rich-change", event => report(String((event as CustomEvent<string>).detail)));

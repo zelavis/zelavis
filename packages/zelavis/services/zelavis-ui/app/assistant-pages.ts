@@ -31,7 +31,7 @@ export const assistantScreen = Effect.fn("ui.assistantScreen")(function*(context
   const history = node("div", { class: "actions" },
     link("New conversation", search(), { class: thread ? "" : "primary" }),
     ...threads.slice(0, 8).map(entry => link(label(entry.title, "Conversation"), search(label(entry.id, "")), { class: label(entry.id, "") === (thread ? label(thread.id, "") : "") ? "primary" : "" })));
-  const island = document.createElement("fuzor-island");
+  const island = document.createElement("fz-island");
   island.setAttribute("src", "assistant-chat");
   island.setAttribute("props", JSON.stringify({ api, projectId, threadId: thread ? label(thread.id, "") : "", thread }));
   return page(node("div", { class: "toolbar" }, node("label", {}, node("span", {}, "Scope"), scope), button("Refresh", () => context.refresh())), history, card(undefined, island));

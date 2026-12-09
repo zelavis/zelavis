@@ -79,6 +79,50 @@ export const request = Effect.fn("new-ui.request")(function*(path: string, metho
   })));
 });
 
+/** Raw text/XML/JSON API call bounded to the Zelavis API prefix (used by the API Explorer for GraphQL, SOAP, WSDL, OData, Proto, and Connect). */
+export const requestRaw = Effect.fn("new-ui.requestRaw")(function*(
+  path: string,
+  options: {
+    readonly method?: string;
+    readonly headers?: Readonly<Record<string, string>>;
+    readonly body?: string;
+    readonly timeoutSeconds?: number;
+  } = {},
+) {
+  const apiPrefix = API_PREFIX;
+  if (!path.startsWith(apiPrefix) || path.includes("..")) {
+    return yield* Effect.fail(new ApiError({ message: "Refused a request outside the Zelavis API." }));
+  }
+  const timeoutSeconds = options.timeoutSeconds ?? 30;
+  const started = performance.now();
+  const response = yield* Effect.tryPromise({
+    try: (signal) =>
+      fetch(path, {
+        signal,
+        method: options.method ?? "GET",
+        credentials: "same-origin",
+        headers: options.headers ?? { accept: "*/*" },
+        ...(options.body !== undefined ? { body: options.body } : {}),
+      }),
+    catch: (cause) => new ApiError({ message: cause instanceof Error ? cause.message : "Could not connect to Zelavis." }),
+  }).pipe(
+    Effect.timeout(`${timeoutSeconds} seconds`),
+    Effect.mapError((error) =>
+      error instanceof ApiError ? error : new ApiError({ message: `Zelavis did not respond within ${timeoutSeconds} seconds.` }),
+    ),
+  );
+  const text = yield* responseText(response);
+  const durationMs = Math.max(0, Math.round(performance.now() - started));
+  return {
+    status: response.status,
+    ok: response.ok,
+    contentType: response.headers.get("content-type") ?? "text/plain",
+    headers: Object.fromEntries(response.headers.entries()),
+    text,
+    durationMs,
+  };
+});
+
 export function object(value: unknown): Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
 export function array(value: unknown): unknown[] { return Array.isArray(value) ? value : []; }
 export function label(value: unknown, fallback = "—"): string { return typeof value === "string" || typeof value === "number" ? String(value) : fallback; }

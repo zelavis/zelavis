@@ -1,6 +1,7 @@
 import { VOCABULARY } from "./permission-vocabulary.ts";
 import { Effect } from "effect";
 import { array, label, object, request, type Config, type Project } from "./api.ts";
+import { apiExplorerScreen } from "./api-explorer-page.ts";
 import { authUsersScreen } from "./auth-management-pages.ts";
 import { button, empty, link, node } from "./dom.ts";
 import { badge, card, columns, dataRow, facts, flashNotice, page, resourceNotice, rowsCard, setFlash, statCard } from "./page-kit.ts";
@@ -12,7 +13,7 @@ import { canAccess } from "./navigation-menu.ts";
 import { dnsAutomationCards } from "./dns-automation.ts";
 import { formatBytes } from "./storage-pages.ts";
 
-type HostPath = "/server" | "/server/resources" | "/server/backups" | "/server/runtimes" | "/server/domains" | "/server/database" | "/server/storage" | "/server/workloads" | "/server/security" | "/server/access" | "/server/access/users" | "/server/access/roles" | "/server/access/permissions";
+type HostPath = "/server" | "/server/resources" | "/server/backups" | "/server/runtimes" | "/server/domains" | "/server/database" | "/server/database/api" | "/server/storage" | "/server/workloads" | "/server/security" | "/server/access" | "/server/access/users" | "/server/access/roles" | "/server/access/permissions";
 
 /** Server pages about the host itself: the overview, backends, domains, the System Store, security and access. */
 
@@ -222,21 +223,43 @@ export const systemStoreScreen = Effect.fn("ui.systemStoreScreen")(function*(con
         node("thead", {}, node("tr", {}, node("th", { scope: "col" }, "Table"), node("th", { scope: "col" }, "Records"))),
         node("tbody", {}, ...namespaces.map(entry => node("tr", {}, node("td", {}, link(label(entry.namespace), tableLink(label(entry.namespace, "")))), node("td", {}, label(entry.recordCount)))))))
       : empty("No backend tables", "Nothing is stored yet.");
-    return page(notice, card(undefined, body));
+    return page(notice, node("div", { class: "actions" }, link("API Explorer", "/server/database/api")), card(undefined, body));
   }
 
   const query = new URLSearchParams({ limit: "50", ...(after === undefined ? {} : { after }) });
   const result = object(yield* request(`${api}/${encodeURIComponent(namespace)}/records?${query}`));
   const records = array(result.records).map(object);
   const next = typeof result.next === "string" ? result.next : undefined;
-  const body = records.length
-    ? node("div", { class: "table-wrap" }, node("table", {},
-      node("thead", {}, node("tr", {}, ...["Key", "Value", "Updated"].map(title => node("th", { scope: "col" }, title)))),
-      node("tbody", {}, ...records.map(record => node("tr", {}, node("td", { class: "k-secret" }, label(record.key)), node("td", {}, node("pre", {}, JSON.stringify(record.value, null, 2))), node("td", {}, label(record.updatedAt)))))))
-    : empty("No records on this page", "This table has nothing here.");
+  const gridRecords = records.map((record, index) => {
+    const rawValue = record.value;
+    const isPlainObj = rawValue !== null && typeof rawValue === "object" && !Array.isArray(rawValue);
+    const updatedAt = label(record.updatedAt, "");
+    const data: Record<string, unknown> = isPlainObj
+      ? { ...(rawValue as Record<string, unknown>), ...(updatedAt ? { updatedAt } : {}) }
+      : { value: rawValue ?? null, ...(updatedAt ? { updatedAt } : {}) };
+    return {
+      id: label(record.key, `row-${index}`),
+      data,
+    };
+  });
+  let body: HTMLElement;
+  if (gridRecords.length > 0) {
+    const island = document.createElement("fz-island");
+    island.setAttribute("src", "database-grid");
+    island.setAttribute("props", JSON.stringify({
+      readonly: true,
+      collection: namespace,
+      recordsJson: JSON.stringify(gridRecords),
+    }));
+    body = node("div", { class: "persistent-grid" }, island);
+  } else {
+    body = empty("No records on this page", "This table has nothing here.");
+  }
   return page(notice,
-    node("div", { class: "toolbar" }, node("strong", {}, namespace), link("All tables", "/server/database")),
-    card(undefined, body),
+    node("div", { class: "database-head" },
+      node("div", { class: "database-title" }, node("strong", {}, namespace), node("span", { class: "muted" }, "in Platform System Store")),
+      node("div", { class: "actions" }, link("API Explorer", "/server/database/api"), link("All tables", "/server/database"))),
+    body,
     node("div", { class: "actions" },
       ...(after === undefined ? [] : [link("First page", tableLink(namespace))]),
       ...(next === undefined ? [] : [link("Next page", tableLink(namespace, next))])));
@@ -262,18 +285,30 @@ export const securityScreen = Effect.fn("ui.securityScreen")(function*(_context:
       dataRow("Application secrets", "Secret presence, file permissions, and accidental public exposure checks.", badge("planned"))));
 });
 
-const PROCESSES = [
-  ["zelavis-runtime", "Main dashboard and service runtime."],
-  ["site-host", "Local website hosting worker for project domains."],
-  ["database-writer", "Serialized local SQL writes and event-log append flow."],
-  ["backup-scheduler", "Snapshot queue and backup windows."]
+const FALLBACK_LIMITS = [
+  ["Sustained CPU", "Warn above 70%, mark critical above 90%."],
+  ["Memory pressure", "Warn above 80% used RAM, mark critical above 95%."],
+  ["Disk capacity", "Warn above 80% volume usage, mark critical above 92%."],
+  ["Request error rate", "Warn above 5% 5xx errors, mark critical above 15%."],
 ] as const;
-const LIMITS = [
-  ["Sustained CPU", "Warn above 70% for 10 minutes, mark critical above 90%."],
-  ["Memory pressure", "Watch used RAM, cache pressure, and swap activity together."],
-  ["Disk capacity", "Warn before local media, database files, and backups fill the volume."],
-  ["Outbound traffic", "Track project traffic so small VPS plans do not surprise the user."]
-] as const;
+
+const numOrNull = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+
+const fmtPercentOrUnavailable = (value: unknown): string => {
+  const n = numOrNull(value);
+  return n === null ? "unavailable" : `${n}%`;
+};
+
+const fmtBytesOrUnavailable = (value: unknown): string => {
+  const n = numOrNull(value);
+  return n === null ? "unavailable" : formatBytes(n);
+};
+
+const fmtMsOrUnavailable = (value: unknown): string => {
+  const n = numOrNull(value);
+  return n === null ? "unavailable" : `${n} ms`;
+};
 
 /** Fuzor owns this URL-backed 4-tab view (Overview, Processes, Storage, Limits) for both Platform and Project. */
 export const resourcesScreen = Effect.fn("ui.resourcesScreen")(function*(
@@ -282,68 +317,138 @@ export const resourcesScreen = Effect.fn("ui.resourcesScreen")(function*(
 ) {
   const requested = context.url.searchParams.get("resourceView");
   const view = requested === "processes" || requested === "storage" || requested === "limits" ? requested : "overview";
-  const tab = (name: string, title: string) => node("button", { type: "button", "data-fuzor-view-value": name, class: view === name ? "primary" : "", "aria-pressed": String(view === name) }, title);
-  const panel = (views: readonly string[], content: HTMLElement) => { content.setAttribute("data-fuzor-view-values", views.join(" ")); content.hidden = !views.includes(view); return content; };
+  const tab = (name: string, title: string) => node("button", { type: "button", "data-fz-view-value": name, class: view === name ? "primary" : "", "aria-pressed": String(view === name) }, title);
+  const panel = (views: readonly string[], content: HTMLElement) => { content.setAttribute("data-fz-view-values", views.join(" ")); content.hidden = !views.includes(view); return content; };
+  const soft = <A>(effect: Effect.Effect<A, unknown>, fallback: A) => effect.pipe(Effect.catch(() => Effect.succeed(fallback)));
 
   if (projectScope) {
     const { project, scoped, base } = projectScope;
     const api = scoped.api.basePath;
+    const platformApi = context.config.api.basePath;
     const capabilities = object(scoped.capabilities);
     const hasDb = object(capabilities.database).available === true;
     const hasStorage = object(capabilities.storage).available === true;
-    const soft = <A>(effect: Effect.Effect<A, unknown>, fallback: A) => effect.pipe(Effect.catch(() => Effect.succeed(fallback)));
-    const [health, tenantsRes, shardsRes, filesRes] = yield* Effect.all([
+    const [health, tenantsRes, shardsRes, filesRes, metricsRes] = yield* Effect.all([
       hasDb ? soft(request(`${api}/database/health`), undefined) : Effect.succeed(undefined),
       hasDb ? soft(request(`${api}/database/tenants`), undefined) : Effect.succeed(undefined),
       hasDb ? soft(request(`${api}/database/shards`), undefined) : Effect.succeed(undefined),
       hasStorage ? soft(request(`${api}/storage/files`), undefined) : Effect.succeed(undefined),
-    ], { concurrency: 4 });
+      soft(request(`${platformApi}/runtime/projects/${encodeURIComponent(project.id)}/metrics`), undefined),
+    ], { concurrency: 5 });
     const healthObj = object(health);
     const tenants = array(object(tenantsRes).tenants);
     const shards = array(object(shardsRes).shards);
     const files = array(object(filesRes).files).map(object);
     const storageBytes = files.reduce((sum, entry) => sum + Number(entry.size || 0), 0);
+    const metricsObj = object(metricsRes);
+    const latest = object(metricsObj.latest);
+    const latestCpu = object(latest.cpu);
+    const latestMem = object(latest.memory);
+    const latestDisk = object(latest.disk);
+    const latestNet = object(latest.network);
+    const latestReq = object(latest.requests);
+    const projectAlerts = array(metricsObj.alerts).map(object);
     const runtimeStatus = label(project.runtime.status, "unknown");
     const runtimeEngine = label(object(object(scoped).runtime).engine, "node");
     const layout = project.dataLayout ? object(project.dataLayout) : undefined;
     const canOpenHost = canAccess(context.config.access, { permissions: ["server.manage"], scope: { type: "system" } });
+    const reqTotal = numOrNull(latestReq.total);
 
     const workspace = page(
       node("div", { class: "actions", "aria-label": "Resource views" }, tab("overview", "Overview"), tab("processes", "Processes"), tab("storage", "Storage"), tab("limits", "Limits")),
       panel(["overview"], columns(3,
-        statCard("Runtime", runtimeStatus, `Engine: ${runtimeEngine}`),
-        statCard("Database", hasDb ? label(healthObj.status, "ready") : "unavailable", hasDb ? `${tenants.length} tenant(s) · ${shards.length} shard(s)` : "Database subsystem not enabled"),
-        statCard("Storage", hasStorage ? formatBytes(storageBytes) : "unavailable", hasStorage ? `${files.length} stored file(s)` : "Storage subsystem not enabled"))),
+        statCard("Runtime", runtimeStatus, `Engine: ${runtimeEngine} · CPU ${fmtPercentOrUnavailable(latestCpu.utilizationPercent)} · RSS ${fmtBytesOrUnavailable(latestMem.rssBytes)}`),
+        statCard("Requests", reqTotal === null ? "unavailable" : `${reqTotal} req`, `p95 ${fmtMsOrUnavailable(latestReq.p95LatencyMs)} · errors ${fmtPercentOrUnavailable(latestReq.errorRatePercent)}`),
+        statCard("Storage", hasStorage ? formatBytes(storageBytes) : fmtBytesOrUnavailable(latestDisk.bytes), hasStorage ? `${files.length} stored file(s) · disk ${fmtBytesOrUnavailable(latestDisk.bytes)}` : `Database: ${hasDb ? label(healthObj.status, "ready") : "unavailable"}`))),
       panel(["overview", "processes"], rowsCard("Processes",
-        dataRow("App runtime", `${runtimeStatus} (${runtimeEngine})`, badge(runtimeStatus === "running" ? "ready" : runtimeStatus)),
+        dataRow("App runtime", `${runtimeStatus} (${runtimeEngine}) · CPU ${fmtPercentOrUnavailable(latestCpu.utilizationPercent)} · RSS ${fmtBytesOrUnavailable(latestMem.rssBytes)}`, badge(runtimeStatus === "running" ? "ready" : runtimeStatus)),
+        dataRow("Network & traffic", `rx ${fmtBytesOrUnavailable(latestNet.rxBytes)} · tx ${fmtBytesOrUnavailable(latestNet.txBytes)}`, badge(reqTotal === null ? "unavailable" : `${reqTotal} req`)),
         ...(layout?.current !== undefined ? [dataRow("Data layout", `Format ${label(layout.current)}${layout.target !== undefined && layout.target !== layout.current ? ` → target ${label(layout.target)}` : ""}`, badge("active"))] : []),
         dataRow("Runtime logs", "Inspect live execution logs and workload traces.", link("Open Logs", `${base}/logs`)))),
       panel(["storage"], rowsCard("Storage",
+        dataRow("Project disk usage", "Bounded local directory usage for this Project.", badge(fmtBytesOrUnavailable(latestDisk.bytes))),
         ...(hasDb ? [
           dataRow("Database tenants", `${tenants.length} active tenant(s)`, link("Open Tenants", `${base}/database/tenants`)),
           dataRow("Database shards", `${shards.length} shard(s)`, link("Open Shards", `${base}/database/shards`)),
         ] : []),
         ...(hasStorage ? [dataRow("Stored files", `${files.length} file(s) · ${formatBytes(storageBytes)}`, link("Open Storage", `${base}/storage`))] : [dataRow("Stored files", "Storage subsystem not enabled", badge("unavailable"))]))),
       panel(["overview", "limits"], rowsCard("Limits",
+        ...(projectAlerts.length > 0
+          ? projectAlerts.map(alert => dataRow(label(alert.title), label(alert.detail, label(alert.description, "")), badge(label(alert.status, "unavailable"))))
+          : []),
         dataRow("Host resource limits", "CPU, memory, disk, and outbound limits are enforced by the host Platform.", canOpenHost ? link("Open Platform Resources", "/server/resources?resourceView=limits") : badge("Managed by Platform")))),
     );
-    workspace.setAttribute("data-fuzor-view-query", "resourceView");
-    workspace.setAttribute("data-fuzor-view-default", "overview");
-    workspace.setAttribute("data-fuzor-view-active-class", "primary");
+    workspace.setAttribute("data-fz-view-query", "resourceView");
+    workspace.setAttribute("data-fz-view-default", "overview");
+    workspace.setAttribute("data-fz-view-active-class", "primary");
     return workspace;
   }
 
+  const apiBase = context.config.api.basePath;
+  const canReadDebug = canAccess(context.config.access, { permissions: ["server.debug.read"], scope: { type: "system" } });
+  const [metricsRes, processesRes] = yield* Effect.all([
+    soft(request(`${apiBase}/runtime/metrics`), undefined),
+    canReadDebug ? soft(request(`${apiBase}/runtime/debug/processes`), undefined) : Effect.succeed(undefined),
+  ], { concurrency: 2 });
+
+  const metricsObj = object(metricsRes);
+  const hasTelemetry = metricsRes !== undefined && Object.keys(object(metricsObj.latest)).length > 0;
+  const latest = object(metricsObj.latest);
+  const cpu = object(latest.cpu);
+  const mem = object(latest.memory);
+  const disk = object(latest.disk);
+  const net = object(latest.network);
+  const req = object(latest.requests);
+  const retention = object(metricsObj.retention);
+  const alerts = array(metricsObj.alerts).map(object);
+  const projectMetrics = array(metricsObj.projects).map(object);
+  const liveProcesses = array(object(processesRes).processes).map(object);
+  const reqTotal = numOrNull(req.total);
+
+  const processRows = liveProcesses.length > 0
+    ? liveProcesses.slice(0, 12).map(proc =>
+      dataRow(
+        `PID ${label(proc.pid)}${typeof proc.projectId === "string" ? ` · ${proc.projectId}` : ""}`,
+        label(proc.command, ""),
+        badge(label(proc.elapsed, "running"))))
+    : projectMetrics.length > 0
+      ? projectMetrics.map(entry => {
+        const pCpu = object(entry.cpu);
+        const pMem = object(entry.memory);
+        const pReq = object(entry.requests);
+        return dataRow(
+          label(entry.projectId),
+          `CPU ${fmtPercentOrUnavailable(pCpu.utilizationPercent)} · RSS ${fmtBytesOrUnavailable(pMem.rssBytes)} · ${numOrNull(pReq.total) ?? 0} req (p95 ${fmtMsOrUnavailable(pReq.p95LatencyMs)})`,
+          badge(fmtPercentOrUnavailable(pCpu.utilizationPercent)));
+      })
+      : [dataRow("Platform runtime", hasTelemetry ? `Process RSS ${fmtBytesOrUnavailable(mem.rssBytes)} · heap ${fmtBytesOrUnavailable(mem.heapUsedBytes)}` : "Process listing is unavailable on this runtime.", badge(hasTelemetry ? "active" : "unavailable"))];
+
+  const storageRows = [
+    dataRow("Host volume", hasTelemetry ? `${fmtBytesOrUnavailable(disk.usedBytes)} used of ${fmtBytesOrUnavailable(disk.totalBytes)} (${fmtBytesOrUnavailable(disk.availableBytes)} free)` : "Host filesystem metrics unavailable.", badge(fmtPercentOrUnavailable(disk.utilizationPercent))),
+    dataRow("Zelavis data directory", "Local databases, Project files, and retained snapshots.", badge(fmtBytesOrUnavailable(disk.dataDirectoryBytes))),
+    ...projectMetrics.map(entry => dataRow(`Project ${label(entry.projectId)}`, "Bounded per-Project directory footprint.", badge(fmtBytesOrUnavailable(object(entry.disk).bytes)))),
+  ];
+
+  const limitRows = alerts.length > 0
+    ? alerts.map(alert => dataRow(label(alert.title), label(alert.detail, label(alert.description, "")), badge(label(alert.status, "unavailable"))))
+    : FALLBACK_LIMITS.map(([title, detail]) => dataRow(title, detail, badge("unavailable")));
+
   const workspace = page(
     node("div", { class: "actions", "aria-label": "Resource views" }, tab("overview", "Overview"), tab("processes", "Processes"), tab("storage", "Storage"), tab("limits", "Limits")),
-    resourceNotice("Host metrics are not collected yet", "This Platform does not report CPU, memory, disk or network usage, so nothing is charted here rather than showing numbers that are not real. The rows below are what this page will cover."),
-    panel(["overview"], columns(3, statCard("CPU and memory", "planned", "Host pressure over time."), statCard("Disk", "planned", "What is consuming local storage."), statCard("Network", "planned", "Traffic per project."))),
-    panel(["overview", "processes"], rowsCard("Processes", ...PROCESSES.map(([title, detail]) => dataRow(title, detail, badge("planned"))))),
-    panel(["storage"], rowsCard("Storage", dataRow("Projects", "Project files and runtime state.", badge("planned")), dataRow("Databases", "Project databases and the System Store.", badge("planned")), dataRow("Backups and logs", "Retained snapshots and log files.", badge("planned")))),
-    panel(["overview", "limits"], rowsCard("Limits", ...LIMITS.map(([title, detail]) => dataRow(title, detail, badge("planned")))))
+    ...(hasTelemetry
+      ? []
+      : [resourceNotice("Host telemetry unavailable", "This runtime did not return operational metrics. Unavailable samples are reported explicitly rather than shown as zero.")]),
+    panel(["overview"], columns(3,
+      statCard("CPU and memory", hasTelemetry ? `${fmtPercentOrUnavailable(cpu.utilizationPercent)} · ${fmtPercentOrUnavailable(mem.utilizationPercent)}` : "unavailable", hasTelemetry ? `Load 1m: ${cpu.loadAverage1m ?? "unavailable"} · RSS ${fmtBytesOrUnavailable(mem.rssBytes)}` : "Host CPU and memory pressure."),
+      statCard("Disk", fmtPercentOrUnavailable(disk.utilizationPercent), hasTelemetry ? `Data dir: ${fmtBytesOrUnavailable(disk.dataDirectoryBytes)} · Free: ${fmtBytesOrUnavailable(disk.availableBytes)}` : "Local storage capacity."),
+      statCard("Network and requests", reqTotal === null ? "unavailable" : `${reqTotal} req`, hasTelemetry ? `p95 ${fmtMsOrUnavailable(req.p95LatencyMs)} · rx ${fmtBytesOrUnavailable(net.rxBytes)} · tx ${fmtBytesOrUnavailable(net.txBytes)} · ${label(retention.sampleCount, "0")} samples` : "Request latency, errors, and traffic."))),
+    panel(["overview", "processes"], rowsCard("Processes", ...processRows)),
+    panel(["storage"], rowsCard("Storage", ...storageRows)),
+    panel(["overview", "limits"], rowsCard("Limits", ...limitRows)),
   );
-  workspace.setAttribute("data-fuzor-view-query", "resourceView");
-  workspace.setAttribute("data-fuzor-view-default", "overview");
-  workspace.setAttribute("data-fuzor-view-active-class", "primary");
+  workspace.setAttribute("data-fz-view-query", "resourceView");
+  workspace.setAttribute("data-fz-view-default", "overview");
+  workspace.setAttribute("data-fz-view-active-class", "primary");
   return workspace;
 });
 
@@ -427,6 +532,7 @@ export const hostScreens = {
   "/server/runtimes": runtimesScreen,
   "/server/domains": domainsScreen,
   "/server/database": systemStoreScreen,
+  "/server/database/api": (context) => apiExplorerScreen(context),
   "/server/storage": platformStorageScreen,
   "/server/workloads": platformWorkloadsScreen,
   "/server/security": securityScreen,

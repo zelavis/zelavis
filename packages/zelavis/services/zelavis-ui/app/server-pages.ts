@@ -115,7 +115,7 @@ export const terminalScreen = Effect.fn("ui.terminalScreen")(function*(context: 
   const tabs = sessions.map((session, index) => button(`Session ${index + 1}`, () => context.setSearch({ session: session.id }), { class: session.id === selected?.id ? "primary" : "", "aria-pressed": String(session.id === selected?.id) }));
 
   const view = selected
-    ? (() => { const island = document.createElement("fuzor-island"); island.setAttribute("src", "terminal"); island.setAttribute("props", JSON.stringify({ apiBase: api, sessionId: selected.id })); return island; })()
+    ? (() => { const island = document.createElement("fz-island"); island.setAttribute("src", "terminal"); island.setAttribute("props", JSON.stringify({ apiBase: api, sessionId: selected.id })); return island; })()
     : empty("No open sessions", "Open a terminal to get a shell. It keeps running if you leave.");
   return node("section", { class: "panel" },
     heading("Terminal", ...tabs, open, ...close),

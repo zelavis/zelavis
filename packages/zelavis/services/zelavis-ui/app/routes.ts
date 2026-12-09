@@ -16,7 +16,11 @@ const routeHandle = (path: string): DashboardHandle => {
       : section ? section[0].toUpperCase() + section.slice(1) : "Project overview";
     return handle(title, "project", ...(section && !section.startsWith(":") ? [section] : []));
   }
-  if (path.startsWith("/server")) return handle(path.split("/")[2] ?? "Server", "server");
+  if (path.startsWith("/server")) {
+    const seg = path.split("/")[2];
+    const title = seg === "runtimes" ? "Deployment backends" : seg ? seg[0]!.toUpperCase() + seg.slice(1) : "Server";
+    return handle(title, "server");
+  }
   if (isAccountPath(path)) return handle(accountPageTitles[path]);
   if (path.startsWith("/settings")) return handle("Settings", "settings");
   if (path === "/auth") return handle("Auth", "auth");

@@ -57,7 +57,7 @@ window.addEventListener("message", event => {
 
 function familyOf(element: Element): string | undefined {
   if (customElements.get(element.localName)) return;
-  const name = element.localName.replace(/^(?:zv|fuzor)-/, "");
+  const name = element.localName.replace(/^(?:zv|fz)-/, "");
   if (name === element.localName) return;
   return families.find(family => name === family || name.startsWith(family + "-"));
 }
