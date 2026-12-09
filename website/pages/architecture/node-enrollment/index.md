@@ -53,8 +53,8 @@ Give the Platform a hostname with HTTPS first, or pin its self-signed certificat
 ### The enrollment listener
 
 For a Platform reached by IP address, the Platform can serve a narrow HTTPS listener
-(`adapters/_enrollment-listener.ts`) with its own self-signed certificate
-(`adapters/_platform-tls.ts`; key kept at 0600 in the Platform data directory, renewed when it
+(`adapters/agent/_enrollment-listener.ts`) with its own self-signed certificate
+(`adapters/network/_platform-tls.ts`; key kept at 0600 in the Platform data directory, renewed when it
 stops covering the addresses or nears expiry). The listener forwards only the enrollment and
 public-trust refresh `POST` paths to the runtime; every other path is a 404 that never reaches the
 runtime, bodies are capped at 64 KiB and connections at 64, so opening its port exposes no

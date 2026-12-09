@@ -228,7 +228,7 @@ fire `ui:*` events (`ui:value-change`, `ui:open-change`), take their colours fro
 presentational elements come from `service-elements.js` and are unchanged.
 
 The discovery entry at `/zelavis/api/v1/runtime/service-ui.js` loads only the component families whose `zv-*` or
-canonical `fuzor-*` tags appear in the document, including markup inserted later. Repeated tags share one import.
+canonical `fz-*` tags appear in the document, including markup inserted later. Repeated tags share one import.
 Discovery covers the document's light DOM; a page that puts components exclusively inside a shadow root registers
 them in its own bundle.
 The stylesheet remains at `runtime/service-ui.css`; component and shared modules load from

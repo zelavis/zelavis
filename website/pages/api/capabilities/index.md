@@ -7,11 +7,13 @@ title: "Generated App capabilities and MCP"
 
 Zelavis uses the mounted route contract to describe Platform and plugin operations in OpenAPI and MCP. A route defined with Effect Schema can share its input, output, and descriptions with both interfaces. MCP tool calls dispatch through the same route that serves HTTP and retain the caller's authorization.
 
-For Apps, active collection schemas and workload definitions produce a Tenant-scoped capability graph. The App projects that graph into its capability manifest, OpenAPI, MCP, and TypeScript declarations. It generates collection CRUD and query operations and adds search, aggregation, graph, spatial, and vector operations when the active schema supports them. Workload discovery reads JSDoc, persisted JSON Schemas, and the module’s declarative contract export. Discovery does not evaluate workload modules.
+For Apps, active collection schemas and workload definitions produce a Tenant-scoped capability graph. The App projects that graph through its [Interface Lenses](/architecture/interface-lenses/) into REST/RPC routes, OpenAPI 3.1, GraphQL (queries, mutations, and SSE subscriptions), SOAP 1.1/1.2 & WSDL 1.1, JSON-RPC 2.0 & OpenRPC 1.3, OData v4, gRPC/Connect (`.proto`), MCP, and TypeScript declarations. It generates collection CRUD and query operations and adds search, aggregation, graph, spatial, and vector operations when the active schema supports them. Workload discovery reads JSDoc, persisted JSON Schemas, and the module’s declarative contract export. Discovery does not evaluate workload modules.
 
-## Dashboard API & Access
+## Dashboard API & Access and API Explorer
 
-Open **Collection schema → API & Access** from a table in Project Database. In Content Studio, open the content type’s **Fields → Type Settings**. The section shows the active schema’s generated App interfaces and collection-wide access. Changes take effect when the dashboard saves and activates a new schema version.
+Open **Collection schema → API & Access** from a table in Project Database. In Content Studio, open the content type’s **Fields → Type Settings**. The section shows the active schema’s generated App interfaces (including per-lens toggles for REST, RPC, GraphQL, SOAP, JSON-RPC, OData, gRPC/Connect, MCP, OpenAPI, and TypeScript) and collection-wide access. Changes take effect when the dashboard saves and activates a new schema version.
+
+Open **Database → API Explorer** (`/projects/:projectId/database/api`) to inspect live generated schemas (GraphQL SDL, OpenAPI 3.1, WSDL 1.1, OpenRPC 1.3, OData `$metadata`, Protobuf `.proto`, TypeScript `.d.ts`) and run interactive queries or envelopes against the Project's App gateway.
 
 The interface controls apply to generated App capabilities. Generic Database access keeps its own permissions. Public read access in the App’s default Tenant exposes the entire collection through its enabled App read operations.
 
@@ -24,6 +26,16 @@ Use the Platform's API base path, normally `/zelavis/api/v1`, with the following
 | `GET /runtime/projects/:projectId/app/capabilities` | The caller's live collection and workload manifest |
 | `GET /runtime/projects/:projectId/app/openapi.json` | App OpenAPI 3.1 |
 | `GET /runtime/projects/:projectId/app/types.d.ts` | App-specific TypeScript declarations |
+| `POST /runtime/projects/:projectId/app/graphql` | GraphQL queries, mutations, and SSE subscriptions |
+| `GET /runtime/projects/:projectId/app/graphql/schema.graphql` | Projected GraphQL SDL schema |
+| `GET /runtime/projects/:projectId/app/graphql/subscriptions` | GraphQL real-time SSE event-log subscriptions |
+| `POST /runtime/projects/:projectId/app/soap` | SOAP 1.1 / 1.2 XML execution |
+| `GET /runtime/projects/:projectId/app/soap/wsdl` | Projected WSDL 1.1 / XSD 1.0 contract |
+| `POST /runtime/projects/:projectId/app/jsonrpc` | JSON-RPC 2.0 single & batch execution (`rpc.discover`) |
+| `GET /runtime/projects/:projectId/app/jsonrpc/openrpc.json` | Projected OpenRPC 1.3.2 specification |
+| `GET /runtime/projects/:projectId/app/odata` | OData v4 Service Document (`/$metadata` and EntitySet CRUD/queries) |
+| `POST /runtime/projects/:projectId/app/connect/:service/:method` | gRPC / Connect Protocol v1 unary JSON RPC |
+| `GET /runtime/projects/:projectId/app/connect/schema.proto` | Projected Proto3 `.proto` schema |
 | `POST /runtime/projects/:projectId/mcp` | App MCP tools and resources |
 | `POST /runtime/mcp` | Platform MCP tools and resources |
 

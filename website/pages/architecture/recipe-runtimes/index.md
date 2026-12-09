@@ -378,7 +378,7 @@ software is not updated; WordPress updates itself from wp-admin.
 
 ### The Node RecipeHost and the phase process
 
-The Node implementation (`adapters/_recipe-host.ts`) enforces what the interface only
+The Node implementation (`adapters/recipes/_recipe-host.ts`) enforces what the interface only
 describes. Every path is relative to the Project directory; absolute paths, `..` and any
 symbolic link along the way are refused, and files are written through a temporary file
 opened with `O_NOFOLLOW`. A command runs only from a table of absolute executables the host

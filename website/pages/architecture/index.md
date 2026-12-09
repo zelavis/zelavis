@@ -26,6 +26,7 @@ Architecture docs should describe real current behavior and stable design constr
 - [Service Model](/architecture/service-model/): apps, plugins and frontends, and how they load.
 - [Marketplace Allow-List](/architecture/marketplace-allowlist/): what an installation may install, and why the list can be fetched from anywhere.
 - [Endpoint-Backed Capabilities](/architecture/endpoint-backed-capabilities/): every capability is an endpoint first.
+- [Interface Lenses and the Unified Lens Kernel](/architecture/interface-lenses/): projecting one Capability Graph into REST, GraphQL, SOAP/WSDL, JSON-RPC/OpenRPC, OData v4, gRPC/Connect, MCP, OpenAPI, and TypeScript.
 
 ## Access and assistants
 

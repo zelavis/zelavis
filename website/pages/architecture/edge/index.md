@@ -158,7 +158,7 @@ operator zone without creating any DNS record. The
 - **Providers.** Core owns the DNS provider contract (`zelavis/edge/dns-provider`).
   First-party drivers live behind the adapter boundary and are handed to the
   composition by the host adapter: Cloudflare under Node
-  (`packages/zelavis/src/adapters/_dns-cloudflare.ts`). A plugin adds another by
+  (`packages/zelavis/src/adapters/providers/_dns-cloudflare.ts`). A plugin adds another by
   declaring `zelavis/edge:dns` and exporting `service.dnsProviders`
   (`defineDnsProviders`); a plugin provider named like a built-in one is refused
   (`dns_provider_conflict` in the Platform log), never used in its place.
