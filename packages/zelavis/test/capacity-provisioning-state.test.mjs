@@ -10,7 +10,7 @@ import {
   PROVISIONING_STATE_NAMESPACE,
   aesGcmSecretCodec,
   createProvisioningState,
-} from "../.capacity-build/index.js";
+} from "./_capacity-module.mjs";
 
 const STACK = "capacity-1";
 const STAGE = "prod";

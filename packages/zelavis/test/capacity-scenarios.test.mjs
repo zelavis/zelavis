@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { startFakeHetzner } from "./_fake-hetzner.mjs";
 import { capacityStack, makeRunner, makeState, observeOrigins } from "./_alchemy-headless.mjs";
-import { capacityNodeName } from "../.capacity-build/index.js";
+import { capacityNodeName } from "./_capacity-module.mjs";
 
 async function harness(t) {
   const fake = await startFakeHetzner();

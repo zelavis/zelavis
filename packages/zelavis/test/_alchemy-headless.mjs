@@ -8,7 +8,7 @@ import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as State from "alchemy/State";
-import { capacityIdentity, hetznerCapacityStack, makeAlchemyRunner } from "../.capacity-build/index.js";
+import { capacityIdentity, hetznerCapacityStack, makeAlchemyRunner } from "./_capacity-module.mjs";
 
 export const STACK = "zelavis-capacity";
 export const STAGE = "test";

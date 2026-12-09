@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { workerFirstBoot, workerFirstBootScript } from "../.capacity-build/index.js";
+import { workerFirstBoot, workerFirstBootScript } from "./_capacity-module.mjs";
 
 const good = {
   platformUrl: "https://panel.example.com/zelavis",

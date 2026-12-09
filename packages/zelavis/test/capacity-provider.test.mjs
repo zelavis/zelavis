@@ -15,7 +15,7 @@ import {
   createHetznerCloud,
   deployKeyName,
   platformLabelValue,
-} from "../.capacity-build/index.js";
+} from "./_capacity-module.mjs";
 
 const GB = 1024 ** 3;
 const MACHINE_CLASSES = [

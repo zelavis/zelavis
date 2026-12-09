@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { capacityIdentity, capacityLabels, capacityNodeName } from "../.capacity-build/index.js";
+import { capacityIdentity, capacityLabels, capacityNodeName } from "./_capacity-module.mjs";
 
 const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 

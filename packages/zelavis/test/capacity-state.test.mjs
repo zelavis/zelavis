@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import { createMemorySystemStore } from "zelavis";
 import { startFakeHetzner } from "./_fake-hetzner.mjs";
 import { STACK, STAGE, capacityStack, makeRunner } from "./_alchemy-headless.mjs";
-import { PROVISIONING_STATE_NAMESPACE, aesGcmSecretCodec, createProvisioningState } from "../.capacity-build/index.js";
+import { PROVISIONING_STATE_NAMESPACE, aesGcmSecretCodec, createProvisioningState } from "./_capacity-module.mjs";
 
 const codec = () => aesGcmSecretCodec(randomBytes(32));
 

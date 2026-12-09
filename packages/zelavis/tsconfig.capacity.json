@@ -2,7 +2,7 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "rootDir": "src/adapters/capacity",
-    "outDir": ".capacity-build",
+    "outDir": ".zelavis/build/capacity",
     "declaration": false
   },
   "include": ["src/adapters/capacity/**/*.ts"],

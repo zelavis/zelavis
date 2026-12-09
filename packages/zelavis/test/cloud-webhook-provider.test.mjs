@@ -6,7 +6,7 @@ import { Effect, Semaphore } from "effect";
 import { createWebhookCapacityProvider, CLOUD_WEBHOOK_NODES_NAMESPACE } from "../dist/platform/cloud-webhook-provider.js";
 import { composeCloudCapacity } from "../dist/platform/cloud-engine.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
-import { capacityNodeName } from "../.capacity-build/index.js";
+import { capacityNodeName } from "./_capacity-module.mjs";
 const secret = "webhook_signing_secret_01234567890123456789";
 const policy = { location: "rack-a", image: "worker-image", maxNodes: 2, machineClasses: [{ name: "small", cpuCores: 2, memoryBytes: 2 * 1024 ** 3, diskBytes: 40 * 1024 ** 3 }] };
 async function setup(t, overrides = {}) {

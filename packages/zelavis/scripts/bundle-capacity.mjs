@@ -22,7 +22,7 @@ mkdirSync(outDirectory, { recursive: true });
 const STUB = "__zelavisUnavailableResolve";
 let patched = 0;
 const bundle = await rolldown({
-  input: resolve(root, ".capacity-build/index.js"),
+  input: resolve(root, ".zelavis/build/capacity/index.js"),
   platform: "node",
   external: [/^node:/, /^effect(\/|$)/, /^zelavis(\/|$)/, /^@effect\/platform-bun(\/|$)/],
   plugins: [{
