@@ -1,0 +1,69 @@
+{
+  "name": "@zelavis/charts",
+  "version": "1.0.0-alpha.1",
+  "private": false,
+  "description": "Official Zelavis charts plugin with ChartSpecV1 IR, telemetry and database providers, scoped caching, dashboards, exports, and schedules.",
+  "license": "MIT",
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "zelavis": {
+    "kind": "plugin",
+    "namespace": "charts",
+    "capabilities": [
+      "api:routes",
+      "dashboard:menu"
+    ],
+    "marketplace": {
+      "title": "Charts",
+      "summary": "Operational and data visualizations over telemetry, documents, columns, and measures with scoped caching, dashboards, and scheduled exports.",
+      "categories": [
+        "analytics",
+        "official"
+      ],
+      "tags": [
+        "charts",
+        "dashboards",
+        "telemetry",
+        "exports"
+      ]
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm run typecheck && node --test \"test/**/*.test.mjs\""
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zelavis/zelavis.git",
+    "directory": "zelavis-services/charts"
+  },
+  "peerDependencies": {
+    "zelavis": ">=2.0.0-alpha.47",
+    "effect": "4.0.0"
+  },
+  "devDependencies": {
+    "effect": "4.0.0",
+    "typescript": "^7.0.2",
+    "zelavis": "workspace:*"
+  },
+  "keywords": [
+    "zelavis",
+    "plugin",
+    "charts",
+    "dashboards",
+    "analytics"
+  ]
+}
