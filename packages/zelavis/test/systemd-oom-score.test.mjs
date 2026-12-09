@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { unitsWithOomScores } from "../dist/adapters/_systemd-oom-score.js";
-import { PROJECT_OOM_SCORE_ADJ } from "../dist/adapters/_project-oom-score.js";
+import { unitsWithOomScores } from "../dist/adapters/installation/_systemd-oom-score.js";
+import { PROJECT_OOM_SCORE_ADJ } from "../dist/adapters/projects/_project-oom-score.js";
 
 const template = name => readFile(new URL(`../../../distribution/runtime/${name}`, import.meta.url), "utf8");
 

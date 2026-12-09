@@ -131,8 +131,8 @@ if (phase === "create") {
 } else if (phase === "seed") {
   // A controlled historical recipe on a stopped Project and a stopped Platform; not a released version.
   assert.notEqual(execFileSync("sh", ["-c", "systemctl is-active zelavis.service 2>/dev/null || true"], { encoding: "utf8" }).trim(), "active");
-  const { createLocalSqliteSystemStore } = await import(pathToFileURL(`${platform}/dist/adapters/_sqlite-system-store.js`).href);
-  const { digestArtifactDirectory } = await import(pathToFileURL(`${platform}/dist/adapters/_recipe-artifact.js`).href);
+  const { createLocalSqliteSystemStore } = await import(pathToFileURL(`${platform}/dist/adapters/storage/_sqlite-system-store.js`).href);
+  const { digestArtifactDirectory } = await import(pathToFileURL(`${platform}/dist/adapters/recipes/_recipe-artifact.js`).href);
   const frozen = `${directory}/.zelavis/recipe/package`;
   const manifest = JSON.parse(await readFile(`${frozen}/package.json`, "utf8"));
   manifest.version = "0.0.0-qualification";

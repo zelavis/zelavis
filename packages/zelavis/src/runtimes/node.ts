@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import { IntegrationFailure, integration, present, integrationValue, unwrapFailure } from "../core/runtime/effect-boundary.js";
 import type { Server } from "node:http";
-import { createNodeHttpServer } from "../core/runtime/node-http.js";
+import { createNodeHttpServer } from "../adapters/network/node-http.js";
 import type { Zelavis } from "../index.js";
 
 export const node = true;

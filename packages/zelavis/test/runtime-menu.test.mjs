@@ -54,7 +54,7 @@ test("GET /runtime/menu serves Platform's versioned, caller-filtered menu with l
     ["Overview", "Users", "Roles", "Permissions"],
   );
   assert.equal(auth.items[0].target, "native");
-  // Dynamic System Store namespaces appear under Server -> Database, and Server has the exact 12-item canonical list
+  // Platform Server -> Database matches the unified Database layout: Overview, API Explorer, System Tables (with live System Store namespaces)
   const server = ownerMenu.items.find((item) => item.title === "Server");
   assert.deepEqual(
     server.items.map((item) => item.title),
@@ -62,12 +62,17 @@ test("GET /runtime/menu serves Platform's versioned, caller-filtered menu with l
   );
   assert.equal(server.items.some((item) => item.title === "Access"), false);
   const serverDb = server.items.find((item) => item.path === "/server/database");
-  assert.ok(serverDb.items.some((item) => item.title === "zelavis.platform.projects"));
+  assert.deepEqual(
+    serverDb.items.map((item) => item.title),
+    ["Overview", "API Explorer", "System Tables"],
+  );
+  const platformSystemTables = serverDb.items.find((item) => item.title === "System Tables");
+  assert.ok(platformSystemTables.items.some((item) => item.title === "zelavis.platform.projects"));
 
-  // Structural skeleton mode (`includeDynamic: false`) omits dynamic namespaces
+  // Structural skeleton mode (`includeDynamic: false`) omits dynamic System Tables namespaces
   const staticMenu = await client.runtime.menu({ includeDynamic: false });
   const staticDb = staticMenu.items.find((item) => item.title === "Server").items.find((item) => item.path === "/server/database");
-  assert.equal(staticDb.items, undefined);
+  assert.deepEqual(staticDb.items.map((item) => item.title), ["Overview", "API Explorer"]);
 
   // Unprivileged authenticated customer sees ONLY Projects (server-side filtering!)
   principal = { id: "cust", type: "user", roles: ["customer"], permissions: [], grants: [] };
@@ -164,11 +169,21 @@ test("GET /runtime/menu serves a Project Zelavis instance's own menu with instan
     ["Overview", "Database", "Storage", "Workloads", "Resources", "Fabric", "Deployment backends", "Security", "Backups", "Logs", "Terminal"],
   );
   const dbItem = server.items.find((item) => item.title === "Database");
+  const dbTopTitles = dbItem.items.map((item) => item.title);
+  assert.ok(dbTopTitles.includes("Create Table"));
+  assert.ok(dbTopTitles.includes("API Explorer"));
   assert.ok(dbItem.items.some((item) => item.title === "orders" && item.search?.databaseTable === "orders"));
+  for (const moved of ["Tenants", "Cross-Tenant Indexes", "Shards", "Images"]) {
+    assert.ok(!dbTopTitles.includes(moved), `${moved} belongs inside System Tables, not top-level Database`);
+  }
   const pluginTables = dbItem.items.find((item) => item.title === "Plugin Tables");
   assert.ok(pluginTables.items.some((item) => item.title === "billing · invoices"));
   const systemTables = dbItem.items.find((item) => item.title === "System Tables");
-  assert.ok(systemTables.items.length > 0);
+  const sysTitles = systemTables.items.map((item) => item.title);
+  for (const expected of ["Tenants", "Cross-Tenant Indexes", "Shards", "Images"]) {
+    assert.ok(sysTitles.includes(expected), `${expected} should live inside System Tables`);
+  }
+  assert.ok(systemTables.items.length > 4);
 
   const workloadsItem = server.items.find((item) => item.title === "Workloads");
   const functionsItem = workloadsItem.items.find((item) => item.title === "Functions");

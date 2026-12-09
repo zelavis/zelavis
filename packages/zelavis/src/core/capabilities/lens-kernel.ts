@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+import { integration, present } from "../runtime/effect-boundary.js";
 import type {
   ZelavisCapabilityDescriptor,
   ZelavisDataLensKind,
@@ -29,6 +31,17 @@ export interface ZelavisLensRelationInclude {
   readonly fields?: readonly string[];
 }
 
+export interface ZelavisLensPageInfo {
+  readonly hasNextPage: boolean;
+  readonly startCursor: string | null;
+  readonly endCursor: string | null;
+}
+
+export interface ZelavisLensEdge<TNode = Record<string, unknown>> {
+  readonly cursor: string;
+  readonly node: TNode;
+}
+
 export interface ZelavisLensProjection {
   /**
    * Pushed-down `data` field paths to project directly inside `zelavis/db`
@@ -45,6 +58,11 @@ export interface ZelavisLensProjection {
    * - `"row"`: flat tabular record `{ _id, _collection, _version, _createdAt, _updatedAt, ...data }`
    */
   readonly format?: ZelavisLensOutputFormat;
+  /**
+   * When `true`, forces cursor-backed pagination (`findPage`) and emits Relay-compatible
+   * `edges` and `pageInfo` alongside `documents`.
+   */
+  readonly includeCursors?: boolean;
 }
 
 export interface ZelavisLensExecutionPlan {
@@ -206,4 +224,93 @@ export function applyLensOutputFormat(
     return projectDocumentToRow(body);
   }
   return body;
+}
+
+/**
+ * Builds a Relay-compatible `{ edges, pageInfo }` envelope from a `zelavis/db`
+ * `findPage` result (`documents`, `cursors`, `next`).
+ */
+export function buildRelayPageEnvelope<TNode extends Record<string, unknown>>(input: {
+  readonly documents: readonly TNode[];
+  readonly cursors?: readonly string[];
+  readonly next?: string;
+}): {
+  readonly documents: readonly TNode[];
+  readonly edges: readonly ZelavisLensEdge<TNode>[];
+  readonly pageInfo: ZelavisLensPageInfo;
+} {
+  const { documents, cursors, next } = input;
+  const edges: ZelavisLensEdge<TNode>[] = documents.map((node, idx) => ({
+    cursor: cursors?.[idx] ?? String(node.id ?? idx),
+    node,
+  }));
+  return {
+    documents,
+    edges,
+    pageInfo: {
+      hasNextPage: Boolean(next),
+      startCursor: edges.length > 0 ? edges[0]!.cursor : null,
+      endCursor: next ?? (edges.length > 0 ? edges[edges.length - 1]!.cursor : null),
+    },
+  };
+}
+
+/**
+ * Per-request DataLoader-style cache for batched relation loading across
+ * interface lenses (GraphQL nested edges, OData `$expand`, lens `include`).
+ *
+ * Caches `(targetCollection, selectKey, id)` so repeated references across
+ * sibling rows or nested branches are fetched from `zelavis/db` at most once.
+ */
+export function createLensRelationBatchLoader(
+  fetchBatch: (
+    targetCollection: string,
+    ids: readonly string[],
+    select?: readonly string[],
+  ) => Promise<ReadonlyMap<string, Record<string, unknown>>>,
+): (
+  targetCollection: string,
+  ids: readonly string[],
+  select?: readonly string[],
+) => Promise<ReadonlyMap<string, Record<string, unknown>>> {
+  const cache = new Map<string, Map<string, Record<string, unknown> | null>>();
+  return (targetCollection, ids, select) => {
+    const normalizedSelect = normalizeLensSelectFields(select);
+    const cacheKey = `${targetCollection}::${normalizedSelect ? normalizedSelect.join(",") : "*"}`;
+    let bucket = cache.get(cacheKey);
+    if (!bucket) {
+      bucket = new Map<string, Record<string, unknown> | null>();
+      cache.set(cacheKey, bucket);
+    }
+    const missing: string[] = [];
+    const seenMissing = new Set<string>();
+    for (const id of ids) {
+      if (!id || bucket.has(id) || seenMissing.has(id)) continue;
+      seenMissing.add(id);
+      missing.push(id);
+    }
+    if (missing.length === 0) {
+      const hit = new Map<string, Record<string, unknown>>();
+      for (const id of ids) {
+        const val = bucket.get(id);
+        if (val) hit.set(id, val);
+      }
+      return Promise.resolve(hit);
+    }
+    const targetBucket = bucket;
+    return present(
+      Effect.gen(function* () {
+        const loaded = yield* integration(() => fetchBatch(targetCollection, missing, normalizedSelect));
+        for (const id of missing) {
+          targetBucket.set(id, loaded.get(id) ?? null);
+        }
+        const out = new Map<string, Record<string, unknown>>();
+        for (const id of ids) {
+          const val = targetBucket.get(id);
+          if (val) out.set(id, val);
+        }
+        return out;
+      }),
+    );
+  };
 }

@@ -8,10 +8,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { Effect, Fiber } from "effect";
 
-import { createRecipeProjectRuntime } from "../dist/adapters/_recipe-project-runtime.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
+import { createRecipeProjectRuntime } from "../dist/adapters/recipes/_recipe-project-runtime.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
 import { effectOperations } from "../dist/core/runtime/effect-boundary.js";
-import { loopbackPortAccepts } from "../dist/adapters/_loopback-probe.js";
+import { loopbackPortAccepts } from "../dist/adapters/network/_loopback-probe.js";
 
 const MANIFEST = {
   contract: 1,

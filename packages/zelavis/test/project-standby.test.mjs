@@ -11,12 +11,12 @@ import { join } from "node:path";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createFileMasterSecretProvider } from "../dist/adapters/_node-master-secret.js";
+import { createFileMasterSecretProvider } from "../dist/adapters/storage/_node-master-secret.js";
 import { attachMasterSecretProvider } from "../dist/platform/master-secret.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { createNodeProcessProjectRuntime } from "../dist/adapters/_node-project-runtime.js";
-import { projectLeaseConfiguration, projectLeaseEnvironment, PROJECT_AUTH_SEALING_SECRET_ENV } from "../dist/adapters/_project-lease-environment.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { createNodeProcessProjectRuntime } from "../dist/adapters/projects/_node-project-runtime.js";
+import { projectLeaseConfiguration, projectLeaseEnvironment, PROJECT_AUTH_SEALING_SECRET_ENV } from "../dist/adapters/projects/_project-lease-environment.js";
 import { ZELAVIS_GATEWAY_AUTHORITY_HEADER } from "../dist/platform/gateway-authority.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 

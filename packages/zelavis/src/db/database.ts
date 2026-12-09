@@ -111,7 +111,7 @@ export interface TenantApi {
  */
 export type SharedDocumentsApi = Pick<
   DocumentsApi,
-  "listCollections" | "collectionExists" | "findById" | "findMany" | "findPage"
+  "listCollections" | "collectionExists" | "findById" | "findByIds" | "findMany" | "findPage"
 >;
 
 /**

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Sandbox only. No endpoint override and no production credentials or real money.
 import { randomUUID } from "node:crypto";
-import { namecheapRegistrar } from "../../packages/zelavis/dist/adapters/_registrar-namecheap.js";
+import { namecheapRegistrar } from "../../packages/zelavis/dist/adapters/providers/_registrar-namecheap.js";
 
 const required = ["NAMECHEAP_SANDBOX_API_USER", "NAMECHEAP_SANDBOX_API_KEY", "NAMECHEAP_SANDBOX_CLIENT_IP"];
 const missing = required.filter(name => !process.env[name]);

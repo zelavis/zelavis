@@ -2,7 +2,7 @@ import { chmod, copyFile, cp, mkdir, readFile, realpath, symlink, writeFile } fr
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { Effect } from "effect";
-import { sealNodeRuntimeArtifact } from "../../dist/adapters/_node-runtime-artifact.js";
+import { sealNodeRuntimeArtifact } from "../../dist/adapters/runtime/_node-runtime-artifact.js";
 
 /** Hermetic executable fixture: actual compiled engine, contained production
  * dependencies and a copied private Node. No network or developer symlinks. */

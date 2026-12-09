@@ -12,7 +12,7 @@ import {
   guardControlPlaneHost,
   resolveVerifiedBinding,
 } from "../dist/platform/public-domain-forwarder.js";
-import { fetchNodeSite } from "../dist/adapters/_node-site-fetch.js";
+import { fetchNodeSite } from "../dist/adapters/network/_node-site-fetch.js";
 import { Zelavis, zelavis, createInMemoryDomainBindingStore, defineAdapter } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";

@@ -9,7 +9,7 @@ import test from "node:test";
 // the composition, and nothing in the runtime-neutral layers names one.
 const drivers = ["_dns-cloudflare", "_registrar-namecheap"];
 const source = fileURLToPath(new URL("../src/", import.meta.url));
-const allowed = new Set(["adapters/node.ts", ...drivers.map(name => `adapters/${name}.ts`)]);
+const allowed = new Set(["adapters/node.ts", ...drivers.map(name => `adapters/providers/${name}.ts`)]);
 
 const files = directory => readdirSync(directory, { withFileTypes: true }).flatMap(entry =>
   entry.isDirectory() ? files(join(directory, entry.name)) : entry.name.endsWith(".ts") ? [join(directory, entry.name)] : []);
@@ -42,7 +42,7 @@ process.on("exit", () => { process.stderr.write("\\nLOADED " + JSON.stringify(se
   assert.ok(line, result.stderr);
   const loaded = JSON.parse(line.slice("LOADED ".length));
   assert.ok(loaded.some(url => url.endsWith("/dist/edge/index.js")), "the recorder saw the entries");
-  assert.deepEqual(loaded.filter(url => url.includes("/dist/adapters/capacity/") || drivers.some(name => url.endsWith(`/dist/adapters/${name}.js`))), []);
+  assert.deepEqual(loaded.filter(url => url.includes("/dist/adapters/capacity/") || drivers.some(name => url.endsWith(`/dist/adapters/providers/${name}.js`))), []);
 });
 
 

@@ -12,17 +12,17 @@ import * as Scope from "effect/Scope";
 import { NODE_RUNTIME_PROTOCOL } from "./_node-runtime-protocol.js";
 import { evaluate, integration, IntegrationFailure, present } from "../core/runtime/effect-boundary.js";
 import { shutdownOnSignals } from "../runtimes/node.js";
-import { createNodeProjectHost } from "./_node-project-host.js";
-import { serveNodeProjectControl } from "./_node-project-control.js";
-import { projectProcessEnvironment } from "./_project-process-environment.js";
-import { inheritedAppShardEnvironment } from "./_app-shard-environment.js";
-import { inheritedProjectLeaseEnvironment } from "./_project-lease-environment.js";
-import { raiseProjectOomScore } from "./_project-oom-score.js";
+import { createNodeProjectHost } from "./runtime/_node-project-host.js";
+import { serveNodeProjectControl } from "./projects/_node-project-control.js";
+import { projectProcessEnvironment } from "./projects/_project-process-environment.js";
+import { inheritedAppShardEnvironment } from "./projects/_app-shard-environment.js";
+import { inheritedProjectLeaseEnvironment } from "./projects/_project-lease-environment.js";
+import { raiseProjectOomScore } from "./projects/_project-oom-score.js";
 import type { RuntimeRelease } from "../core/runtime/handover.js";
-import type { NodeRuntimeExecution } from "./_node-runtime-supervisor.js";
+import type { NodeRuntimeExecution } from "./runtime/_node-runtime-supervisor.js";
 
 const exec = promisify(execFile);
-const verifier = fileURLToPath(new URL("./_node-project-engine-verifier.js", import.meta.url));
+const verifier = fileURLToPath(new URL("./runtime/_node-project-engine-verifier.js", import.meta.url));
 const executionPaths = objectFields<Pick<NodeRuntimeExecution, "executable" | "worker" | "module" | "cwd">>({
   executable: isString, worker: isString, module: isString, cwd: isString,
 });

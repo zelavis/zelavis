@@ -12,8 +12,8 @@ import {
   createAgentProcessClient,
   createAgentProcessServer,
   readAgentToken,
-} from "../dist/adapters/_agent-ipc.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
+} from "../dist/adapters/agent/_agent-ipc.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
 
 const closers = new Set();
 after(async () => {
@@ -299,8 +299,8 @@ test("the Agent runs as its own process, outliving the Platform that drove it", 
   const agentScript = join(directory, "agent.mjs");
   await writeFile(
     agentScript,
-    `import { createAgentProcessServer } from "${new URL("../dist/adapters/_agent-ipc.js", import.meta.url).href}";
-     import { createLocalAgentProcessRunner } from "${new URL("../dist/adapters/_agent-process-runner.js", import.meta.url).href}";
+    `import { createAgentProcessServer } from "${new URL("../dist/adapters/agent/_agent-ipc.js", import.meta.url).href}";
+     import { createLocalAgentProcessRunner } from "${new URL("../dist/adapters/agent/_agent-process-runner.js", import.meta.url).href}";
      const server = await createAgentProcessServer({
        directory: ${JSON.stringify(join(directory, "endpoint"))},
        runner: createLocalAgentProcessRunner({ stateDirectory: ${JSON.stringify(join(directory, "state"))}, graceMs: 500 }),

@@ -9,8 +9,8 @@ import {
   createMemorySystemStore, zelavis,
 } from "../dist/index.js";
 import { mutateServiceRegistry, createMemoryServiceRegistryStore } from "../dist/platform/settings.js";
-import { createLocalFileStorage } from "../dist/adapters/_shared.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+import { createLocalFileStorage } from "../dist/adapters/storage/local-storage.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 
 function directory(t) {
   const path = mkdtempSync(join(tmpdir(), "zv-registry-"));
@@ -251,7 +251,7 @@ test("SQLite registry mutations survive competing processes and reopen", async (
   initial.close();
   const children = [0, 1].map((id) => {
     const child = spawn(process.execPath, ["--input-type=module", "-e", `
-      import { createLocalSqliteSystemStore } from ${JSON.stringify(new URL("../dist/adapters/_sqlite-system-store.js", import.meta.url).href)};
+      import { createLocalSqliteSystemStore } from ${JSON.stringify(new URL("../dist/adapters/storage/_sqlite-system-store.js", import.meta.url).href)};
       import { createSystemStoreServiceRegistryStore, mutateServiceRegistry } from ${JSON.stringify(new URL("../dist/platform/settings.js", import.meta.url).href)};
       const store = createLocalSqliteSystemStore({ filename: ${JSON.stringify(filename)} });
       const registry = createSystemStoreServiceRegistryStore(store);
@@ -298,7 +298,7 @@ test("Bun SQLite adapter enforces atomic value guards and independent registry C
   const result = spawnSync("bun", ["--eval", `
     import assert from "node:assert/strict";
     import { Database } from "bun:sqlite";
-    import { createBunSqliteSystemStore } from ${JSON.stringify(new URL("../dist/adapters/_bun-sqlite-system-store.js", import.meta.url).href)};
+    import { createBunSqliteSystemStore } from ${JSON.stringify(new URL("../dist/adapters/storage/_bun-sqlite-system-store.js", import.meta.url).href)};
     import { createSystemStoreServiceRegistryStore, mutateServiceRegistry } from ${JSON.stringify(new URL("../dist/platform/settings.js", import.meta.url).href)};
     const filename = ${JSON.stringify(filename)};
     const a = await createBunSqliteSystemStore({ filename });

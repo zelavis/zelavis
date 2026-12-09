@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { existsSync, writeFileSync } from "node:fs";
 import { Zelavis } from "/repo/packages/zelavis/dist/index.js";
 import { nodeAdapter } from "/repo/packages/zelavis/dist/adapters/node.js";
-import { createLocalSqliteSystemStore } from "/repo/packages/zelavis/dist/adapters/_sqlite-system-store.js";
+import { createLocalSqliteSystemStore } from "/repo/packages/zelavis/dist/adapters/storage/_sqlite-system-store.js";
 import { createZelavisClient } from "/repo/packages/zelavis/dist/sdk/fetch.js";
 import { virtualRangeFor } from "/repo/packages/zelavis/dist/db/topology.js";
 

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createLocalProjectRuntime } from "../dist/adapters/_local-project-runtime.js";
+import { createLocalProjectRuntime } from "../dist/adapters/projects/_local-project-runtime.js";
 
 test("local Project router forwards committed placement to its Agent", async () => {
   const root = await mkdtemp(join(tmpdir(), "zelavis-placement-router-"));

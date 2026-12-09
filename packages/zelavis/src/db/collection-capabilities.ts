@@ -2,6 +2,7 @@ import { isFiniteNumber, isRecord } from "../core/json-validation.js";
 import * as Effect from "effect/Effect";
 import {
   applyLensOutputFormat,
+  buildRelayPageEnvelope,
   combineCapabilityInputSchema,
   normalizeLensSelectFields,
   parseSelectQueryParam,
@@ -18,6 +19,7 @@ import type { ZelavisAccessRequirement } from "../core/runtime/contracts.js";
 import { integration, present } from "../core/runtime/effect-boundary.js";
 import type {
   Collection,
+  DocumentCursor,
   DocumentFilter,
   DocumentSort,
   MeasureOperation,
@@ -402,7 +404,9 @@ export function compileCollectionSchemaCapabilities(
   // 1. list (GET /collections/<col>)
   const listQueryParams = {
     limit: { type: "integer" as const, description: "Maximum number of documents to return (1..500).", default: 50 },
+    first: { type: "integer" as const, description: "Relay cursor pagination page size alias for `limit` (1..500)." },
     offset: { type: "integer" as const, description: "Number of matching documents to skip." },
+    after: { type: "string" as const, description: "Opaque Relay cursor returned by `pageInfo.endCursor` to fetch the next page." },
     orderBy: { type: "string" as const, description: "Optional field path to sort by." },
     direction: { type: "string" as const, enum: ["asc", "desc"], description: "Sort direction." },
     select: { type: "string" as const, description: "Optional comma-separated `data` field paths to project inside `zelavis/db`." },
@@ -452,6 +456,11 @@ export function compileCollectionSchemaCapabilities(
         description: "Structured `zelavis/db` DocumentFilter predicates.",
         items: { type: "object", additionalProperties: true },
       },
+      related: {
+        type: "array",
+        description: "Nested relation filter pushdowns (`{ edge, id?, equals?, where? }`) resolved against target collections.",
+        items: { type: "object", additionalProperties: true },
+      },
       orderBy: {
         type: "array",
         items: {
@@ -464,7 +473,9 @@ export function compileCollectionSchemaCapabilities(
         },
       },
       limit: { type: "integer", default: 50 },
+      first: { type: "integer", description: "Relay cursor pagination page size alias for `limit` (1..500)." },
       offset: { type: "integer" },
+      after: { type: "string", description: "Opaque Relay cursor returned by `pageInfo.endCursor`." },
       select: {
         type: "array",
         items: { type: "string" },
@@ -765,6 +776,16 @@ export function compileCollectionSchemaCapabilities(
         equals: {
           ...partialDataSchema,
           description: "Optional field equality filter narrowing the summarized set.",
+        },
+        where: {
+          type: "array",
+          description: "Optional structured `zelavis/db` DocumentFilter predicates narrowing the summarized set.",
+          items: { type: "object", additionalProperties: true },
+        },
+        related: {
+          type: "array",
+          description: "Optional nested relation filter pushdowns (`{ edge, id?, equals?, where? }`) narrowing the summarized set.",
+          items: { type: "object", additionalProperties: true },
         },
       },
       additionalProperties: false,
@@ -1134,8 +1155,10 @@ export function executeCollectionCapability(input: {
   readonly id?: string;
   readonly query: URLSearchParams;
   readonly body: unknown;
-  /** Optional pushed-down Lens projection (`fields` and `format: "document" | "row"`). */
+  /** Optional pushed-down Lens projection (`fields`, `include`, `includeCursors`, and `format: "document" | "row"`). */
   readonly projection?: ZelavisLensProjection;
+  /** Optional caller authorization check before pushing down cross-collection relation filters or includes. */
+  readonly canReadCollection?: (targetCollection: string) => Promise<boolean> | boolean;
 }): Promise<{ readonly status: number; readonly body: unknown }> {
   return present(
     Effect.gen(function* () {
@@ -1149,24 +1172,210 @@ export function executeCollectionCapability(input: {
       const bodySelect = Array.isArray(bodyObj.select)
         ? bodyObj.select.filter((item): item is string => typeof item === "string")
         : undefined;
-      const selectFields = normalizeLensSelectFields(
+      const rawSelect = normalizeLensSelectFields(
         input.projection?.fields ?? bodySelect ?? parseSelectQueryParam(input.query.get("select")),
       );
+      const selectFields = rawSelect && input.projection?.include && input.projection.include.length > 0
+        ? normalizeLensSelectFields([
+            ...rawSelect,
+            ...input.projection.include
+              .map((inc) => declarations.edges.find((e) => e.name === inc.edge || e.path === inc.edge)?.name)
+              .filter((p): p is string => Boolean(p)),
+          ])
+        : rawSelect;
       const rawFormat = input.projection?.format ?? bodyObj.format ?? input.query.get("format");
       const outputFormat: ZelavisLensOutputFormat = rawFormat === "row" ? "row" : "document";
+
+      const resolveRelationFilters = (
+        rawRelated: unknown,
+      ): Effect.Effect<{ readonly empty: boolean; readonly filters: readonly DocumentFilter[] }, unknown> =>
+        Effect.gen(function* () {
+          if (!Array.isArray(rawRelated) || rawRelated.length === 0) {
+            return { empty: false, filters: [] };
+          }
+          const filters: DocumentFilter[] = [];
+          for (const rawClause of rawRelated) {
+            if (!isRecord(rawClause)) {
+              throw new CollectionCapabilityExecutionError(400, "Each `related` filter clause must be an object.");
+            }
+            const edgeName =
+              typeof rawClause.edge === "string"
+                ? rawClause.edge
+                : typeof rawClause.reference === "string"
+                  ? rawClause.reference
+                  : "";
+            const edgeDecl = declarations.edges.find((e) => e.name === edgeName || e.path === edgeName);
+            if (!edgeDecl) {
+              throw new CollectionCapabilityExecutionError(
+                400,
+                `Unknown relation edge "${edgeName}" on collection "${collection}".`,
+              );
+            }
+            if (isReservedCollectionName(edgeDecl.collection)) {
+              throw new CollectionCapabilityExecutionError(403, "Related collection is unavailable to this caller.");
+            }
+            if (input.canReadCollection) {
+              const allowed = yield* integration(() => Promise.resolve(input.canReadCollection!(edgeDecl.collection)));
+              if (!allowed) {
+                throw new CollectionCapabilityExecutionError(403, "Related collection is unavailable to this caller.");
+              }
+            }
+            const targetWhere: DocumentFilter[] = [
+              ...equalsToWhereFilters(rawClause.equals),
+              ...(Array.isArray(rawClause.where) ? (rawClause.where as DocumentFilter[]) : []),
+            ];
+            let targetIds: string[];
+            if (typeof rawClause.id === "string" && rawClause.id.length > 0) {
+              if (targetWhere.length === 0) {
+                targetIds = [rawClause.id];
+              } else {
+                const matched = yield* integration(() =>
+                  tenant.documents.findMany({
+                    collection: edgeDecl.collection,
+                    where: targetWhere,
+                    limit: 500,
+                  }),
+                );
+                targetIds = matched.some((d) => d.id === rawClause.id) ? [rawClause.id] : [];
+              }
+            } else {
+              const matched = yield* integration(() =>
+                tenant.documents.findMany({
+                  collection: edgeDecl.collection,
+                  ...(targetWhere.length > 0 ? { where: targetWhere } : {}),
+                  limit: 500,
+                }),
+              );
+              targetIds = matched.map((d) => d.id);
+            }
+            if (targetIds.length === 0) {
+              return { empty: true, filters: [] };
+            }
+            filters.push({
+              path: edgeDecl.path,
+              op: "in",
+              value: targetIds,
+            } as unknown as DocumentFilter);
+          }
+          return { empty: false, filters };
+        });
+
+      const attachIncludedRelations = (
+        docs: readonly Record<string, unknown>[],
+      ): Effect.Effect<readonly Record<string, unknown>[], unknown> =>
+        Effect.gen(function* () {
+          const includes = input.projection?.include;
+          if (!includes || includes.length === 0 || docs.length === 0) return docs;
+          const expandedMaps = new Map<string, ReadonlyMap<string, Record<string, unknown>>>();
+          for (const inc of includes) {
+            const edgeDecl = declarations.edges.find((e) => e.name === inc.edge || e.path === inc.edge);
+            if (!edgeDecl || isReservedCollectionName(edgeDecl.collection)) continue;
+            if (input.canReadCollection) {
+              const allowed = yield* integration(() => Promise.resolve(input.canReadCollection!(edgeDecl.collection)));
+              if (!allowed) continue;
+            }
+            const ids = new Set<string>();
+            for (const doc of docs) {
+              const data = isRecord(doc.data) ? doc.data : undefined;
+              const refVal = data ? data[edgeDecl.name] : undefined;
+              if (typeof refVal === "string" && refVal.length > 0) {
+                ids.add(refVal);
+              } else if (isRecord(refVal) && typeof refVal.id === "string" && refVal.id.length > 0) {
+                ids.add(refVal.id);
+              } else if (Array.isArray(refVal)) {
+                for (const item of refVal) {
+                  if (typeof item === "string" && item.length > 0) ids.add(item);
+                  else if (isRecord(item) && typeof item.id === "string" && item.id.length > 0) {
+                    ids.add(item.id);
+                  }
+                }
+              }
+            }
+            if (ids.size === 0) continue;
+            const incSelect = normalizeLensSelectFields(inc.fields);
+            const relatedDocs = yield* integration(() =>
+              tenant.documents.findByIds({
+                collection: edgeDecl.collection,
+                ids: [...ids],
+                ...(incSelect ? { select: incSelect } : {}),
+              }),
+            );
+            const byId = new Map<string, Record<string, unknown>>();
+            for (const rDoc of relatedDocs) {
+              byId.set(rDoc.id, rDoc as unknown as Record<string, unknown>);
+            }
+            expandedMaps.set(edgeDecl.name, byId);
+          }
+          if (expandedMaps.size === 0) return docs;
+          return docs.map((doc) => {
+            const nextDoc: Record<string, unknown> = { ...doc };
+            const data = isRecord(doc.data) ? doc.data : undefined;
+            for (const inc of includes) {
+              const edgeDecl = declarations.edges.find((e) => e.name === inc.edge || e.path === inc.edge);
+              if (!edgeDecl) continue;
+              const map = expandedMaps.get(edgeDecl.name);
+              const refVal = data ? data[edgeDecl.name] : undefined;
+              if (typeof refVal === "string") {
+                nextDoc[edgeDecl.name] = map?.get(refVal) ?? null;
+              } else if (Array.isArray(refVal)) {
+                nextDoc[edgeDecl.name] = refVal
+                  .map((item) =>
+                    typeof item === "string"
+                      ? map?.get(item)
+                      : isRecord(item) && typeof item.id === "string"
+                        ? map?.get(item.id)
+                        : undefined,
+                  )
+                  .filter((item): item is Record<string, unknown> => item !== undefined);
+              } else if (isRecord(refVal) && typeof refVal.id === "string") {
+                nextDoc[edgeDecl.name] = map?.get(refVal.id) ?? null;
+              } else {
+                nextDoc[edgeDecl.name] = null;
+              }
+            }
+            return nextDoc;
+          });
+        });
+
       const finish = (status: number, body: unknown) => ({
         status,
         body: applyLensOutputFormat(body, outputFormat),
       });
 
       if (action === "list") {
-        const rawLimit = input.query.get("limit");
+        const rawFirst = input.query.get("first");
+        const rawLimit = input.query.get("limit") ?? rawFirst;
         const limit = rawLimit !== null ? Math.min(500, Math.max(1, Number(rawLimit) || 50)) : 50;
         const rawOffset = input.query.get("offset");
         const offset = rawOffset !== null ? Math.max(0, Number(rawOffset) || 0) : undefined;
+        const afterCursor = input.query.get("after") ?? undefined;
         const orderByField = input.query.get("orderBy") ?? undefined;
         const direction = input.query.get("direction") === "desc" ? ("desc" as const) : ("asc" as const);
-        const documents = yield* integration(() =>
+        const wantCursors = Boolean(afterCursor || rawFirst !== null || input.projection?.includeCursors);
+
+        if (wantCursors && offset === undefined) {
+          const page = yield* integration(() =>
+            tenant.documents.findPage({
+              collection,
+              limit,
+              ...(afterCursor ? { after: afterCursor as DocumentCursor } : {}),
+              ...(orderByField ? { orderBy: [{ path: orderByField, direction }] } : {}),
+              ...(selectFields ? { select: selectFields } : {}),
+              cursors: true,
+            }),
+          );
+          const docs = yield* attachIncludedRelations(page.documents as unknown as readonly Record<string, unknown>[]);
+          return finish(
+            200,
+            buildRelayPageEnvelope({
+              documents: docs,
+              cursors: page.cursors,
+              next: page.next,
+            }),
+          );
+        }
+
+        const rawDocs = yield* integration(() =>
           tenant.documents.findMany({
             collection,
             limit,
@@ -1175,17 +1384,59 @@ export function executeCollectionCapability(input: {
             ...(selectFields ? { select: selectFields } : {}),
           }),
         );
+        const documents = yield* attachIncludedRelations(rawDocs as unknown as readonly Record<string, unknown>[]);
         return finish(200, { documents });
       }
 
       if (action === "query") {
         const eqFilters = equalsToWhereFilters(bodyObj.equals);
         const rawWhere = Array.isArray(bodyObj.where) ? (bodyObj.where as DocumentFilter[]) : [];
-        const where = [...eqFilters, ...rawWhere];
-        const limit = typeof bodyObj.limit === "number" ? Math.min(500, Math.max(1, bodyObj.limit)) : 50;
+        const rel = yield* resolveRelationFilters(bodyObj.related);
+        if (rel.empty) {
+          const wantCursors = Boolean(bodyObj.after || bodyObj.first !== undefined || input.projection?.includeCursors);
+          return finish(
+            200,
+            wantCursors
+              ? buildRelayPageEnvelope({ documents: [] })
+              : { documents: [] },
+          );
+        }
+        const where = [...eqFilters, ...rawWhere, ...rel.filters];
+        const rawLimit = typeof bodyObj.limit === "number"
+          ? bodyObj.limit
+          : typeof bodyObj.first === "number"
+            ? bodyObj.first
+            : undefined;
+        const limit = rawLimit !== undefined ? Math.min(500, Math.max(1, rawLimit)) : 50;
         const offset = typeof bodyObj.offset === "number" ? Math.max(0, bodyObj.offset) : undefined;
+        const afterCursor = typeof bodyObj.after === "string" && bodyObj.after.length > 0 ? bodyObj.after : undefined;
         const orderBy = Array.isArray(bodyObj.orderBy) ? (bodyObj.orderBy as DocumentSort[]) : undefined;
-        const documents = yield* integration(() =>
+        const wantCursors = Boolean(afterCursor || bodyObj.first !== undefined || input.projection?.includeCursors);
+
+        if (wantCursors && offset === undefined) {
+          const page = yield* integration(() =>
+            tenant.documents.findPage({
+              collection,
+              ...(where.length > 0 ? { where } : {}),
+              ...(orderBy ? { orderBy } : {}),
+              limit,
+              ...(afterCursor ? { after: afterCursor as DocumentCursor } : {}),
+              ...(selectFields ? { select: selectFields } : {}),
+              cursors: true,
+            }),
+          );
+          const docs = yield* attachIncludedRelations(page.documents as unknown as readonly Record<string, unknown>[]);
+          return finish(
+            200,
+            buildRelayPageEnvelope({
+              documents: docs,
+              cursors: page.cursors,
+              next: page.next,
+            }),
+          );
+        }
+
+        const rawDocs = yield* integration(() =>
           tenant.documents.findMany({
             collection,
             ...(where.length > 0 ? { where } : {}),
@@ -1195,6 +1446,7 @@ export function executeCollectionCapability(input: {
             ...(selectFields ? { select: selectFields } : {}),
           }),
         );
+        const documents = yield* attachIncludedRelations(rawDocs as unknown as readonly Record<string, unknown>[]);
         return finish(200, { documents });
       }
 
@@ -1212,7 +1464,8 @@ export function executeCollectionCapability(input: {
         if (!doc) {
           throw new CollectionCapabilityExecutionError(404, `Document "${input.id}" not found in "${collection}".`);
         }
-        return finish(200, doc);
+        const expanded = yield* attachIncludedRelations([doc as unknown as Record<string, unknown>]);
+        return finish(200, expanded[0]!);
       }
 
       if (action === "create") {
@@ -1335,7 +1588,16 @@ export function executeCollectionCapability(input: {
           throw new CollectionCapabilityExecutionError(400, `Unknown measure "${measure}" on collection "${collection}".`);
         }
         const op = (typeof bodyObj.op === "string" ? bodyObj.op : "sum") as MeasureOperation;
-        const where = equalsToWhereFilters(bodyObj.equals);
+        const eqFilters = equalsToWhereFilters(bodyObj.equals);
+        const rawWhere = Array.isArray(bodyObj.where) ? (bodyObj.where as DocumentFilter[]) : [];
+        const rel = yield* resolveRelationFilters(bodyObj.related);
+        if (rel.empty) {
+          if (typeof bodyObj.groupBy === "string" && bodyObj.groupBy.length > 0) {
+            return { status: 200, body: { groups: [] } };
+          }
+          return { status: 200, body: { value: 0, documents: 0 } };
+        }
+        const where = [...eqFilters, ...rawWhere, ...rel.filters];
         if (typeof bodyObj.groupBy === "string" && bodyObj.groupBy.length > 0) {
           const groups = yield* integration(() =>
             tenant.documents.summarizeBy({

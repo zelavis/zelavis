@@ -1,7 +1,7 @@
 // OS primitive experiment, not the production survivable runner from plan step 1.
 import { spawn } from 'node:child_process';
 import { openSync, closeSync, writeFileSync } from 'node:fs';
-import { createLocalAgentProcessRunner } from '../../dist/adapters/_agent-process-runner.js';
+import { createLocalAgentProcessRunner } from '../../dist/adapters/agent/_agent-process-runner.js';
 
 const [mode, prefix] = process.argv.slice(2);
 const source = `
@@ -33,7 +33,7 @@ if (mode === 'files') {
     cwd: process.cwd(), env: {}, stdin: 'pipe', args: ['--input-type=module', '-e', `
       import { writeFileSync } from 'node:fs';
       import { Effect } from ${JSON.stringify(import.meta.resolve('effect'))};
-      import { serveNodeRuntimeCommands } from ${JSON.stringify(new URL('../../dist/adapters/_node-runtime-commands.js', import.meta.url).href)};
+      import { serveNodeRuntimeCommands } from ${JSON.stringify(new URL('../../dist/adapters/runtime/_node-runtime-commands.js', import.meta.url).href)};
       await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
         const finished = yield* serveNodeRuntimeCommands({ input: process.stdin,
           emit: () => {}, command: () => Effect.succeed({}) });

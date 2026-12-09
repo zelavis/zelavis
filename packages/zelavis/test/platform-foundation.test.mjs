@@ -14,8 +14,8 @@ import {
   createProjectManager,
 } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createLocalFileStorage } from "../dist/adapters/_shared.js";
-import { formatProjectProcessExitError } from "../dist/adapters/_node-project-runtime.js";
+import { createLocalFileStorage } from "../dist/adapters/storage/local-storage.js";
+import { formatProjectProcessExitError } from "../dist/adapters/projects/_node-project-runtime.js";
 
 const PLATFORM_OWNER_CONTEXT = {
   principal: { id: "test-owner", type: "user", roles: ["owner"], permissions: ["*"] },
@@ -248,6 +248,7 @@ test("the deployment backend runtime exposes every member of the driver contract
     async stop() { return { status: "stopped" }; }, async status() { return { status: "stopped" }; },
     async logs() { return []; }, async destroy() {}, async close() {},
     async restoreBackup() {},
+    async cloneData() { return { copiedCollections: 0, copiedDocuments: 0, maskedFields: 0, copiedMediaFiles: 0, pausedWorkloads: 0 }; },
     async signGatewayAuthority() { return "signed"; },
     async gatewayTarget() { return "http://127.0.0.1:3000"; },
     async fencePrevious() { return true; }, async adopt() {}, async detach() {},

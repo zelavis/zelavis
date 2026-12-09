@@ -1,9 +1,9 @@
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Effect } from "effect";
-import { acquireLocalDataOwnership } from "../adapters/_local-ownership.js";
-import { createNodeMasterSecretProvider } from "../adapters/_node-master-secret.js";
-import { createLocalSqliteSystemStore } from "../adapters/_sqlite-system-store.js";
+import { acquireLocalDataOwnership } from "../adapters/runtime/_local-ownership.js";
+import { createNodeMasterSecretProvider } from "../adapters/storage/_node-master-secret.js";
+import { createLocalSqliteSystemStore } from "../adapters/storage/_sqlite-system-store.js";
 import { evaluate, integration, IntegrationFailure, present } from "../core/runtime/effect-boundary.js";
 import { AUTH_TENANT_ID } from "../db/naming.js";
 import { openNodeDatabase, type OpenNodeDatabase } from "../db/node-host.js";

@@ -17,7 +17,7 @@ const localScratchRoot = join(import.meta.dirname, ".tmp");
 import {
   createNodeHostOperationExecutor,
   loadInstalledHostOperations,
-} from "../dist/adapters/_node-host-operation-executor.js";
+} from "../dist/adapters/agent/_node-host-operation-executor.js";
 import { validateHostOperationManifest } from "../dist/core/deployment/index.js";
 
 const sha = (body) => createHash("sha256").update(body).digest("hex");

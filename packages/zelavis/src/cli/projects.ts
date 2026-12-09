@@ -9,7 +9,7 @@ import { normalizeProjectUpdatePolicy, type ZelavisProjectRecord } from "../proj
 import { createZelavisClient, type CreateInvitationInput, type ZelavisTenantBackup, type ZelavisTenantRestoreMode } from "../sdk/fetch.js";
 
 const usage =
-  "zelavis projects <list|recipes|versions|setup|setup-audit|registration-settings|set-registration-settings|auth-method-settings|set-auth-method-settings|passkey-settings|set-passkey-settings|oauth-connections|configure-oauth-connection|remove-oauth-connection|mfa-policy|set-mfa-policy|rotate-auth-keys|email-settings|set-email-settings|send-test-email|email-deliveries|invitations|invite|resend-invitation|revoke-invitation|set-account-access|roles|create-role|update-role|delete-role|domains|hosted-zones|add-domain|verify-domain|remove-domain|get|create|rename|start|stop|restart|upgrade|switch-version|retained-data|remove-retained-data|logs|remove|tenants|system-views|create-tenant|delete-tenant|branch-tenant|merge-branch|recovery-window|workflows|backup-schedules|create-backup-schedule|delete-backup-schedule|run-backup|backup-runs|verify-backup|restore-backup|drill-backup|storage|export-tenant|export-stream|images|create-image|delete-image|verify-image|prune-images|restore-tenant> [id|name] [new-name] [--id ID] [--recipe NAME] [--engine-version EXACT] [--method ID] [--software-version V] [--no-start] [--restart] [--async] [--reveal] [--install-host-packages] [--tenant ID] [--table NAME] [--confirm ID] [--to ID] [--view NAME] [--limit N] [--after CURSOR] [--output FILE] [--file BACKUP.json] [--into empty|purge|merge] [--outbox leave|copy] [--as-of CURSOR|--as-of-time ISO] [--dry-run] [--resolve JSON] [--data JSON] [--recovery-key KEY] [--schedule NAME] [--durability crash|power] [--until-consistent] [--storage sqlite|lmdb|rocksdb] [--keep N] [--tls external|managed] [--dns manual|automatic] [--revision N] [--url URL] [--token TOKEN] [--json]";
+  "zelavis projects <list|recipes|versions|setup|setup-audit|registration-settings|set-registration-settings|auth-method-settings|set-auth-method-settings|passkey-settings|set-passkey-settings|oauth-connections|configure-oauth-connection|remove-oauth-connection|mfa-policy|set-mfa-policy|rotate-auth-keys|email-settings|set-email-settings|send-test-email|email-deliveries|invitations|invite|resend-invitation|revoke-invitation|set-account-access|roles|create-role|update-role|delete-role|domains|hosted-zones|add-domain|verify-domain|remove-domain|get|create|clone|prune-previews|rename|start|stop|restart|upgrade|switch-version|retained-data|remove-retained-data|logs|remove|tenants|system-views|create-tenant|delete-tenant|branch-tenant|merge-branch|recovery-window|workflows|backup-schedules|create-backup-schedule|delete-backup-schedule|run-backup|backup-runs|verify-backup|restore-backup|drill-backup|storage|export-tenant|export-stream|images|create-image|delete-image|verify-image|prune-images|restore-tenant> [id|name] [new-name] [--id ID] [--recipe NAME] [--engine-version EXACT] [--method ID] [--software-version V] [--branch NAME] [--ttl-ms N] [--expires-at ISO] [--mask JSON] [--no-media] [--no-pause-workloads] [--no-start] [--restart] [--async] [--reveal] [--install-host-packages] [--tenant ID] [--table NAME] [--confirm ID] [--to ID] [--view NAME] [--limit N] [--after CURSOR] [--output FILE] [--file BACKUP.json] [--into empty|purge|merge] [--outbox leave|copy] [--as-of CURSOR|--as-of-time ISO] [--dry-run] [--resolve JSON] [--data JSON] [--recovery-key KEY] [--schedule NAME] [--durability crash|power] [--until-consistent] [--storage sqlite|lmdb|rocksdb] [--keep N] [--tls external|managed] [--dns manual|automatic] [--revision N] [--url URL] [--token TOKEN] [--json]";
 
 /**
  * A backup file read back, checked only for being one.
@@ -78,6 +78,12 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
   let tls: string | undefined;
   let dnsMode: "manual" | "automatic" | undefined;
   let revision: number | undefined;
+  let branch: string | undefined;
+  let ttlMs: number | undefined;
+  let expiresAt: string | undefined;
+  let maskJson: string | undefined;
+  let includeMedia: boolean | undefined;
+  let pauseWorkloads: boolean | undefined;
   let json = false;
 
   for (let index = 0; index < args.length; index += 1) {
@@ -85,6 +91,8 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
     if (arg === "--json") { json = true; continue; }
     if (arg === "--install-host-packages") { installHostPackages = true; continue; }
     if (arg === "--no-start") { start = false; continue; }
+    if (arg === "--no-media") { includeMedia = false; continue; }
+    if (arg === "--no-pause-workloads") { pauseWorkloads = false; continue; }
     if (arg === "--restart") { restart = true; continue; }
     if (arg === "--async") { asyncMode = true; continue; }
     if (arg === "--reveal") { reveal = true; continue; }
@@ -97,11 +105,18 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
     if (!arg.startsWith("-")) { positional.push(arg); continue; }
     const separator = arg.indexOf("=");
     const flag = separator === -1 ? arg : arg.slice(0, separator);
-    if (!["--url", "--token", "--id", "--recipe", "--engine-version", "--method", "--software-version", "--tenant", "--table", "--confirm", "--view", "--limit", "--after", "--output", "--file", "--into", "--to", "--outbox", "--storage", "--keep", "--as-of", "--as-of-time", "--resolve", "--data", "--recovery-key", "--schedule", "--durability", "--tls", "--dns", "--revision"].includes(flag)) {
+    if (!["--url", "--token", "--id", "--recipe", "--engine-version", "--method", "--software-version", "--branch", "--ttl-ms", "--expires-at", "--mask", "--tenant", "--table", "--confirm", "--view", "--limit", "--after", "--output", "--file", "--into", "--to", "--outbox", "--storage", "--keep", "--as-of", "--as-of-time", "--resolve", "--data", "--recovery-key", "--schedule", "--durability", "--tls", "--dns", "--revision"].includes(flag)) {
       throw new Error(`Unknown projects option "${arg}".`);
     }
     const value = separator === -1 ? args[++index] : arg.slice(separator + 1);
     if (!value) throw new Error(`${flag} requires a value.`);
+    if (flag === "--branch") branch = value;
+    if (flag === "--expires-at") expiresAt = value;
+    if (flag === "--mask") maskJson = value;
+    if (flag === "--ttl-ms") {
+      ttlMs = Number(value);
+      if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000) throw new Error("--ttl-ms requires an integer >= 1000.");
+    }
     if (flag === "--tls") tls = value;
     if (flag === "--dns") {
       if (value !== "manual" && value !== "automatic") throw new Error("--dns requires manual or automatic.");
@@ -152,7 +167,7 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
     return;
   }
   const extra = ["verify-backup", "restore-backup", "drill-backup"].includes(action) ? 2
-    : ["rename", "resend-invitation", "revoke-invitation", "set-account-access", "update-role", "delete-role", "send-test-email", "create-image", "delete-image", "verify-image", "delete-backup-schedule", "run-backup", "remove-retained-data", "add-domain", "verify-domain", "remove-domain"].includes(action) ? 1 : 0;
+    : ["clone", "rename", "resend-invitation", "revoke-invitation", "set-account-access", "update-role", "delete-role", "send-test-email", "create-image", "delete-image", "verify-image", "delete-backup-schedule", "run-backup", "remove-retained-data", "add-domain", "verify-domain", "remove-domain"].includes(action) ? 1 : 0;
   if (rest.length > extra) throw new Error(`Unexpected argument "${rest[extra]}". ${usage}`);
   if (tls !== undefined && action !== "add-domain") throw new Error("--tls is only supported by projects add-domain.");
   if (dnsMode !== undefined && action !== "add-domain") throw new Error("--dns is only supported by projects add-domain.");
@@ -735,6 +750,31 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
         return;
       }
       console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    case "clone": {
+      const sourceId = requireTarget("source project id");
+      const mask = maskJson !== undefined ? JSON.parse(maskJson) : undefined;
+      const project = yield* integration(() => client.projects.clone(sourceId, {
+        ...(id ? { id } : {}),
+        ...(rest[0] ? { name: rest[0] } : {}),
+        ...(branch ? { branch } : {}),
+        ...(ttlMs !== undefined ? { ttlMs } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
+        ...(mask !== undefined ? { mask } : {}),
+        ...(includeMedia !== undefined ? { includeMedia } : {}),
+        ...(pauseWorkloads !== undefined ? { pauseWorkloads } : {}),
+        start,
+      }));
+      print({ project }, () => `Cloned ${sourceId} -> ${project.id} (${project.name})${project.clone?.expiresAt ? ` (expires ${project.clone.expiresAt})` : ""}.`);
+      return;
+    }
+    case "prune-previews": {
+      const result = yield* integration(() => client.projects.pruneExpiredPreviews({ dryRun }));
+      print(result, () =>
+        result.dryRun
+          ? `${result.expired.length} expired preview(s) eligible for removal.`
+          : `Pruned ${result.removed.length} of ${result.expired.length} expired preview(s)${result.failed.length > 0 ? ` (${result.failed.length} failed)` : ""}.`);
       return;
     }
     case "restore-tenant": {

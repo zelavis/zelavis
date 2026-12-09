@@ -13,6 +13,9 @@ import {
 import type { ZelavisMcpToolDefinition } from "../mcp/tools.js";
 import { graphqlInterfaceLens } from "./graphql.js";
 import { soapInterfaceLens } from "./soap.js";
+import { jsonRpcInterfaceLens } from "./jsonrpc.js";
+import { odataInterfaceLens } from "./odata.js";
+import { connectInterfaceLens } from "./connect.js";
 import type {
   ZelavisAppCapabilityManifest,
   ZelavisCapabilityDescriptor,
@@ -795,6 +798,9 @@ export function createInterfaceLensRegistry(
     [typescriptInterfaceLens.id, typescriptInterfaceLens],
     [graphqlInterfaceLens.id, graphqlInterfaceLens],
     [soapInterfaceLens.id, soapInterfaceLens],
+    [jsonRpcInterfaceLens.id, jsonRpcInterfaceLens],
+    [odataInterfaceLens.id, odataInterfaceLens],
+    [connectInterfaceLens.id, connectInterfaceLens],
   ]);
   for (const lens of extraLenses) {
     lenses.set(lens.id, lens);

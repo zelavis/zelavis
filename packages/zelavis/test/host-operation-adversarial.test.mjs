@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createNodeHostOperationExecutor } from "../dist/adapters/_node-host-operation-executor.js";
+import { createNodeHostOperationExecutor } from "../dist/adapters/agent/_node-host-operation-executor.js";
 import { createAgentOperationManager, createMemorySystemStore } from "../dist/index.js";
 
 

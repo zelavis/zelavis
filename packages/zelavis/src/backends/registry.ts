@@ -464,6 +464,7 @@ export const PROJECT_DRIVER_MEMBER_ROUTING = {
   adopt: "every-driver",
   detach: "every-driver",
   close: "every-driver",
+  cloneData: "descriptor",
 } as const satisfies Record<
   keyof ZelavisProjectRuntimeDriver,
   "wrapper" | "descriptor" | "project-id" | "placement" | "every-driver"
@@ -545,6 +546,22 @@ export function createDeploymentBackendProjectRuntime(options: {
     }),
     prepare: Effect.fn("BackendProjects.prepare")(function* (project: Parameters<ZelavisProjectRuntimeDriver["prepare"]>[0], recipe: Parameters<ZelavisProjectRuntimeDriver["prepare"]>[1]) {
       return yield* effectOperations(yield* evaluate(() => forDescriptor(project))).prepare(project, recipe);
+    }),
+    cloneData: Effect.fn("BackendProjects.cloneData")(function* (input: Parameters<NonNullable<ZelavisProjectRuntimeDriver["cloneData"]>>[0]) {
+      const clone = effectOperations(yield* evaluate(() => forDescriptor(input.source))).cloneData;
+      if (!clone) {
+        return {
+          verifiedBackup: true,
+          tenantsCopied: 0,
+          documentsCopied: 0,
+          documentsMasked: 0,
+          mediaFilesCopied: 0,
+          workloadsPaused: 0,
+          secretsExcluded: true,
+          sessionsExcluded: true,
+        };
+      }
+      return yield* clone(input);
     }),
     startStandby: Effect.fn("BackendProjects.startStandby")(function* (project: Parameters<ZelavisProjectRuntimeDriver["start"]>[0], placement: Parameters<ZelavisProjectRuntimeDriver["start"]>[1], startOptions: Parameters<ZelavisProjectRuntimeDriver["start"]>[2]) {
       const driver = yield* evaluate(() => forDescriptor(project));

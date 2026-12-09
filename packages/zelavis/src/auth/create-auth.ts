@@ -129,6 +129,8 @@ export interface CreateAuthOptions {
   readonly passkeys?: PasskeyDefaults | undefined;
   /** TOTP: the name authenticator apps show for this runtime; the passkey name, else "Zelavis", unless given. */
   readonly mfa?: { readonly issuer?: string | undefined } | undefined;
+  /** Invoked after an account or service account is removed so Platform subsystems can clean up owner-scoped state. */
+  readonly onAccountRemoved?: ((accountId: string) => Effect.Effect<void, unknown>) | undefined;
   /** OAuth: where redirects back to the app may point, and the rest of what the providers need. */
   readonly oauth?: {
     /** Origins `redirectTo` may point at, beside the origin of each connection's registered callback URL. */
@@ -310,6 +312,7 @@ export const createAuth = Effect.fn("auth.create")(function* (options: CreateAut
       bootstrap: bootstrap === undefined ? undefined : { claim: bootstrap, token: bootstrapToken },
       emailPassword,
       validateGrantScopes: options.validateGrantScopes,
+      onAccountRemoved: options.onAccountRemoved,
     }),
     ...defineRoleRoutes({ runtime: coreRuntime, context: administration, cache: roleCatalogue, validateGrantScopes: options.validateGrantScopes }),
   ]);

@@ -10,9 +10,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { Effect, Scope } from "effect";
 
-import { createRecipeProjectRuntime, restoreRecipeBackup, stageRecipeBackup } from "../dist/adapters/_recipe-project-runtime.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { materializeRecipeArtifact } from "../dist/adapters/_recipe-artifact.js";
+import { createRecipeProjectRuntime, restoreRecipeBackup, stageRecipeBackup } from "../dist/adapters/recipes/_recipe-project-runtime.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { materializeRecipeArtifact } from "../dist/adapters/recipes/_recipe-artifact.js";
 import { dumpMariaDb, parseRecipeManifest, restoreMariaDb } from "../dist/core/recipe/index.js";
 import { backupsHost } from "../dist/db/node-backups.js";
 import { InvalidBackup } from "../dist/db/errors.js";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createMemorySystemStore, zelavis } from "../../../packages/zelavis/dist/index.js";
 import { loadPluginPackage } from "../../../packages/zelavis/dist/service.js";
-import { resolveLocalPackageManifest } from "../../../packages/zelavis/dist/adapters/_local-runtime.js";
+import { resolveLocalPackageManifest } from "../../../packages/zelavis/dist/adapters/services/local-services.js";
 import { loadEcommercePlugin } from "./load-plugin.mjs";
 import { createZelavisClient } from "../../../packages/zelavis/dist/sdk/fetch.js";
 const owner = { id: "owner", type: "user", permissions: ["*"] };

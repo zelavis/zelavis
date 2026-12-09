@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createMemorySystemStore } from "../dist/system-store.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 import {
   attachMasterSecretProvider,
   createMasterSecretRecoveryPayload,
@@ -23,7 +23,7 @@ import { Effect } from "effect";
 import {
   createFileMasterSecretProvider,
   createNodeMasterSecretProvider,
-} from "../dist/adapters/_node-master-secret.js";
+} from "../dist/adapters/storage/_node-master-secret.js";
 import { runMasterSecretCommand } from "../dist/cli/master-secret.js";
 import { planZelavisReleaseInstall } from "../dist/core/runtime/installation-plan.js";
 import { inspectZelavisInstallation } from "../dist/core/runtime/installation-health.js";

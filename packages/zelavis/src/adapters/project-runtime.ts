@@ -24,8 +24,8 @@ export type {
   ZelavisAgentProcess,
   ZelavisAgentProcessRunner,
 } from "../core/agent/process-command.js";
-export { createLocalAgentProcessRunner } from "./_agent-process-runner.js";
-export { createRecipeProjectRuntime, type RecipeProjectRuntimeOptions } from "./_recipe-project-runtime.js";
+export { createLocalAgentProcessRunner } from "./agent/_agent-process-runner.js";
+export { createRecipeProjectRuntime, type RecipeProjectRuntimeOptions } from "./recipes/_recipe-project-runtime.js";
 
 import type { ZelavisAgentProcessRunner } from "../core/agent/process-command.js";
 import type { ZelavisProjectRuntimeDriver } from "../project.js";
@@ -68,6 +68,6 @@ export type ZelavisEffectProjectRuntimeDriver = EffectOperations<ZelavisProjectR
 
 /** Keep runtime effects native inside the Platform and expose Promises at the driver API boundary. */
 export function defineEffectProjectRuntime(driver: ZelavisEffectProjectRuntimeDriver): ZelavisProjectRuntimeDriver {
-  const { adopt, detach, commitUpgrade, abandonUpgrade, prepare, start, startStandby, stop, status, logs, destroy, close, signGatewayAuthority, fencePrevious, prepareUpdate, prefetchUpdate, applyUpdate, recoverUpdate, settleUpdate, ingressReady, setupValues, versions, resolveVersion, gatewayTarget, migrateData, prepareData, retainedData, removeRetainedData, restoreBackup, ...metadata } = driver;
-  return Object.assign(presentOperations({ adopt, detach, commitUpgrade, abandonUpgrade, prepare, start, startStandby, stop, status, logs, destroy, close, signGatewayAuthority, fencePrevious, prepareUpdate, prefetchUpdate, applyUpdate, recoverUpdate, settleUpdate, ingressReady, setupValues, versions, resolveVersion, gatewayTarget, migrateData, prepareData, retainedData, removeRetainedData, restoreBackup }), metadata);
+  const { adopt, detach, commitUpgrade, abandonUpgrade, prepare, start, startStandby, stop, status, logs, destroy, close, signGatewayAuthority, fencePrevious, prepareUpdate, prefetchUpdate, applyUpdate, recoverUpdate, settleUpdate, ingressReady, setupValues, versions, resolveVersion, gatewayTarget, migrateData, prepareData, retainedData, removeRetainedData, restoreBackup, cloneData, ...metadata } = driver;
+  return Object.assign(presentOperations({ adopt, detach, commitUpgrade, abandonUpgrade, prepare, start, startStandby, stop, status, logs, destroy, close, signGatewayAuthority, fencePrevious, prepareUpdate, prefetchUpdate, applyUpdate, recoverUpdate, settleUpdate, ingressReady, setupValues, versions, resolveVersion, gatewayTarget, migrateData, prepareData, retainedData, removeRetainedData, restoreBackup, cloneData }), metadata);
 }

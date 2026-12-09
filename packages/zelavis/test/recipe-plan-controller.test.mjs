@@ -11,10 +11,10 @@ import test from "node:test";
 import { Cause, Effect, Exit, Fiber, PubSub } from "effect";
 
 import { PlanHost, makePlanController } from "zelavis/recipe";
-import { MAX_REDACTED_SECRETS, describeStartFailure, makeAgentPlanHost } from "../dist/adapters/_plan-host.js";
+import { MAX_REDACTED_SECRETS, describeStartFailure, makeAgentPlanHost } from "../dist/adapters/recipes/_plan-host.js";
 import { IntegrationFailure } from "../dist/core/runtime/effect-boundary.js";
-import { loopbackPortAccepts } from "../dist/adapters/_loopback-probe.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
+import { loopbackPortAccepts } from "../dist/adapters/network/_loopback-probe.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
 
 const freePort = () => new Promise((resolve) => {
   const server = createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); });

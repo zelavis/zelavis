@@ -28,6 +28,10 @@ export interface ZelavisEdgeOnboardingResult {
   status: "configured" | "deferred" | "failed";
   hostname?: string;
   canonicalUrl?: string;
+  /** Local IP/port URL that remains reachable when deferred or rolled back. */
+  recoveryUrl?: string;
+  /** True when a failed onboarding attempt cleanly reverted its route/hostname writes. */
+  rolledBack?: boolean;
   publication?: ZelavisEdgePublication;
   error?: string;
 }
@@ -105,6 +109,7 @@ export function performEdgeOnboarding(
     return {
       mode: "later",
       status: "deferred",
+      recoveryUrl: localTargetUrl,
     };
   }
 
@@ -137,6 +142,22 @@ export function performEdgeOnboarding(
     updatedAt: new Date().toISOString(),
   };
 
+  const previousHostname = yield* integrationValue(routeStore.getHostname(hostname));
+  const previousRoute = yield* integrationValue(routeStore.getRoute("platform:root"));
+
+  const rollback = Effect.gen(function* () {
+    if (previousRoute) {
+      yield* integration(() => routeStore.putRoute(previousRoute)).pipe(Effect.ignore);
+    } else {
+      yield* integration(() => routeStore.deleteRoute("platform:root")).pipe(Effect.ignore);
+    }
+    if (previousHostname) {
+      yield* integration(() => routeStore.putHostname(previousHostname)).pipe(Effect.ignore);
+    } else {
+      yield* integration(() => routeStore.deleteHostname(hostname)).pipe(Effect.ignore);
+    }
+  });
+
   // 1. Put Hostname
   yield* integrationValue(routeStore.putHostname(hostnameEntry));
 
@@ -149,12 +170,16 @@ export function performEdgeOnboarding(
       Effect.as(undefined),
       Effect.catch((failure) => {
         const certError = unwrapFailure(failure);
-        return Effect.succeed<ZelavisEdgeOnboardingResult>({
-          mode: request.mode,
-          status: "failed",
-          hostname,
-          error: `Certificate issuance failed: ${certError instanceof Error ? certError.message : String(certError)}`,
-        });
+        return rollback.pipe(
+          Effect.as<ZelavisEdgeOnboardingResult>({
+            mode: request.mode,
+            status: "failed",
+            hostname,
+            recoveryUrl: localTargetUrl,
+            rolledBack: true,
+            error: `Certificate issuance failed: ${certError instanceof Error ? certError.message : String(certError)}`,
+          }),
+        );
       }),
     );
     if (issued) return issued;
@@ -174,23 +199,27 @@ export function performEdgeOnboarding(
     updatedAt: new Date().toISOString(),
   }));
 
-  // 3. Compile publication
+  // 4. Compile publication
   const compiled = yield* integrationValue(routeStore.compile());
   const pubSummary = toPublicationSummary(compiled);
 
-  // 4. Switch edge adapter if Edge manager is active
+  // 5. Switch edge adapter if Edge manager is active
   if (edgeManager) {
     const switched = yield* integration(() => edgeManager.switchAdapter("traefik", pubSummary)).pipe(
       Effect.as(undefined),
       Effect.catch((failure) => {
         const switchError = unwrapFailure(failure);
-        return Effect.succeed<ZelavisEdgeOnboardingResult>({
-          mode: request.mode,
-          status: "failed",
-          hostname,
-          publication: pubSummary,
-          error: `Edge switch failed: ${switchError instanceof Error ? switchError.message : String(switchError)}`,
-        });
+        return rollback.pipe(
+          Effect.as<ZelavisEdgeOnboardingResult>({
+            mode: request.mode,
+            status: "failed",
+            hostname,
+            recoveryUrl: localTargetUrl,
+            rolledBack: true,
+            publication: pubSummary,
+            error: `Edge switch failed: ${switchError instanceof Error ? switchError.message : String(switchError)}`,
+          }),
+        );
       }),
     );
     if (switched) return switched;
@@ -201,7 +230,34 @@ export function performEdgeOnboarding(
     status: "configured",
     hostname,
     canonicalUrl: `https://${hostname}`,
+    recoveryUrl: localTargetUrl,
     publication: pubSummary,
   };
+  }));
+}
+
+/**
+ * Reverts Platform HTTPS onboarding back to deferred local IP:port recovery
+ * without reopening owner bootstrap.
+ */
+export function rollbackEdgeOnboarding(
+  context: PerformOnboardingContext,
+  options: { readonly hostname?: string; readonly localTargetUrl?: string } = {},
+): Promise<ZelavisEdgeOnboardingResult> {
+  return present(Effect.gen(function* (): Effect.fn.Return<ZelavisEdgeOnboardingResult, IntegrationFailure> {
+    const localTargetUrl = options.localTargetUrl ?? "http://127.0.0.1:3000";
+    const existingRoute = yield* integrationValue(context.routeStore.getRoute("platform:root"));
+    const targetHostname = options.hostname?.trim().toLowerCase().replace(/\.+$/, "") ?? existingRoute?.hostname;
+    yield* integration(() => context.routeStore.deleteRoute("platform:root")).pipe(Effect.ignore);
+    if (targetHostname && targetHostname !== "*") {
+      yield* integration(() => context.routeStore.deleteHostname(targetHostname)).pipe(Effect.ignore);
+    }
+    return {
+      mode: "later",
+      status: "deferred",
+      ...(targetHostname ? { hostname: targetHostname } : {}),
+      recoveryUrl: localTargetUrl,
+      rolledBack: true,
+    };
   }));
 }

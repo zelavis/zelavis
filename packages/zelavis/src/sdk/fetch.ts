@@ -1,7 +1,75 @@
 import { createAppClient, createMcpSubclient, type ZelavisAppClient, type ZelavisAppClientOptions, type ZelavisAppClientShape, type ZelavisTypedAppConnection } from "./app-client.js";
 export type * from "./app-client.js";
+import type {
+  ZelavisDrDrillRecord,
+  ZelavisProjectUsageSummary,
+  ZelavisUsageQuotaInput,
+  ZelavisUsageQuotaPolicy,
+  ZelavisUsageRecordInput,
+  ZelavisUsageRecordResult,
+} from "../platform/usage-metering.js";
+export type {
+  ZelavisBudgetAlert,
+  ZelavisDrDrillRecord,
+  ZelavisProjectUsageSummary,
+  ZelavisSloReport,
+  ZelavisUsageMetricKind,
+  ZelavisUsageQuotaInput,
+  ZelavisUsageQuotaPolicy,
+  ZelavisUsageRecord,
+  ZelavisUsageRecordInput,
+  ZelavisUsageRecordResult,
+} from "../platform/usage-metering.js";
+import type {
+  ZelavisPlanningCycle,
+  ZelavisPlanningCycleInput,
+  ZelavisPlanningCycleWithProgress,
+  ZelavisPlanningIssue,
+  ZelavisPlanningIssueFilter,
+  ZelavisPlanningIssueInput,
+  ZelavisPlanningIssuePatch,
+  ZelavisPlanningMilestone,
+  ZelavisPlanningMilestoneInput,
+  ZelavisPlanningMilestoneWithProgress,
+} from "../platform/planning.js";
+export type {
+  ZelavisPlanningCycle,
+  ZelavisPlanningCycleInput,
+  ZelavisPlanningCycleWithProgress,
+  ZelavisPlanningIssue,
+  ZelavisPlanningIssueFilter,
+  ZelavisPlanningIssueInput,
+  ZelavisPlanningIssuePatch,
+  ZelavisPlanningMilestone,
+  ZelavisPlanningMilestoneInput,
+  ZelavisPlanningMilestoneWithProgress,
+} from "../platform/planning.js";
+import type {
+  ZelavisCollaborationComment,
+  ZelavisPresenceCursor,
+  ZelavisPresenceEntry,
+  ZelavisSharedDocumentState,
+} from "../platform/collaboration.js";
+export type {
+  ZelavisCollaborationComment,
+  ZelavisCollaborationEvent,
+  ZelavisPresenceCursor,
+  ZelavisPresenceEntry,
+  ZelavisSharedDocumentState,
+} from "../platform/collaboration.js";
 import type { CloudCapacityPolicy } from "../platform/cloud-capacity.js";
 export type { CloudCapacityPolicy } from "../platform/cloud-capacity.js";
+import type {
+  ZelavisWorkerUpdatePolicy,
+  ZelavisWorkerUpdatePolicyInput,
+} from "../platform/node-routes.js";
+export type {
+  ZelavisWorkerUpdateChannel,
+  ZelavisWorkerUpdatePolicy,
+  ZelavisWorkerUpdatePolicyInput,
+  ZelavisWorkerUpdatePolicyMode,
+  ZelavisWorkerUpdateWindow,
+} from "../platform/node-routes.js";
 import type { RegistrarController, RegistrarOrder, RegistrarOrderInput } from "../edge/registrar.js";
 export type { RegistrarOrder, RegistrarOrderInput, ConnectRegistrarInput, SetRegistrarContactInput } from "../edge/registrar.js";
 export type { RegistrarContact, RegistrarPrice } from "../edge/registrar-provider.js";
@@ -58,6 +126,16 @@ import type {
   TimeSeriesPoint, TimeSeriesSummary, WindowsInput,
 } from "../db/time-series.js";
 import type { ZelavisProcessReport, ZelavisProjectDiagnostics } from "../diagnostics.js";
+import type {
+  ZelavisHostTelemetrySnapshot,
+  ZelavisProjectTelemetrySnapshot,
+  ZelavisTelemetryQuery,
+} from "../platform/telemetry.js";
+import type {
+  ZelavisProjectCloneInput,
+  ZelavisPrunePreviewsInput,
+  ZelavisPrunePreviewsResult,
+} from "../platform/project-cloning.js";
 import { Data, Duration, Effect, Schedule } from "effect";
 import type { ZelavisTerminalOutput, ZelavisTerminalSession, ZelavisTerminalSize, ZelavisTerminalStatus } from "../terminal.js";
 import { present, integration, evaluate, integrationValue, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
@@ -384,6 +462,14 @@ export interface ZelavisClient {
   readonly updates: ZelavisUpdatesClient;
   readonly logs: ZelavisLogsClient;
   readonly debug: ZelavisDebugClient;
+  /** Operational host and per-Project telemetry, over `/runtime/metrics`. Same contract as `zelavis metrics`. */
+  readonly metrics: ZelavisMetricsClient;
+  /** Attributable usage metering, quotas/alerts, and DR drills, over `/runtime/usage`. Same contract as `zelavis usage`. */
+  readonly usage: ZelavisUsageClient;
+  /** Project-scoped planning (issues, cycles, roadmap), over `/runtime/projects/:id/planning`. Same contract as `zelavis planning`. */
+  planning(projectId: string): ZelavisPlanningClient;
+  /** Project-scoped real-time collaboration (presence, shared editing, comments, SSE stream). Same contract as `zelavis collaboration`. */
+  collaboration(projectId: string): ZelavisCollaborationClient;
   readonly terminal: ZelavisTerminalClient;
   /** Nodes that join this Platform, over `/runtime/nodes`. Same contract as `zelavis nodes`. */
   readonly nodes: ZelavisNodesClient;
@@ -539,6 +625,8 @@ export interface ZelavisDataClient {
   readonly documents: {
     insert(collection: string, input: ZelavisDataInsertInput): Promise<ZelavisDataDocument>;
     get(collection: string, id: string): Promise<ZelavisDataDocument | undefined>;
+    /** Retrieve multiple documents by ID in one batch, preserving requested order for found IDs. */
+    getMany(collection: string, input: { readonly ids: readonly string[]; readonly select?: readonly string[] }): Promise<readonly ZelavisDataDocument[]>;
     /** Documents matching a query, up to `limit`. */
     query(collection: string, input?: ZelavisDataQueryInput): Promise<readonly ZelavisDataDocument[]>;
     /** Matching-corpus statistics, summed across partitions for global BM25 scoring. */
@@ -1141,6 +1229,16 @@ export type ZelavisDataWritten =
   | { readonly _tag: "Updated"; readonly document: ZelavisDataDocument }
   | { readonly _tag: "Deleted"; readonly collection: string; readonly id: string };
 
+export type {
+  ZelavisCloneMaskRule,
+  ZelavisCloneMaskStrategy,
+  ZelavisProjectCloneInput,
+  ZelavisProjectCloneMetadata,
+  ZelavisProjectCloneSummary,
+  ZelavisPrunePreviewsInput,
+  ZelavisPrunePreviewsResult,
+} from "../platform/project-cloning.js";
+
 export interface ZelavisProjectCreateInput {
   /** Explicitly approve the recipe's fixed host package sets; requires server.packages.install. */
   readonly installHostPackages?: boolean;
@@ -1278,6 +1376,34 @@ export interface ZelavisLogsClient {
 }
 
 export type { ZelavisProcessReport, ZelavisProcessEntry, ZelavisDuplicateProcesses, ZelavisProjectDiagnostics } from "../diagnostics.js";
+export type {
+  MetricValue,
+  ZelavisAlertMetricKey,
+  ZelavisAlertStatus,
+  ZelavisHostMetricsSample,
+  ZelavisHostTelemetrySnapshot,
+  ZelavisMetricAlertEvaluation,
+  ZelavisMetricAlertRule,
+  ZelavisProjectMetricsSample,
+  ZelavisProjectTelemetrySnapshot,
+  ZelavisRequestWindowMetrics,
+  ZelavisTelemetryQuery,
+} from "../platform/telemetry.js";
+
+export interface ZelavisMetricsClient {
+  /** Host and per-Project operational metrics, bounded history, and evaluated alerts (`server.resources.view`). */
+  host(query?: ZelavisTelemetryQuery): Promise<ZelavisHostTelemetrySnapshot>;
+  /** Prometheus text exposition of host and per-Project metrics (`server.resources.view`). */
+  hostPrometheus(): Promise<string>;
+  /** OTLP/JSON export of host metrics (`server.resources.view`). */
+  hostOtlp(): Promise<Record<string, unknown>>;
+  /** Scoped operational metrics, bounded history, and alerts for one Project (`project.view`). */
+  project(projectId: string, query?: ZelavisTelemetryQuery): Promise<ZelavisProjectTelemetrySnapshot>;
+  /** Prometheus text exposition of one Project's metrics (`project.view`). */
+  projectPrometheus(projectId: string): Promise<string>;
+  /** OTLP/JSON export of one Project's metrics (`project.view`). */
+  projectOtlp(projectId: string): Promise<Record<string, unknown>>;
+}
 
 export interface ZelavisDebugClient {
   /**
@@ -1291,11 +1417,53 @@ export interface ZelavisDebugClient {
    * needs `server.debug.read` in system scope.
    */
   project(projectId: string): Promise<ZelavisProjectDiagnostics>;
+  /** Bounded, deeply-redacted support diagnostics bundle; needs `server.debug.read` in system scope. */
+  bundle(): Promise<Record<string, unknown>>;
   /**
    * The current update status and the last finished updates, each with the installer's output tail, so a failed
    * or rolled-back update can be read after the next attempt. Needs `server.debug.read` in system scope.
    */
   updates(): Promise<{ readonly status: ZelavisUpdateStatus; readonly history: readonly ZelavisUpdateRun[] }>;
+}
+
+export interface ZelavisUsageClient {
+  record(input: ZelavisUsageRecordInput): Promise<ZelavisUsageRecordResult>;
+  projectSummary(projectId: string, periodMonth?: string): Promise<ZelavisProjectUsageSummary>;
+  setQuota(projectId: string, input: ZelavisUsageQuotaInput): Promise<{ readonly quota: ZelavisUsageQuotaPolicy }>;
+  drDrills(): Promise<{ readonly drills: readonly ZelavisDrDrillRecord[] }>;
+  recordDrDrill(input: {
+    readonly id?: string;
+    readonly scenario: string;
+    readonly measuredRpoSeconds: number;
+    readonly measuredRtoSeconds: number;
+    readonly targetRpoSeconds: number;
+    readonly targetRtoSeconds: number;
+    readonly notes?: string;
+  }): Promise<{ readonly drill: ZelavisDrDrillRecord }>;
+}
+
+export interface ZelavisPlanningClient {
+  listIssues(filter?: ZelavisPlanningIssueFilter): Promise<{ readonly issues: readonly ZelavisPlanningIssue[] }>;
+  createIssue(input: ZelavisPlanningIssueInput): Promise<{ readonly issue: ZelavisPlanningIssue }>;
+  updateIssue(issueId: string, patch: ZelavisPlanningIssuePatch): Promise<{ readonly issue: ZelavisPlanningIssue }>;
+  deleteIssue(issueId: string): Promise<{ readonly deleted: boolean }>;
+  listCycles(): Promise<{ readonly cycles: readonly ZelavisPlanningCycleWithProgress[] }>;
+  createCycle(input: ZelavisPlanningCycleInput): Promise<{ readonly cycle: ZelavisPlanningCycle }>;
+  roadmap(): Promise<{ readonly milestones: readonly ZelavisPlanningMilestoneWithProgress[] }>;
+  createMilestone(input: ZelavisPlanningMilestoneInput): Promise<{ readonly milestone: ZelavisPlanningMilestone }>;
+}
+
+export interface ZelavisCollaborationClient {
+  heartbeat(input: { readonly surfaceId: string; readonly status?: "active" | "idle"; readonly cursor?: ZelavisPresenceCursor; readonly displayName?: string }): Promise<{ readonly entry: ZelavisPresenceEntry; readonly peers: readonly ZelavisPresenceEntry[] }>;
+  presence(surfaceId?: string): Promise<{ readonly peers: readonly ZelavisPresenceEntry[] }>;
+  getDocument(surfaceId: string): Promise<{ readonly document: ZelavisSharedDocumentState }>;
+  updateDocument(input: { readonly surfaceId: string; readonly expectedRevision: number; readonly content: string }): Promise<{ readonly document: ZelavisSharedDocumentState }>;
+  listComments(surfaceId?: string): Promise<{ readonly comments: readonly ZelavisCollaborationComment[] }>;
+  addComment(input: { readonly surfaceId: string; readonly body: string; readonly parentId?: string }): Promise<{ readonly comment: ZelavisCollaborationComment }>;
+  updateComment(commentId: string, patch: { readonly body?: string; readonly resolved?: boolean }): Promise<{ readonly comment: ZelavisCollaborationComment }>;
+  deleteComment(commentId: string): Promise<{ readonly deleted: boolean }>;
+  /** Opens the SSE collaboration stream and reads the initial ready event frame. */
+  streamSnapshot(): Promise<{ readonly contentType: string; readonly initialEvent: string }>;
 }
 
 export interface ZelavisUpdatesClient {
@@ -1440,6 +1608,10 @@ export interface ZelavisNodesClient {
   trust(): Promise<{ readonly keys: readonly { readonly keyId: string; readonly publicKey: string; readonly notBefore: string; readonly notAfter: string }[]; readonly revokedKeyIds?: readonly string[] }>;
   /** Recent enrollment attempts, newest first, with the reason a refusal had; needs `server.nodes.manage`. */
   audit(): Promise<readonly ZelavisNodeEnrollmentAuditEntry[]>;
+  /** Current fleet worker update policy; needs `server.nodes.manage`. */
+  updatePolicy(): Promise<ZelavisWorkerUpdatePolicy>;
+  /** Updates the fleet worker update policy; needs `server.nodes.manage`. */
+  setUpdatePolicy(input: ZelavisWorkerUpdatePolicyInput): Promise<ZelavisWorkerUpdatePolicy>;
   /** Enrolled nodes and pending enrollments; needs `server.nodes.view`. */
   list(): Promise<ZelavisNodeList>;
   /**
@@ -1590,6 +1762,10 @@ export interface ZelavisProjectsClient {
   list(): Promise<ZelavisProjectListResponse>;
   get(projectId: string): Promise<ZelavisProjectRecord>;
   create(input: ZelavisProjectCreateInput): Promise<ZelavisProjectRecord>;
+  /** Clone a Project over verified backup/restore with masking, secret/session exclusion, paused workloads, and optional preview expiry. */
+  clone(sourceProjectId: string, input?: ZelavisProjectCloneInput): Promise<ZelavisProjectRecord>;
+  /** Delete expired preview branch Projects through the complete deletion pipeline (or list them with `dryRun: true`). */
+  pruneExpiredPreviews(input?: ZelavisPrunePreviewsInput): Promise<ZelavisPrunePreviewsResult>;
   update(projectId: string, input: ZelavisProjectUpdateInput): Promise<ZelavisProjectRecord>;
   start(projectId: string): Promise<ZelavisProjectRecord>;
   stop(projectId: string): Promise<ZelavisProjectRecord>;
@@ -2273,6 +2449,129 @@ export function createZelavisClient(
       processes: () => json<ZelavisProcessReport>("/runtime/debug/processes"),
       updates: () => json<{ status: ZelavisUpdateStatus; history: readonly ZelavisUpdateRun[] }>("/runtime/debug/updates"),
       project: (projectId) => json<ZelavisProjectDiagnostics>(`/runtime/debug/projects/${encodeURIComponent(projectId)}`),
+      bundle: () => json<Record<string, unknown>>("/runtime/debug/bundle"),
+    },
+    usage: {
+      record: (input) => json<ZelavisUsageRecordResult>("/runtime/usage/records", { method: "POST", body: input }),
+      projectSummary: (projectId, periodMonth) =>
+        json<ZelavisProjectUsageSummary>(
+          `/runtime/usage/projects/${encodeURIComponent(projectId)}${periodMonth ? `?periodMonth=${encodeURIComponent(periodMonth)}` : ""}`,
+        ),
+      setQuota: (projectId, input) =>
+        json<{ readonly quota: ZelavisUsageQuotaPolicy }>(
+          `/runtime/usage/projects/${encodeURIComponent(projectId)}/quota`,
+          { method: "PUT", body: input },
+        ),
+      drDrills: () => json<{ readonly drills: readonly ZelavisDrDrillRecord[] }>("/runtime/usage/dr-drills"),
+      recordDrDrill: (input) =>
+        json<{ readonly drill: ZelavisDrDrillRecord }>("/runtime/usage/dr-drills", { method: "POST", body: input }),
+    },
+    planning: (projectId) => {
+      const base = `/runtime/projects/${encodeURIComponent(projectId)}/planning`;
+      return {
+        listIssues: (filter = {}) => {
+          const params = new URLSearchParams();
+          if (filter.status) params.set("status", filter.status);
+          if (filter.priority) params.set("priority", filter.priority);
+          if (filter.cycleId) params.set("cycleId", filter.cycleId);
+          if (filter.milestoneId) params.set("milestoneId", filter.milestoneId);
+          if (filter.assigneeId) params.set("assigneeId", filter.assigneeId);
+          if (filter.label) params.set("label", filter.label);
+          const q = params.toString();
+          return json<{ readonly issues: readonly ZelavisPlanningIssue[] }>(`${base}/issues${q ? `?${q}` : ""}`);
+        },
+        createIssue: (input) => json<{ readonly issue: ZelavisPlanningIssue }>(`${base}/issues`, { method: "POST", body: input }),
+        updateIssue: (issueId, patch) =>
+          json<{ readonly issue: ZelavisPlanningIssue }>(`${base}/issues/${encodeURIComponent(issueId)}`, { method: "PATCH", body: patch }),
+        deleteIssue: (issueId) =>
+          json<{ readonly deleted: boolean }>(`${base}/issues/${encodeURIComponent(issueId)}`, { method: "DELETE" }),
+        listCycles: () => json<{ readonly cycles: readonly ZelavisPlanningCycleWithProgress[] }>(`${base}/cycles`),
+        createCycle: (input) => json<{ readonly cycle: ZelavisPlanningCycle }>(`${base}/cycles`, { method: "POST", body: input }),
+        roadmap: () => json<{ readonly milestones: readonly ZelavisPlanningMilestoneWithProgress[] }>(`${base}/roadmap`),
+        createMilestone: (input) => json<{ readonly milestone: ZelavisPlanningMilestone }>(`${base}/roadmap`, { method: "POST", body: input }),
+      };
+    },
+    collaboration: (projectId) => {
+      const base = `/runtime/projects/${encodeURIComponent(projectId)}/collaboration`;
+      return {
+        heartbeat: (input) =>
+          json<{ readonly entry: ZelavisPresenceEntry; readonly peers: readonly ZelavisPresenceEntry[] }>(
+            `${base}/presence`,
+            { method: "POST", body: input },
+          ),
+        presence: (surfaceId) =>
+          json<{ readonly peers: readonly ZelavisPresenceEntry[] }>(
+            `${base}/presence${surfaceId ? `?surfaceId=${encodeURIComponent(surfaceId)}` : ""}`,
+          ),
+        getDocument: (surfaceId) =>
+          json<{ readonly document: ZelavisSharedDocumentState }>(
+            `${base}/document?surfaceId=${encodeURIComponent(surfaceId)}`,
+          ),
+        updateDocument: (input) =>
+          json<{ readonly document: ZelavisSharedDocumentState }>(`${base}/document`, { method: "PUT", body: input }),
+        listComments: (surfaceId) =>
+          json<{ readonly comments: readonly ZelavisCollaborationComment[] }>(
+            `${base}/comments${surfaceId ? `?surfaceId=${encodeURIComponent(surfaceId)}` : ""}`,
+          ),
+        addComment: (input) =>
+          json<{ readonly comment: ZelavisCollaborationComment }>(`${base}/comments`, { method: "POST", body: input }),
+        updateComment: (commentId, patch) =>
+          json<{ readonly comment: ZelavisCollaborationComment }>(
+            `${base}/comments/${encodeURIComponent(commentId)}`,
+            { method: "PATCH", body: patch },
+          ),
+        deleteComment: (commentId) =>
+          json<{ readonly deleted: boolean }>(`${base}/comments/${encodeURIComponent(commentId)}`, { method: "DELETE" }),
+        streamSnapshot: () =>
+          present(Effect.gen(function* () {
+            const response = yield* integrationValue(request(`${base}/stream`));
+            if (!response.ok || !response.body) {
+              const body = yield* integrationValue(response.clone().json().catch(() => undefined));
+              throw new ZelavisClientHttpError(response, body);
+            }
+            const reader = response.body.getReader();
+            const first = yield* integrationValue(reader.read());
+            yield* integrationValue(reader.cancel().catch(() => undefined));
+            return {
+              contentType: response.headers.get("content-type") ?? "",
+              initialEvent: first.value ? new TextDecoder().decode(first.value) : "",
+            };
+          })),
+      };
+    },
+    metrics: {
+      host: (query = {}) => {
+        const params = new URLSearchParams();
+        if (query.limit !== undefined) params.set("limit", String(query.limit));
+        if (query.since !== undefined) params.set("since", query.since);
+        const text = params.toString();
+        return json<ZelavisHostTelemetrySnapshot>(`/runtime/metrics${text ? `?${text}` : ""}`);
+      },
+      hostPrometheus: () => present(Effect.gen(function* () {
+        const response = yield* integrationValue(request("/runtime/metrics?format=prometheus"));
+        if (!response.ok) {
+          const body = yield* integrationValue(response.clone().json().catch(() => undefined));
+          throw new ZelavisClientHttpError(response, body);
+        }
+        return yield* integrationValue(response.text());
+      })),
+      hostOtlp: () => json<Record<string, unknown>>("/runtime/metrics?format=otlp"),
+      project: (projectId, query = {}) => {
+        const params = new URLSearchParams();
+        if (query.limit !== undefined) params.set("limit", String(query.limit));
+        if (query.since !== undefined) params.set("since", query.since);
+        const text = params.toString();
+        return json<ZelavisProjectTelemetrySnapshot>(`/runtime/projects/${encodeURIComponent(projectId)}/metrics${text ? `?${text}` : ""}`);
+      },
+      projectPrometheus: (projectId) => present(Effect.gen(function* () {
+        const response = yield* integrationValue(request(`/runtime/projects/${encodeURIComponent(projectId)}/metrics?format=prometheus`));
+        if (!response.ok) {
+          const body = yield* integrationValue(response.clone().json().catch(() => undefined));
+          throw new ZelavisClientHttpError(response, body);
+        }
+        return yield* integrationValue(response.text());
+      })),
+      projectOtlp: (projectId) => json<Record<string, unknown>>(`/runtime/projects/${encodeURIComponent(projectId)}/metrics?format=otlp`),
     },
     updates: {
       status: () => json<ZelavisUpdateStatus>("/runtime/updates"),
@@ -2320,6 +2619,8 @@ export function createZelavisClient(
     nodes: {
       trust: () => json<{ trust: Awaited<ReturnType<ZelavisNodesClient["trust"]>> }>("/runtime/nodes/trust", { method: "POST", body: {} }).then((r) => r.trust),
       audit: () => json<{ entries: readonly ZelavisNodeEnrollmentAuditEntry[] }>("/runtime/nodes/audit").then((r) => r.entries),
+      updatePolicy: () => json<{ policy: ZelavisWorkerUpdatePolicy }>("/runtime/nodes/update-policy").then((r) => r.policy),
+      setUpdatePolicy: (input) => json<{ policy: ZelavisWorkerUpdatePolicy }>("/runtime/nodes/update-policy", { method: "PUT", body: input }).then((r) => r.policy),
       list: () => json<ZelavisNodeList>("/runtime/nodes"),
       createEnrollment: (input) => json<ZelavisNodeEnrollmentToken>("/runtime/nodes/enrollments", { method: "POST", body: input }),
       enroll: (input) => json<ZelavisNodeEnrollResult>("/runtime/nodes/enroll", { method: "POST", body: input }),
@@ -2723,6 +3024,13 @@ function createDataClient(
           Effect.catchIf(isNotFound, () => Effect.succeed(undefined)),
         );
       })),
+      getMany: (collection, input) =>
+        present(Effect.gen(function* () {
+          return ((yield* integrationValue(post<{ documents: readonly ZelavisDataDocument[] }>(
+            `documents/${dataName(collection, "collection name")}/by-ids`,
+            input,
+          )))).documents;
+        })),
       query: (collection, input = {}) =>
         present(Effect.gen(function* () {
     return ((yield* integrationValue(post<{ documents: readonly ZelavisDataDocument[] }>(
@@ -3114,6 +3422,12 @@ function createProjectsClient(
       present(Effect.gen(function* () {
     return ((yield* integrationValue(json<ProjectBody>("/runtime/projects", { method: "POST", body: input })))).project;
   })),
+    clone: (sourceProjectId, input = {}) =>
+      present(Effect.gen(function* () {
+    return ((yield* integrationValue(json<ProjectBody>(projectPath(sourceProjectId, "clone"), { method: "POST", body: input })))).project;
+  })),
+    pruneExpiredPreviews: (input = {}) =>
+      json<ZelavisPrunePreviewsResult>("/runtime/projects/previews/prune", { method: "POST", body: input }),
     update: (projectId, input) =>
       present(Effect.gen(function* () {
     return ((yield* integrationValue(json<ProjectBody>(projectPath(projectId), { method: "PATCH", body: input })))).project;

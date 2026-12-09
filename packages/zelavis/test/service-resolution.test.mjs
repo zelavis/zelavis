@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { Effect } from "effect";
-import { createLocalRuntimeServiceImporter } from "../dist/adapters/_local-runtime.js";
-import { HOST_PROVIDED_PACKAGES, isHostProvided, unprovidedDependencies } from "../dist/adapters/_service-resolution.js";
+import { createLocalRuntimeServiceImporter } from "../dist/adapters/services/local-services.js";
+import { HOST_PROVIDED_PACKAGES, isHostProvided, unprovidedDependencies } from "../dist/adapters/services/_service-resolution.js";
 
 async function serviceFolder(t, source) {
   // Under the system temp directory: no node_modules anywhere above it, like
@@ -68,7 +68,7 @@ test("a Project's bundled Marketplace loads from an unpacked distribution withou
   }
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
     import assert from "node:assert/strict";
-    import { createLocalMarketplace } from "./dist/adapters/_marketplace-allowlist.js";
+    import { createLocalMarketplace } from "./dist/adapters/services/_marketplace-allowlist.js";
     const marketplace = await createLocalMarketplace({ options: { sources: [] }, bundledNames: new Set(), role: "project", dataDirectory: "." });
     assert.ok(marketplace?.gate);
     assert.equal((await marketplace.client.current()).origin, "bundled");

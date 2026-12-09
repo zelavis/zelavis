@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { once } from "node:events";
 import { createMemorySystemStore, zelavis } from "../../../packages/zelavis/dist/index.js";
 import { loadPluginPackage } from "../../../packages/zelavis/dist/service.js";
-import { resolveLocalPackageManifest } from "../../../packages/zelavis/dist/adapters/_local-runtime.js";
+import { resolveLocalPackageManifest } from "../../../packages/zelavis/dist/adapters/services/local-services.js";
 import { loadEcommercePlugin } from "./load-plugin.mjs";
 const { chromium } = createRequire(new URL("../../../packages/zelavis/services/zelavis-ui/package.json", import.meta.url))("@playwright/test");
 const owner = { id: "owner", type: "user", permissions: ["*"] };

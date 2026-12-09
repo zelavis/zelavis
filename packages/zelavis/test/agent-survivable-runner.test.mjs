@@ -6,16 +6,16 @@ import { mkdir, mkdtemp, open, readFile, readdir, readlink, rm, writeFile } from
 import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createLocalAgentProcessRunner } from '../dist/adapters/_agent-process-runner.js';
-import { createAgentProcessClient } from '../dist/adapters/_agent-ipc.js';
+import { createLocalAgentProcessRunner } from '../dist/adapters/agent/_agent-process-runner.js';
+import { createAgentProcessClient } from '../dist/adapters/agent/_agent-ipc.js';
 import { Effect, Fiber, PubSub } from 'effect';
 import { createServer } from 'node:net';
 import { PlanHost, makePlanController } from 'zelavis/recipe';
-import { makeAgentPlanHost } from '../dist/adapters/_plan-host.js';
-import { createNodeRuntimeClient } from '../dist/adapters/_node-runtime-client.js';
-import { createNodeProcessProjectRuntime } from '../dist/adapters/_node-project-runtime.js';
-import { prepareAgentHandover } from '../dist/adapters/_agent-lifecycle.js';
-import { createLocalSqliteSystemStore } from '../dist/adapters/_sqlite-system-store.js';
+import { makeAgentPlanHost } from '../dist/adapters/recipes/_plan-host.js';
+import { createNodeRuntimeClient } from '../dist/adapters/runtime/_node-runtime-client.js';
+import { createNodeProcessProjectRuntime } from '../dist/adapters/projects/_node-project-runtime.js';
+import { prepareAgentHandover } from '../dist/adapters/agent/_agent-lifecycle.js';
+import { createLocalSqliteSystemStore } from '../dist/adapters/storage/_sqlite-system-store.js';
 import { createProjectPlacementAuthority } from '../dist/platform/project-placement-authority.js';
 
 const linux = process.platform === 'linux';

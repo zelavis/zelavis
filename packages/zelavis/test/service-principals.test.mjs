@@ -98,7 +98,7 @@ import { tmpdir } from "node:os";
 import { Effect } from "effect";
 import { zelavis } from "../dist/index.js";
 import { createMemoryServiceRegistryStore } from "../dist/platform/settings.js";
-import { createLocalRuntimeServiceManifestResolver } from "../dist/adapters/_local-runtime.js";
+import { createLocalRuntimeServiceManifestResolver } from "../dist/adapters/services/local-services.js";
 
 async function packageFixture(t, sets) {
   const root = await mkdtemp(join(tmpdir(), "zelavis-principals-"));

@@ -9,7 +9,7 @@ import { claimCloudAuthority, composeCloudCapacity } from "../dist/platform/clou
 import { parseCloudPolicy } from "../dist/platform/cloud-capacity.js";
 import { createNodeEnrollmentAuthority } from "../dist/platform/node-enrollment.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
-import { generateAgentCertificate } from "../dist/adapters/_agent-certificate.js";
+import { generateAgentCertificate } from "../dist/adapters/agent/_agent-certificate.js";
 import { startFakeHetzner } from "./_fake-hetzner.mjs";
 
 const bundlePath = fileURLToPath(new URL("../dist/adapters/capacity/bundle.js", import.meta.url));

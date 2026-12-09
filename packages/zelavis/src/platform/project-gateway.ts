@@ -22,6 +22,7 @@ import { roleContentPermissions } from "../auth/roles/roles.js";
 import { decodeRoleInput, revisionOf, roleGatewayDigest, roleOperationSpec, roleOperations, roleRefused } from "../auth/routes/roles.js";
 import { RoleIdSchema } from "../auth/access/access.js";
 import { isRecord, parseJsonObject } from "../core/json-validation.js";
+import { BoundedStreamExceededError, readBoundedBody, readBoundedText } from "../core/bounded-stream.js";
 /**
  * Project Gateway: the Platform's proxy into a Project runtime.
  *
@@ -264,11 +265,11 @@ export function projectDataPermissions(
 /**
  * Ceiling on a Gateway request or response body.
  *
- * Both directions are buffered in full today, so an unbounded body is a memory
- * exhaustion primitive against the Platform. Streaming with backpressure is the
- * real fix and is tracked in `TODO.md`; until then the budget is explicit.
+ * Both directions are read incrementally through `readBoundedBody` and cancel
+ * the underlying stream immediately on overflow so unbounded payloads are
+ * never buffered into Platform memory.
  */
-const ZELAVIS_GATEWAY_MAX_BODY_BYTES = 32 * 1024 * 1024;
+export const ZELAVIS_GATEWAY_MAX_BODY_BYTES = 32 * 1024 * 1024;
 
 /** How long the Platform waits on a Project runtime before giving up. */
 const ZELAVIS_GATEWAY_TIMEOUT_MS = 30_000;
@@ -507,12 +508,16 @@ export function createProjectForwarder(
     const target = resolveProxyTarget("http://project.invalid", options.wildcardPath);
     if (!target) return { status: 400, body: { error: "Invalid Project proxy path." } };
     target.search = options.query.toString();
-    const body = options.request.method === "GET" || options.request.method === "HEAD"
+    const bodyResult = options.request.method === "GET" || options.request.method === "HEAD"
       ? undefined
-      : yield* integration(() => options.request.clone().arrayBuffer());
-    if (body && body.byteLength > ZELAVIS_GATEWAY_MAX_BODY_BYTES) {
-      return { status: 413, body: { error: `Project Gateway bodies are limited to ${ZELAVIS_GATEWAY_MAX_BODY_BYTES} bytes.` } };
+      : yield* Effect.result(readBoundedBody(options.request.clone(), ZELAVIS_GATEWAY_MAX_BODY_BYTES, "Project Gateway request body"));
+    if (bodyResult?._tag === "Failure") {
+      if (bodyResult.failure instanceof BoundedStreamExceededError) {
+        return { status: 413, body: { error: `Project Gateway bodies are limited to ${ZELAVIS_GATEWAY_MAX_BODY_BYTES} bytes.` } };
+      }
+      return yield* Effect.fail(bodyResult.failure);
     }
+    const body = bodyResult?.success;
     const placement = yield* integration(() => fabric?.getProjectPlacement(projectId));
     const answer = yield* Effect.result(integration(() => remote.send({
       method: options.request.method,
@@ -560,7 +565,13 @@ export function createProjectForwarder(
       if (!options.permissions.includes("database.restore")) {
         return { status: 403, body: { error: "Missing required permissions: database.restore." } };
       }
-      const rawText = yield* integration(() => options.request.clone().text()).pipe(Effect.orElseSucceed(() => ""));
+      const rawTextResult = yield* Effect.result(readBoundedText(options.request.clone(), ZELAVIS_GATEWAY_MAX_BODY_BYTES, "Project Gateway restore body"));
+      if (rawTextResult._tag === "Failure") {
+        if (rawTextResult.failure instanceof BoundedStreamExceededError) {
+          return { status: 413, body: { error: `Project Gateway bodies are limited to ${ZELAVIS_GATEWAY_MAX_BODY_BYTES} bytes.` } };
+        }
+      }
+      const rawText = rawTextResult._tag === "Success" ? rawTextResult.success : "";
       const parsedBody = rawText.trim() === ""
         ? ({} as Record<string, unknown>)
         : yield* evaluate(() => parseJsonObject(rawText)).pipe(Effect.orElseSucceed(() => ({} as Record<string, unknown>)));
@@ -664,18 +675,22 @@ export function createProjectForwarder(
     if (authority) {
       setGatewayDispatchHeaders(headers, authority);
     }
-    const body =
+    const bodyResult =
       options.request.method === "GET" || options.request.method === "HEAD"
         ? undefined
-        : yield* integration(() => options.request.clone().arrayBuffer());
-    if (body && body.byteLength > ZELAVIS_GATEWAY_MAX_BODY_BYTES) {
-      return {
-        status: 413,
-        body: {
-          error: `Project Gateway bodies are limited to ${ZELAVIS_GATEWAY_MAX_BODY_BYTES} bytes.`,
-        },
-      };
+        : yield* Effect.result(readBoundedBody(options.request.clone(), ZELAVIS_GATEWAY_MAX_BODY_BYTES, "Project Gateway request body"));
+    if (bodyResult?._tag === "Failure") {
+      if (bodyResult.failure instanceof BoundedStreamExceededError) {
+        return {
+          status: 413,
+          body: {
+            error: `Project Gateway bodies are limited to ${ZELAVIS_GATEWAY_MAX_BODY_BYTES} bytes.`,
+          },
+        };
+      }
+      return yield* Effect.fail(bodyResult.failure);
     }
+    const body = bodyResult?.success;
 
     // A child that never answers must not pin a Platform request open
     // indefinitely, and a caller that goes away should release the downstream
@@ -720,19 +735,22 @@ export function createProjectForwarder(
     }
     const response = result.success;
     const responseHeaders = gatewayResponseHeaders(response.headers);
-    const responseBody = yield* integration(() => response.arrayBuffer());
-    if (responseBody.byteLength > ZELAVIS_GATEWAY_MAX_BODY_BYTES) {
-      return {
-        status: 502,
-        body: {
-          error: `Project "${project.id}" returned a response larger than ${ZELAVIS_GATEWAY_MAX_BODY_BYTES} bytes.`,
-        },
-      };
+    const responseBodyResult = yield* Effect.result(readBoundedBody(response, ZELAVIS_GATEWAY_MAX_BODY_BYTES, "Project Gateway response body"));
+    if (responseBodyResult._tag === "Failure") {
+      if (responseBodyResult.failure instanceof BoundedStreamExceededError) {
+        return {
+          status: 502,
+          body: {
+            error: `Project "${project.id}" returned a response larger than ${ZELAVIS_GATEWAY_MAX_BODY_BYTES} bytes.`,
+          },
+        };
+      }
+      return yield* Effect.fail(responseBodyResult.failure);
     }
     return {
       status: response.status,
       headers: responseHeaders,
-      body: new Uint8Array(responseBody),
+      body: responseBodyResult.success,
     };
   });
   return options => present(forward(options));

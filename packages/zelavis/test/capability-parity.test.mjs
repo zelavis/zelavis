@@ -15,7 +15,7 @@ import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { defineDatabaseService } from "../dist/db/index.js";
 import { openNodeDatabase } from "../dist/db/node-host.js";
 import { resolveStorageEndpointGroup } from "../dist/platform/storage.js";
-import { createLocalFileStorage } from "../dist/adapters/_shared.js";
+import { createLocalFileStorage } from "../dist/adapters/storage/local-storage.js";
 import { mkdtempSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
 
 const collect = async () => {
@@ -64,7 +64,7 @@ const collect = async () => {
   };
   await walk(client, "", 0);
 
-  const receivers = [[/workloads\(input\)\.([A-Za-z0-9_.]+)\(/g, "workloads."], [/input\.client\.([A-Za-z0-9_.]+)\(/g, ""], [/\bclient\.([A-Za-z0-9_.]+)\(/g, ""], [/\bapi\.([A-Za-z0-9_.]+)\(/g, "data."], [/files\(input\)\.([A-Za-z0-9_.]+)\(/g, "storage."], [/indexes\(input\)\.([A-Za-z0-9_.]+)\(/g, "crossTenantIndexes."], [/followers\(input\)\.([A-Za-z0-9_.]+)\(/g, "followers."], [/shards\(input\)\.([A-Za-z0-9_.]+)\(/g, "shards."], [/entities\(input\)\.([A-Za-z0-9_.]+)\(/g, "data.entities."]];
+  const receivers = [[/workloads\(input\)\.([A-Za-z0-9_.]+)\(/g, "workloads."], [/planning\(input\)\.([A-Za-z0-9_.]+)\(/g, "planning."], [/collaboration\(input\)\.([A-Za-z0-9_.]+)\(/g, "collaboration."], [/input\.client\.([A-Za-z0-9_.]+)\(/g, ""], [/\bclient\.([A-Za-z0-9_.]+)\(/g, ""], [/\bapi\.([A-Za-z0-9_.]+)\(/g, "data."], [/files\(input\)\.([A-Za-z0-9_.]+)\(/g, "storage."], [/indexes\(input\)\.([A-Za-z0-9_.]+)\(/g, "crossTenantIndexes."], [/followers\(input\)\.([A-Za-z0-9_.]+)\(/g, "followers."], [/shards\(input\)\.([A-Za-z0-9_.]+)\(/g, "shards."], [/entities\(input\)\.([A-Za-z0-9_.]+)\(/g, "data.entities."]];
   const cliUses = new Set();
   for (const file of readdirSync("src/cli").filter((name) => name.endsWith(".ts"))) {
     const text = readFileSync(`src/cli/${file}`, "utf8");

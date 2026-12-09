@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readdir, readFile, rm, stat } from "node:fs/
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Effect, Exit, Cause } from "effect";
-import { migrateDataLayout } from "../dist/adapters/_node-data-migration.js";
+import { migrateDataLayout } from "../dist/adapters/storage/_node-data-migration.js";
 import { makeNodeSqliteStore } from "../dist/db/engines/node-sqlite.js";
 import { openNodeDatabase } from "../dist/db/node-host.js";
 import { DEFAULT_LOCAL_SHARDS, GLOBAL_TENANT } from "../dist/db/topology.js";
@@ -76,7 +76,7 @@ async function fixture(contents, { crash = false, sourceFormat = 2 } = {}) {
   await mkdir(source, { recursive: true });
   await writeFile(join(source, "fake.json"), JSON.stringify(contents));
   const oldPlatform = await earlierRelease(join(root, "old-release"), crash, sourceFormat);
-  const input = { sourceShards: source, sourceFormat, workDirectory: join(root, "work"), oldNode: process.execPath, oldPlatform, exportWorker: new URL("../dist/adapters/_data-export-worker.js", import.meta.url).pathname };
+  const input = { sourceShards: source, sourceFormat, workDirectory: join(root, "work"), oldNode: process.execPath, oldPlatform, exportWorker: new URL("../dist/adapters/storage/_data-export-worker.js", import.meta.url).pathname };
   return { root, source, input };
 }
 const listing = async (dir) => (await readdir(dir)).sort().join(",");

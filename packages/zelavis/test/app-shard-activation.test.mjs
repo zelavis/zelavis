@@ -6,7 +6,7 @@ import test from "node:test";
 import { inspect } from "node:util";
 import { Effect } from "effect";
 
-import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
+import { createHttpsProjectDispatcher } from "../dist/adapters/agent/_project-dispatch-https.js";
 import { makeRemoteKvEngine } from "../dist/db/engines/remote-kv.js";
 import { createAppShardPlacementAuthority } from "../dist/platform/app-data-placement.js";
 import { createAppShardActivation } from "../dist/platform/app-shard-activation.js";

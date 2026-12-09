@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Effect } from "effect";
 
-import { relocateDirectories } from "../dist/adapters/_recipe-relocation.js";
+import { relocateDirectories } from "../dist/adapters/recipes/_recipe-relocation.js";
 import { parseRecipeManifest } from "zelavis/recipe";
 
 const run = (input) => Effect.runPromise(relocateDirectories(input));

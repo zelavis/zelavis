@@ -88,7 +88,7 @@ test("grant changes drain active snapshots and queued reads recheck their epoch"
   const { tmpdir } = await import("node:os");
   const { Deferred } = await import("effect");
   const { createMemorySystemStore } = await import("../dist/index.js");
-  const { createRemoteShardHost } = await import("../dist/adapters/_remote-shard-host.js");
+  const { createRemoteShardHost } = await import("../dist/adapters/agent/_remote-shard-host.js");
   const { appShardKey, signAppShardGrant, signAppShardAccess } = await import("../dist/core/agent/app-shard-grant.js");
   const { memoryKvEngine } = await import("../dist/db/engines/memory-kv.js");
   const root = await mkdtemp(join(tmpdir(), "zv-read-gate-"));
@@ -292,7 +292,7 @@ test("an Agent refuses to read from an engine that cannot bound its reads", asyn
   const { join } = await import("node:path");
   const { tmpdir } = await import("node:os");
   const { createMemorySystemStore } = await import("../dist/index.js");
-  const { createRemoteShardHost } = await import("../dist/adapters/_remote-shard-host.js");
+  const { createRemoteShardHost } = await import("../dist/adapters/agent/_remote-shard-host.js");
   const { signAppShardGrant, signAppShardAccess } = await import("../dist/core/agent/app-shard-grant.js");
   const { memoryKvEngine } = await import("../dist/db/engines/memory-kv.js");
   const root = await mkdtemp(join(tmpdir(), "zv-unbounded-"));
@@ -317,7 +317,7 @@ test("an Agent refuses to read from an engine that cannot bound its reads", asyn
 
 test("read limits are checked when the Agent starts", async () => {
   const { createMemorySystemStore } = await import("../dist/index.js");
-  const { createRemoteShardHost } = await import("../dist/adapters/_remote-shard-host.js");
+  const { createRemoteShardHost } = await import("../dist/adapters/agent/_remote-shard-host.js");
   assert.throws(() => createRemoteShardHost({ dataDirectory: "/nonexistent", store: createMemorySystemStore(), trust: () => ({ keys: [] }), agentId: "a", nodeId: "n",
     readLimits: { entries: -1 } }), /non-negative safe integer/);
 });

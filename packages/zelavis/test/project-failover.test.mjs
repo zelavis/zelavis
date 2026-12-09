@@ -13,8 +13,8 @@ import { promisify } from "node:util";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
-import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
+import { createRemoteProjectAgent } from "../dist/adapters/agent/_remote-project-agent.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { openNodeDatabase } from "../dist/db/node-host.js";
 

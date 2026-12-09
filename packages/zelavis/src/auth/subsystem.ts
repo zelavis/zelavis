@@ -69,6 +69,7 @@ export interface AuthSubsystemOptions {
   readonly importFrom?: IdentitySource | undefined;
   readonly bootstrapToken?: string | undefined;
   readonly validateGrantScopes?: ((scopes: ReadonlyArray<NonNullable<ZelavisPrincipalGrant["scope"]>>) => Effect.Effect<boolean>) | undefined;
+  readonly onAccountRemoved?: ((accountId: string) => Effect.Effect<void, unknown>) | undefined;
   readonly environment?: Readonly<Record<string, string | undefined>> | undefined;
   readonly oauthProviders?: ReadonlyMap<string, OAuthProviderDefinition> | undefined;
 }
@@ -104,6 +105,7 @@ export const createAuthSubsystem = Effect.fn("auth.subsystem.create")(function* 
     importFrom: input.importFrom,
     bootstrapToken: input.role === "platform" ? input.bootstrapToken : undefined,
     validateGrantScopes: input.validateGrantScopes,
+    onAccountRemoved: input.onAccountRemoved,
     registration: { initiallyEnabled: input.options?.registration ?? false },
     oauth: {
       allowedRedirectOrigins: input.options?.oauth?.allowedRedirectOrigins,

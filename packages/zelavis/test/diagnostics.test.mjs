@@ -8,7 +8,7 @@ import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { findDuplicates, readProcessListing, redactCommand } from "../dist/diagnostics.js";
-import { createNodeDiagnosticsControl } from "../dist/adapters/_node-diagnostics.js";
+import { createNodeDiagnosticsControl } from "../dist/adapters/runtime/_node-diagnostics.js";
 
 const NOW = new Date("2026-10-18T10:00:00Z");
 const line = (pid, ppid, started, args) => `${String(pid).padStart(7)} ${String(ppid).padStart(7)} zelavis ${started}    01:02:03 ${args}`;

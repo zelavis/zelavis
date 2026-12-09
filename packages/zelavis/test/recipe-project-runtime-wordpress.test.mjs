@@ -13,11 +13,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { Effect } from "effect";
 
-import { createRecipeProjectRuntime, restoreRecipeBackup, stageRecipeBackup } from "../dist/adapters/_recipe-project-runtime.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { resolveRequirementCommands } from "../dist/adapters/_recipe-requirements.js";
-import { loopbackPortAccepts } from "../dist/adapters/_loopback-probe.js";
-import { digestArtifactDirectory, materializeRecipeArtifact } from "../dist/adapters/_recipe-artifact.js";
+import { createRecipeProjectRuntime, restoreRecipeBackup, stageRecipeBackup } from "../dist/adapters/recipes/_recipe-project-runtime.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { resolveRequirementCommands } from "../dist/adapters/recipes/_recipe-requirements.js";
+import { loopbackPortAccepts } from "../dist/adapters/network/_loopback-probe.js";
+import { digestArtifactDirectory, materializeRecipeArtifact } from "../dist/adapters/recipes/_recipe-artifact.js";
 
 const wordpress = new URL("../../../zelavis-services/wordpress/", import.meta.url).pathname;
 const manifest = JSON.parse(await readFile(join(wordpress, "package.json"), "utf8"));

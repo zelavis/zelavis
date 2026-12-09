@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { installAsyncPluginContextStorage } from "../../../packages/zelavis/dist/adapters/_async-plugin-context.js";
+import { installAsyncPluginContextStorage } from "../../../packages/zelavis/dist/adapters/services/_async-plugin-context.js";
 import { loadPluginPackage } from "../../../packages/zelavis/dist/service.js";
 
 installAsyncPluginContextStorage();

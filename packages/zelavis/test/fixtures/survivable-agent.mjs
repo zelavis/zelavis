@@ -1,5 +1,5 @@
-import { createLocalAgentProcessRunner } from '../../dist/adapters/_agent-process-runner.js';
-import { createAgentProcessServer } from '../../dist/adapters/_agent-ipc.js';
+import { createLocalAgentProcessRunner } from '../../dist/adapters/agent/_agent-process-runner.js';
+import { createAgentProcessServer } from '../../dist/adapters/agent/_agent-ipc.js';
 import { join } from 'node:path';
 import { runAgentCommand } from '../../dist/cli/agent.js';
 const root = process.argv[2];

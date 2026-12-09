@@ -3,8 +3,8 @@ import test from "node:test";
 import { Effect } from "effect";
 import { createServiceRuntime } from "../dist/core/index.js";
 import { normalizeClientAddress } from "../dist/core/runtime/client-address.js";
-import { createNodeHttpServer, nodeClientAddress, ZELAVIS_CLIENT_ADDRESS_HEADER } from "../dist/core/runtime/node-http.js";
-import { createNodeRuntimeIngress } from "../dist/adapters/_node-runtime-ingress.js";
+import { createNodeHttpServer, nodeClientAddress, ZELAVIS_CLIENT_ADDRESS_HEADER } from "../dist/adapters/network/node-http.js";
+import { createNodeRuntimeIngress } from "../dist/adapters/runtime/_node-runtime-ingress.js";
 
 const runtime = await createServiceRuntime({
   services: [{ name: "demo", service: {}, api: { v1: [{ id: "demo.who", method: "GET", path: "/who", handler: ({ client }) => ({ status: 200, body: { address: client.address ?? null } }) }] } }],

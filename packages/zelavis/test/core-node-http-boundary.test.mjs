@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readdir, readFile } from "node:fs/promises";
 import { connect } from "node:net";
+import { join } from "node:path";
 
-import { createNodeHttpServer } from "../dist/core/runtime/node-http.js";
+import { createNodeHttpServer } from "../dist/adapters/network/node-http.js";
+
+test("the portable core keeps host imports in adapters", async () => {
+  const core = new URL("../src/core/", import.meta.url);
+  const sources = await readdir(core, { recursive: true, withFileTypes: true });
+  for (const entry of sources) {
+    if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+    const source = await readFile(join(entry.parentPath, entry.name), "utf8");
+    assert.doesNotMatch(source, /(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)["'](?:node:|bun:|[^"']*\/adapters\/)/, entry.name);
+  }
+});
 
 function listen(server) {
   return new Promise((resolve) => {

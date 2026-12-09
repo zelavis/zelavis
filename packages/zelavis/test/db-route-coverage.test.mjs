@@ -78,6 +78,7 @@ test("every documents operation is reachable through a route", async (t) => {
           measure: "m",
           op: "sum",
           groupBy: "g",
+          ids: ["x"],
           documents: [],
           operations: [],
           analyzer: { fields: ["title"], version: 1 },

@@ -2,7 +2,7 @@ import type { ZelavisServerPlugin } from "./core/runtime/lifecycle.js";
 import type { ZelavisServiceSecrets } from "./platform/service-secrets.js";
 import { parseRecipeManifest, type RecipeManifest } from "./core/recipe/index.js";
 import { Effect } from "effect";
-import { IntegrationFailure, present, integrationValue } from "./core/runtime/effect-boundary.js";
+import { IntegrationFailure, integration, integrationValue, present, unwrapFailure } from "./core/runtime/effect-boundary.js";
 import { normalizeProjectHostPackages } from "./project-host-packages.js";
 import type { ZelavisServiceStore } from "./platform/service-store.js";
 import type { ZelavisHostOperationRecord, ZelavisHostOperationSubmitInput } from "./platform/host-operations.js";
@@ -31,6 +31,14 @@ import {
   createPluginExecutionContext,
   activePluginStorage,
 } from "./core/service/context.js";
+import {
+  getPluginIsolateEvaluator,
+  PluginIsolateCrashError,
+  PluginIsolateOverloadError,
+  PluginIsolateRevokedError,
+  PluginIsolateTimeoutError,
+  PluginIsolateValidationError,
+} from "./core/service/isolate.js";
 import type {
   ZelavisAnyRuntimeServiceInput,
   ZelavisEndpointGroupInput,
@@ -508,6 +516,17 @@ export function loadPluginPackage(options: {
    * Enforced only with async-propagating context storage.
    */
   admissionTimeoutMs?: number;
+  /**
+   * When true, requires preflight evaluation in a bounded worker isolate before
+   * importing into the host runtime. Defaults to automatic preflight for
+   * runtime-installed `"extension"` packages when an isolate evaluator is
+   * installed and no custom `importer` is provided.
+   */
+  isolate?: boolean;
+  /** Host-approved grants intersected with the package's requested permissions during isolated preflight. */
+  allowedGrants?: readonly string[];
+  /** Live revocation check evaluated before and during isolated admission. */
+  isRevoked?: () => boolean;
 }): Promise<Readonly<ZelavisServiceRegistryEntry<any>["service"]>> {
   return present(Effect.gen(function* (): Effect.fn.Return<Readonly<ZelavisServiceRegistryEntry<any>["service"]>, IntegrationFailure | ZelavisPluginAdmissionError> {
   const manifest = validatePluginPackageManifest(options.manifest);
@@ -552,6 +571,54 @@ export function loadPluginPackage(options: {
     options.importer ??
     ((specifier: string) => import(specifier));
 
+  const timeoutMs = options.admissionTimeoutMs ?? DEFAULT_PLUGIN_ADMISSION_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
+    return yield* new IntegrationFailure(new TypeError("admissionTimeoutMs must be a positive integer."));
+  }
+
+  const evaluator = getPluginIsolateEvaluator();
+  const shouldPreflightInIsolate =
+    options.isolate === true ||
+    (options.isolate !== false &&
+      options.scope === "extension" &&
+      !options.importer &&
+      evaluator !== undefined);
+
+  if (shouldPreflightInIsolate) {
+    if (!evaluator) {
+      return yield* new IntegrationFailure(
+        new ZelavisPluginAdmissionError(
+          `Package "${manifest.name}" requires an isolated worker evaluator, but none is installed in this host runtime.`,
+        ),
+      );
+    }
+    const preflightResult = yield* Effect.result(
+      integration(() =>
+        evaluator.preflight({
+          manifest,
+          entrypoint,
+          configuration: options.configuration,
+          timeoutMs,
+          allowedGrants: options.allowedGrants,
+          isRevoked: options.isRevoked,
+        }),
+      ),
+    );
+    if (preflightResult._tag === "Failure") {
+      const cause = unwrapFailure(preflightResult.failure);
+      if (
+        cause instanceof PluginIsolateTimeoutError ||
+        cause instanceof PluginIsolateOverloadError ||
+        cause instanceof PluginIsolateRevokedError ||
+        cause instanceof PluginIsolateValidationError ||
+        cause instanceof PluginIsolateCrashError
+      ) {
+        return yield* new IntegrationFailure(new ZelavisPluginAdmissionError(cause.message));
+      }
+      return yield* Effect.fail(preflightResult.failure);
+    }
+  }
+
   const asyncContext = activePluginStorage.propagatesAsyncContext === true;
   yield* acquireLoadSlot(asyncContext ? ASYNC_CONTEXT_LOAD_CONCURRENCY : 1);
   const moduleResult: unknown = yield* Effect.gen(function* (): Effect.fn.Return<unknown, IntegrationFailure | ZelavisPluginAdmissionError> {
@@ -566,10 +633,6 @@ export function loadPluginPackage(options: {
       return module;
     })));
     if (!asyncContext) return yield* integrationValue(evaluation);
-    const timeoutMs = options.admissionTimeoutMs ?? DEFAULT_PLUGIN_ADMISSION_TIMEOUT_MS;
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
-      return yield* new IntegrationFailure(new TypeError("admissionTimeoutMs must be a positive integer."));
-    }
     // The abandoned evaluation may still settle later; nothing waits for it
     // once the deadline passes, and its rejection is handled here.
     return yield* Effect.callback<unknown, IntegrationFailure>((resume) => {

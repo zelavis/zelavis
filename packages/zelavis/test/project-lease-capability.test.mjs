@@ -8,7 +8,7 @@ import { mintLeaseCapability, verifyLeaseCapability } from "../dist/platform/lea
 import { createWriterLeaseRoutes } from "../dist/platform/writer-lease-routes.js";
 import { createLeaseCapabilityAuthenticator } from "../dist/platform/writer-lease-routes.js";
 import { deleteProjectWriterLease, systemStoreLeaseAudit, systemStoreLeaseStore } from "../dist/platform/writer-lease-store.js";
-import { projectLeaseConfiguration, projectLeaseEnvironment } from "../dist/adapters/_project-lease-environment.js";
+import { projectLeaseConfiguration, projectLeaseEnvironment } from "../dist/adapters/projects/_project-lease-environment.js";
 import { leaseFromEnvironment } from "../dist/adapters/_node-project-engine.js";
 import { httpLeaseStore, memoryLeaseStore, startWriter } from "../dist/db/index.js";
 
@@ -114,7 +114,7 @@ test("the Project driver starts a Project with the lease environment the Platfor
   const { mkdtemp, rm, readFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const { createNodeProcessProjectRuntime } = await import("../dist/adapters/_node-project-runtime.js");
+  const { createNodeProcessProjectRuntime } = await import("../dist/adapters/projects/_node-project-runtime.js");
   const { effectOperations } = await import("../dist/core/runtime/effect-boundary.js");
   const manifest = JSON.parse(await readFile(new URL("../services/zelavis-app/package.json", import.meta.url), "utf8"));
   for (const guarded of [true, false]) {

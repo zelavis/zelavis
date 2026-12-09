@@ -40,8 +40,8 @@ test("the Gateway delegates exact data authority and the child enforces reads, w
     }));
     return { status: response.status, body: await response.json() };
   };
-  for (const path of ["documents/posts/query", "documents/posts/search-statistics", "events/read", "schemas/collections/export", "schemas/collections/types"]) {
-    const answer = await call("read", path, { search: "hello", limit: 1 });
+  for (const path of ["documents/posts/query", "documents/posts/by-ids", "documents/posts/search-statistics", "events/read", "schemas/collections/export", "schemas/collections/types"]) {
+    const answer = await call("read", path, { ids: ["a"], search: "hello", limit: 1 });
     assert.equal(answer.status, 200, `${path}: ${JSON.stringify(answer.body)}`);
     assert.deepEqual(forwarded.permissions, ["database.read"]);
   }

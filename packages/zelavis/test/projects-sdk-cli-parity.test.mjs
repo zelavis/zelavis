@@ -4,7 +4,7 @@ import test from "node:test";
 import { createHostOperationBroker, createMemorySystemStore, zelavis } from "../dist/index.js";
 import { createZelavisClient, ZelavisClientHttpError } from "../dist/sdk/fetch.js";
 import { createZelavisEdgePreviews } from "../dist/edge/previews.js";
-import { createNodeEdgePreviewHost } from "../dist/adapters/_node-edge-previews.js";
+import { createNodeEdgePreviewHost } from "../dist/adapters/network/_node-edge-previews.js";
 import { runCli } from "../dist/cli/commands.js";
 import { parseRecipeManifest } from "../dist/core/recipe/index.js";
 

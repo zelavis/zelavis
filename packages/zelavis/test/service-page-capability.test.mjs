@@ -48,6 +48,10 @@ test("a minted capability reads a page and its sibling files with no credentials
   assert.equal(page.status, 200);
   // A module the sandboxed page imports is a CORS request from an opaque origin.
   assert.equal(page.headers.get("access-control-allow-origin"), "*");
+  // Direct navigation to a capability HTML URL must still execute in an opaque sandboxed origin.
+  assert.equal(page.headers.get("content-security-policy"), "sandbox allow-scripts allow-forms");
+  assert.equal(page.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
   const html = await page.text();
   assert.match(html, /own script|src="\.\/app\.js"/);
   assert.match(html, /service-ui\.js/, "the component runtime is injected into the page");
@@ -56,6 +60,8 @@ test("a minted capability reads a page and its sibling files with no credentials
   for (const [file, pattern] of [["app.js", /own script/], ["styles.css", /color:red/]]) {
     const sibling = await call(`${dirname(src)}/${file}`);
     assert.equal(sibling.status, 200, file);
+    assert.equal(sibling.headers.get("x-content-type-options"), "nosniff", file);
+    assert.equal(sibling.headers.get("content-security-policy"), null, file);
     assert.match(await sibling.text(), pattern);
   }
 });
@@ -142,4 +148,37 @@ test("the config and the registry listing agree about a service's trust", async 
     assert.equal(fromConfig[name], "system", name);
     if (name in fromRegistry) assert.equal(fromRegistry[name], fromConfig[name], `${name}: the registry says what the config says`);
   }
+});
+
+test("direct requests to service-page-assets sandbox extension HTML while leaving trusted system services same-origin", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "zelavis-page-scope-csp-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  mkdirSync(join(directory, "dashboard"), { recursive: true });
+  writeFileSync(join(directory, "dashboard", "index.html"), "<!doctype html><html><body>hello</body></html>");
+  writeFileSync(join(directory, "dashboard", "icon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'></svg>");
+  const page = { id: "main", title: "Main", bundle: "dashboard", file: "index.html" };
+  const runtime = await zelavis({
+    systemStore: createMemorySystemStore(),
+    frontend: zelavisUiFrontend,
+    serviceRegistry: {
+      catalog: [
+        { service: { name: "@example/ext", kind: "plugin", scope: "extension", packageDir: directory, menu: { title: "Ext", path: "/ext", page } }, status: "installed" },
+        { service: { name: "@example/sys", kind: "plugin", scope: "system", packageDir: directory, menu: { title: "Sys", path: "/sys", page } }, status: "installed" },
+      ],
+    },
+  });
+  const extHtml = await runtime.fetch(new Request("http://localhost/zelavis/api/v1/runtime/service-page-assets/%40example%2Fext/dashboard/index.html"), OWNER);
+  assert.equal(extHtml.status, 200);
+  assert.equal(extHtml.headers.get("content-security-policy"), "sandbox allow-scripts allow-forms");
+  assert.equal(extHtml.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(extHtml.headers.get("referrer-policy"), "no-referrer");
+
+  const extSvg = await runtime.fetch(new Request("http://localhost/zelavis/api/v1/runtime/service-page-assets/%40example%2Fext/dashboard/icon.svg"), OWNER);
+  assert.equal(extSvg.status, 200);
+  assert.equal(extSvg.headers.get("content-security-policy"), "sandbox allow-scripts allow-forms");
+
+  const sysHtml = await runtime.fetch(new Request("http://localhost/zelavis/api/v1/runtime/service-page-assets/%40example%2Fsys/dashboard/index.html"), OWNER);
+  assert.equal(sysHtml.status, 200);
+  assert.equal(sysHtml.headers.get("content-security-policy"), null);
+  assert.equal(sysHtml.headers.get("x-content-type-options"), "nosniff");
 });

@@ -14,10 +14,10 @@ import { promisify } from "node:util";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createFileMasterSecretProvider } from "../dist/adapters/_node-master-secret.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
-import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
-import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
+import { createFileMasterSecretProvider } from "../dist/adapters/storage/_node-master-secret.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
+import { createRemoteProjectAgent } from "../dist/adapters/agent/_remote-project-agent.js";
+import { createHttpsProjectDispatcher } from "../dist/adapters/agent/_project-dispatch-https.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { runShardsCommand } from "../dist/cli/shards.js";
 import { virtualRangeFor } from "../dist/db/topology.js";

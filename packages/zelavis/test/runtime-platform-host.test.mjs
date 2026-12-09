@@ -8,11 +8,11 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { Effect, Exit, Scope } from "effect";
-import { createNodePlatformHost } from "../dist/adapters/_node-platform-host.js";
+import { createNodePlatformHost } from "../dist/adapters/runtime/_node-platform-host.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
-import { selectNodeInstallationRuntime } from "../dist/adapters/_node-runtime-selection.js";
-import { requestNodeRuntimeControl } from "../dist/adapters/_node-runtime-control.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+import { selectNodeInstallationRuntime } from "../dist/adapters/runtime/_node-runtime-selection.js";
+import { requestNodeRuntimeControl } from "../dist/adapters/runtime/_node-runtime-control.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 import { ZELAVIS_VERSION } from "../dist/version.js";
 
 const old = { version: "1.0.0", digest: `sha256:${"a".repeat(64)}` };

@@ -7,8 +7,8 @@ import { Effect } from "effect";
 
 import { createMemorySystemStore, Zelavis, zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
-import { smtpTransport } from "../dist/adapters/_node-smtp.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
+import { smtpTransport } from "../dist/adapters/network/_node-smtp.js";
 import { createEmailSubsystem, SmtpFailure } from "../dist/app/email/index.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { runEmailCommand } from "../dist/cli/email-operations.js";

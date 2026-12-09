@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect, Exit, Scope } from "effect";
-import { createNodePlatformHost } from "../dist/adapters/_node-platform-host.js";
-import { createPinnedFetch } from "../dist/adapters/_pinned-fetch.js";
-import { generateAgentCertificate } from "../dist/adapters/_agent-certificate.js";
+import { createNodePlatformHost } from "../dist/adapters/runtime/_node-platform-host.js";
+import { createPinnedFetch } from "../dist/adapters/network/_pinned-fetch.js";
+import { generateAgentCertificate } from "../dist/adapters/agent/_agent-certificate.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 
 const release = { version: "1.0.0", digest: `sha256:${"a".repeat(64)}` };

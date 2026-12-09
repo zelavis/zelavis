@@ -62,20 +62,43 @@ export interface CreateAcmeClientOptions {
   accountKey: P256KeyPair;
   accountUrl?: string;
   fetch?: typeof globalThis.fetch;
+  /** Maximum Retry-After delay (ms) that the client will automatically wait on HTTP 429 before failing fast. Default 5000 ms. */
+  maxRateLimitWaitMs?: number;
 }
 
 export class AcmeError extends Error {
   readonly code: string;
   readonly status: number;
   readonly detail?: string;
+  readonly retryAfterMs?: number;
 
-  constructor(message: string, status = 400, code = "ACME_ERROR", detail?: string) {
+  constructor(
+    message: string,
+    status = 400,
+    code = "ACME_ERROR",
+    detail?: string,
+    retryAfterMs?: number,
+  ) {
     super(detail ? `${message}: ${detail}` : message);
     this.name = "AcmeError";
     this.status = status;
     this.code = code;
     this.detail = detail;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+function parseRetryAfterMs(header: string | null, nowMs = Date.now()): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+  }
+  const timestamp = Date.parse(trimmed);
+  if (Number.isNaN(timestamp)) return undefined;
+  return Math.max(0, timestamp - nowMs);
 }
 
 export interface AcmeClient {
@@ -106,6 +129,7 @@ export interface AcmeClient {
 export function createAcmeClient(options: CreateAcmeClientOptions): AcmeClient {
   const { directoryUrl, accountKey } = options;
   const customFetch = options.fetch ?? globalThis.fetch;
+  const maxRateLimitWaitMs = options.maxRateLimitWaitMs ?? 5_000;
 
   let cachedDirectory: AcmeDirectory | undefined;
   let cachedNonce: string | undefined;
@@ -163,6 +187,7 @@ export function createAcmeClient(options: CreateAcmeClientOptions): AcmeClient {
     url: string,
     payload: Record<string, unknown> | string,
     retryOnBadNonce = true,
+    retryOnRateLimit = true,
   ): Promise<Response> { return presentProtocol(Effect.gen(function* () {
     const nonce = (yield* integrationValue(getNonce()));
     const header = {
@@ -209,14 +234,30 @@ export function createAcmeClient(options: CreateAcmeClientOptions): AcmeClient {
         errorBody.type === "urn:ietf:params:acme:error:badNonce"
       ) {
         cachedNonce = undefined;
-        return (yield* integrationValue(postJws(url, payload, false)));
+        return (yield* integrationValue(postJws(url, payload, false, retryOnRateLimit)));
+      }
+
+      // Handle bounded HTTP 429 / rateLimited Retry-After per RFC 8555 Section 6.6
+      const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+      const isRateLimited =
+        response.status === 429 ||
+        errorBody.type === "urn:ietf:params:acme:error:rateLimited";
+      if (
+        isRateLimited &&
+        retryOnRateLimit &&
+        retryAfterMs !== undefined &&
+        retryAfterMs <= maxRateLimitWaitMs
+      ) {
+        yield* Effect.sleep(retryAfterMs);
+        return (yield* integrationValue(postJws(url, payload, retryOnBadNonce, false)));
       }
 
       throw new AcmeError(
         `ACME request to ${url} failed with status ${response.status}`,
         response.status,
-        errorBody.type ?? "ACME_ERROR",
+        errorBody.type ?? (isRateLimited ? "urn:ietf:params:acme:error:rateLimited" : "ACME_ERROR"),
         errorBody.detail,
+        retryAfterMs,
       );
     }
 

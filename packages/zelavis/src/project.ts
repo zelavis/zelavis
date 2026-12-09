@@ -47,6 +47,34 @@ import type { ProjectStandbyStore } from "./platform/project-standby.js";
 import type { ProjectRouteClaims } from "./core/agent/project-dispatch.js";
 import type { LeaseStore } from "./db/writer-lease.js";
 import type { BackupRun } from "./db/node-backups.js";
+import {
+  normalizeProjectCloneInput,
+  sanitizeWorkloadForClone,
+  ZelavisCloneValidationError,
+  type NormalizedCloneMaskRule,
+  type ZelavisProjectCloneInput,
+  type ZelavisProjectCloneMetadata,
+  type ZelavisProjectCloneSummary,
+  type ZelavisPrunePreviewsInput,
+  type ZelavisPrunePreviewsResult,
+} from "./platform/project-cloning.js";
+export {
+  applyMaskRulesToDocument,
+  isCloneExcludedSystemNamespace,
+  isCloneExcludedTenant,
+  normalizeProjectCloneInput,
+  sanitizeTenantBackupForClone,
+  sanitizeWorkloadForClone,
+  ZelavisCloneValidationError,
+  type NormalizedCloneMaskRule,
+  type ZelavisCloneMaskRule,
+  type ZelavisCloneMaskStrategy,
+  type ZelavisProjectCloneInput,
+  type ZelavisProjectCloneMetadata,
+  type ZelavisProjectCloneSummary,
+  type ZelavisPrunePreviewsInput,
+  type ZelavisPrunePreviewsResult,
+} from "./platform/project-cloning.js";
 
 export type ZelavisProjectRuntimeStatus =
   | "provisioning"
@@ -325,6 +353,8 @@ export interface ZelavisProjectRecord extends ZelavisProjectDescriptor {
   capabilities: ZelavisProjectDriverCapabilities;
   /** Opt-in automatic recipe update policy; defaults to `{ mode: "manual" }` when unset. */
   updatePolicy?: ZelavisProjectUpdatePolicy;
+  /** Present when this Project was created as a clone or preview branch of another Project. */
+  clone?: ZelavisProjectCloneMetadata;
   /** Whether a newer recipe is available for this Project. Derived on every read. */
   recipeStatus?: ZelavisProjectRecipeStatus;
   /** Recipe upgrades this Project has been through, oldest first, most recent ten. */
@@ -584,6 +614,14 @@ export interface ZelavisProjectRuntimeDriver {
     projectId: string,
     input: { readonly schedule: string; readonly runId: string; readonly recoveryKey?: string },
   ): Promise<BackupRun>;
+  /** Clones a Project's database, media, and non-secret config into a freshly created isolated target Project. */
+  cloneData?(input: {
+    readonly source: ZelavisProjectRecord;
+    readonly target: ZelavisProjectRecord;
+    readonly includeMedia: boolean;
+    readonly pauseWorkloads: boolean;
+    readonly mask: readonly NormalizedCloneMaskRule[];
+  }): Promise<ZelavisProjectCloneSummary>;
   /** The upgrade was not recorded: put the Project's files back as the earlier recipe left them. */
   abandonUpgrade?(projectId: string): Promise<void>;
   status(projectId: string): Promise<ZelavisProjectRuntimeSnapshot>;
@@ -674,6 +712,10 @@ export interface ZelavisProjectManager {
   /** Values for the application's own setup (a database address, a generated password). Secrets only with `reveal`. */
   setupValues(id: string, options?: { readonly reveal?: boolean }): Promise<readonly ZelavisProjectSetupValue[]>;
   create(input: ZelavisProjectCreateInput): Promise<ZelavisProjectRecord>;
+  /** Clones an existing Project over verified backup/restore with explicit data masking, secret/session exclusion, paused workloads, and optional preview expiry. */
+  clone(sourceId: string, input?: ZelavisProjectCloneInput): Promise<ZelavisProjectRecord>;
+  /** Deletes expired preview branch Projects through the complete deletion pipeline (or reports them when `dryRun: true`). */
+  pruneExpiredPreviews(input?: ZelavisPrunePreviewsInput): Promise<ZelavisPrunePreviewsResult>;
   update(id: string, input: ZelavisProjectUpdateInput): Promise<ZelavisProjectRecord>;
   start(id: string): Promise<ZelavisProjectRecord>;
   /**
@@ -1613,10 +1655,14 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         const updatePolicy = rawRecord.updatePolicy !== undefined
             ? normalizeProjectUpdatePolicy(rawRecord.updatePolicy)
             : undefined;
+        const clone = isObjectRecord(rawRecord.clone) && typeof rawRecord.clone.sourceProjectId === "string" && typeof rawRecord.clone.clonedAt === "string" && isObjectRecord(rawRecord.clone.summary)
+            ? (rawRecord.clone as unknown as ZelavisProjectCloneMetadata)
+            : undefined;
         const project: ZelavisProjectRecord = {
             ...descriptor,
             recipeStatus: recipeStatusOf(recipe),
             ...(updatePolicy ? { updatePolicy } : {}),
+            ...(clone ? { clone } : {}),
             ...(history.length ? { recipeHistory: history } : {}),
             capabilities,
             ...(isolation ? { isolation } : {}),
@@ -2746,6 +2792,136 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         switchVersion: Effect.fn("Projects.switchVersion")(function* (id: string, version: string) {
             yield* evaluate(() => { if (!isExactVersion(version)) throw new ZelavisProjectValidationError("Engine selection requires an exact version."); });
             return yield* manager.upgrade(id, { engineVersion: version });
+        }),
+        clone: Effect.fn("Projects.clone")(function* (sourceId: string, rawInput?: ZelavisProjectCloneInput) {
+            const normalizedSourceId = yield* evaluate(() => normalizeProjectId(sourceId));
+            const source = yield* requireProject(normalizedSourceId);
+            yield* evaluate(() => assertProjectIsOperable(source, "cloned"));
+            const now = options.now?.() ?? new Date();
+            const cloneInput = yield* evaluate(() => {
+                try {
+                    return normalizeProjectCloneInput(source, rawInput, now);
+                } catch (error) {
+                    if (error instanceof ZelavisCloneValidationError) {
+                        throw new ZelavisProjectValidationError(error.message);
+                    }
+                    throw error;
+                }
+            });
+            const created = yield* manager.create({
+                ...(cloneInput.id !== undefined ? { id: cloneInput.id } : {}),
+                name: cloneInput.name,
+                recipeName: source.recipe.name,
+                ...(source.engineVersion !== undefined ? { engineVersion: source.engineVersion } : {}),
+                ...(source.recipe.install
+                    ? { method: source.recipe.install.method, softwareVersion: source.recipe.install.software }
+                    : {}),
+                start: false,
+            });
+            const transfer = yield* Effect.exit(Effect.gen(function* () {
+                const baseSummary: ZelavisProjectCloneSummary = runtimeEffects.cloneData
+                    ? yield* runtimeEffects.cloneData({
+                        source,
+                        target: created,
+                        includeMedia: cloneInput.includeMedia,
+                        pauseWorkloads: cloneInput.pauseWorkloads,
+                        mask: cloneInput.mask,
+                    })
+                    : {
+                        verifiedBackup: true,
+                        tenantsCopied: 0,
+                        documentsCopied: 0,
+                        documentsMasked: 0,
+                        mediaFilesCopied: 0,
+                        workloadsPaused: 0,
+                        secretsExcluded: true,
+                        sessionsExcluded: true,
+                    };
+                let platformWorkloadsPaused = 0;
+                const workloadRecords = yield* store.list("zelavis.workloads.definitions").pipe(
+                    Effect.orElseSucceed(() => [] as readonly { readonly key: string; readonly value: unknown }[]),
+                );
+                for (const record of workloadRecords) {
+                    if (!record.value || typeof record.value !== "object" || Array.isArray(record.value)) continue;
+                    const definition = record.value as Record<string, unknown>;
+                    if (definition.projectId !== source.id) continue;
+                    const sanitized = sanitizeWorkloadForClone(definition, created.id, cloneInput.pauseWorkloads);
+                    const cloneKey = `${created.id}:${record.key}`;
+                    if (typeof sanitized.id === "string") {
+                        sanitized.id = cloneKey;
+                    }
+                    yield* store.set("zelavis.workloads.definitions", cloneKey, sanitized as Parameters<typeof store.set>[2]);
+                    if (cloneInput.pauseWorkloads) platformWorkloadsPaused += 1;
+                }
+                const summary: ZelavisProjectCloneSummary = {
+                    ...baseSummary,
+                    workloadsPaused: baseSummary.workloadsPaused + platformWorkloadsPaused,
+                };
+                const cloneMetadata: ZelavisProjectCloneMetadata = {
+                    sourceProjectId: source.id,
+                    clonedAt: now.toISOString(),
+                    ...(cloneInput.branch !== undefined ? { branch: cloneInput.branch } : {}),
+                    ...(cloneInput.expiresAt !== undefined ? { expiresAt: cloneInput.expiresAt } : {}),
+                    summary,
+                };
+                const latestTarget = (yield* read(created.id)) ?? created;
+                const saved = yield* write({
+                    ...latestTarget,
+                    clone: cloneMetadata,
+                    updatedAt: (options.now?.() ?? new Date()).toISOString(),
+                });
+                if (!cloneInput.start) {
+                    return (yield* manager.get(saved.id)) ?? saved;
+                }
+                return yield* manager.start(saved.id);
+            }));
+            if (Exit.isFailure(transfer)) {
+                yield* manager.remove(created.id).pipe(Effect.ignoreCause);
+                return yield* Effect.failCause(transfer.cause);
+            }
+            return transfer.value;
+        }),
+        pruneExpiredPreviews: Effect.fn("Projects.pruneExpiredPreviews")(function* (input?: ZelavisPrunePreviewsInput) {
+            const checkedDate = input?.now !== undefined ? new Date(input.now) : (options.now?.() ?? new Date());
+            const checkedMs = checkedDate.getTime();
+            if (!Number.isFinite(checkedMs)) {
+                return yield* Effect.fail(new ZelavisProjectValidationError("now must be a valid ISO-8601 timestamp."));
+            }
+            const dryRun = input?.dryRun === true;
+            const projects = yield* manager.list();
+            const expired: Array<{ readonly id: string; readonly sourceProjectId: string; readonly branch?: string; readonly expiresAt: string }> = [];
+            for (const project of projects) {
+                const expiresAt = project.clone?.expiresAt;
+                if (!expiresAt) continue;
+                const expMs = Date.parse(expiresAt);
+                if (!Number.isFinite(expMs) || expMs > checkedMs) continue;
+                expired.push({
+                    id: project.id,
+                    sourceProjectId: project.clone!.sourceProjectId,
+                    ...(project.clone?.branch !== undefined ? { branch: project.clone.branch } : {}),
+                    expiresAt,
+                });
+            }
+            const removed: string[] = [];
+            const failed: Array<{ readonly id: string; readonly error: string }> = [];
+            if (!dryRun) {
+                for (const item of expired) {
+                    const outcome = yield* Effect.exit(manager.remove(item.id));
+                    if (Exit.isSuccess(outcome)) {
+                        if (outcome.value) removed.push(item.id);
+                    } else {
+                        const err = unwrapFailure(Cause.squash(outcome.cause));
+                        failed.push({ id: item.id, error: err instanceof Error ? err.message : String(err) });
+                    }
+                }
+            }
+            return {
+                dryRun,
+                checkedAt: checkedDate.toISOString(),
+                expired,
+                removed,
+                failed,
+            };
         }),
         updatePolicy: Effect.fn("Projects.updatePolicy")(function* (id: string) {
             const project = yield* requireProject(id);

@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createAgentProcessClient, createAgentProcessServer } from "../dist/adapters/_agent-ipc.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { createAgentRemoteEnvironment } from "../dist/adapters/_agent-remote-environment.js";
+import { createAgentProcessClient, createAgentProcessServer } from "../dist/adapters/agent/_agent-ipc.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { createAgentRemoteEnvironment } from "../dist/adapters/agent/_agent-remote-environment.js";
 
 const waitFor = async (read, predicate, timeoutMs = 5_000) => {
   const deadline = Date.now() + timeoutMs;

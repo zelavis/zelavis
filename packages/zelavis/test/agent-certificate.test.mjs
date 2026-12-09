@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { generateAgentCertificate } from "../dist/adapters/_agent-certificate.js";
+import { generateAgentCertificate } from "../dist/adapters/agent/_agent-certificate.js";
 
 const run = promisify(execFile);
 const DAY = 86_400_000;

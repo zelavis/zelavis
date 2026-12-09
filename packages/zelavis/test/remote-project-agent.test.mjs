@@ -9,12 +9,12 @@ import { promisify } from "node:util";
 
 import { Zelavis, createMemorySystemStore } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
-import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
+import { createRemoteProjectAgent } from "../dist/adapters/agent/_remote-project-agent.js";
+import { createHttpsProjectDispatcher } from "../dist/adapters/agent/_project-dispatch-https.js";
 import { createProjectPlacementAuthority } from "../dist/platform/project-placement-authority.js";
 import { createServer } from "node:http";
 import { createWriterLeaseRoutes } from "../dist/platform/writer-lease-routes.js";
-import { projectLeaseEnvironment } from "../dist/adapters/_project-lease-environment.js";
+import { projectLeaseEnvironment } from "../dist/adapters/projects/_project-lease-environment.js";
 import { acquireWriter, memoryLeaseStore } from "../dist/db/writer-lease.js";
 
 const run = promisify(execFile);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createServiceRuntime } from "../dist/core/index.js";
-import { createNodeHttpServer } from "../dist/core/runtime/node-http.js";
+import { createNodeHttpServer } from "../dist/adapters/network/node-http.js";
 
 function listen(server) {
   return new Promise((resolve) => {

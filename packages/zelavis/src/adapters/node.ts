@@ -1,26 +1,26 @@
 import { fileURLToPath } from "node:url";
-import { appShardConfiguration, appShardEnvironment } from "./_app-shard-environment.js";
-import { projectLeaseConfiguration, projectLeaseEnvironment, projectLeaseEnvironmentAt, type ProjectLeaseRole } from "./_project-lease-environment.js";
+import { appShardConfiguration, appShardEnvironment } from "./projects/_app-shard-environment.js";
+import { projectLeaseConfiguration, projectLeaseEnvironment, projectLeaseEnvironmentAt, type ProjectLeaseRole } from "./projects/_project-lease-environment.js";
 import { openNodeDatabase, type NodeDatabaseLease, type OpenNodeDatabase } from "../db/node-host.js";
-import { acquireLocalDataOwnership, acquireLocalEdgeOwnership, type LocalOwnershipLease } from "./_local-ownership.js";
+import { acquireLocalDataOwnership, acquireLocalEdgeOwnership, type LocalOwnershipLease } from "./runtime/_local-ownership.js";
 import { databaseComponent, directoryComponent, sqliteFileComponent, type BackupComponent, type DatabaseBackupsHost } from "../db/node-backups.js";
 import { InvalidBackup } from "../db/errors.js";
 import { systemStoreComponent } from "../platform/platform-backups.js";
 import { join, resolve } from "node:path";
 import { attachMasterSecretProvider, loadPlatformMasterSecret, type MasterSecretProvider } from "../platform/master-secret.js";
-import { createNodeMasterSecretProvider } from "./_node-master-secret.js";
+import { createNodeMasterSecretProvider } from "./storage/_node-master-secret.js";
 import { createZelavisEdgePreviews } from "../edge/previews.js";
-import { createAuthoritativeDnsTxtResolver } from "./_node-authoritative-dns.js";
-export { namecheapRegistrar, createNamecheapRegistrar } from "./_registrar-namecheap.js";
-import { namecheapRegistrar } from "./_registrar-namecheap.js";
-import { cloudflareDnsProvider } from "./_dns-cloudflare.js";
+import { createAuthoritativeDnsTxtResolver } from "./network/_node-authoritative-dns.js";
+export { namecheapRegistrar, createNamecheapRegistrar } from "./providers/_registrar-namecheap.js";
+import { namecheapRegistrar } from "./providers/_registrar-namecheap.js";
+import { cloudflareDnsProvider } from "./providers/_dns-cloudflare.js";
 /** The built-in Cloudflare DNS driver; `createCloudflareDnsProvider({ apiBase })` points it elsewhere (tests, a proxy). */
-export { cloudflareDnsProvider, createCloudflareDnsProvider } from "./_dns-cloudflare.js";
-import { smtpTransport } from "./_node-smtp.js";
+export { cloudflareDnsProvider, createCloudflareDnsProvider } from "./providers/_dns-cloudflare.js";
+import { smtpTransport } from "./network/_node-smtp.js";
 import { preflightHostname } from "../edge/onboarding.js";
 import { isProjectDomainLoopbackTarget, PROJECT_DOMAIN_PROBE_PATH, type ProjectDomainTlsMode } from "../edge/project-domains.js";
-import { fetchNodeSite } from "./_node-site-fetch.js";
-import { createNodeEdgePreviewHost } from "./_node-edge-previews.js";
+import { fetchNodeSite } from "./network/_node-site-fetch.js";
+import { createNodeEdgePreviewHost } from "./network/_node-edge-previews.js";
 import {
   defineAdapter,
   type ZelavisOptions,
@@ -28,57 +28,75 @@ import {
   type ZelavisServiceRegistryEntry,
   type ZelavisServiceSetupContext,
 } from "../index.js";
-import { createAgentProcessClient } from "./_agent-ipc.js";
-import { readdir, stat, writeFile } from "node:fs/promises";
+import { createAgentProcessClient } from "./agent/_agent-ipc.js";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { Cause, Effect, Exit, Option, Scope } from "effect";
 import { integration, IntegrationFailure, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
 import type { AppShardPlacementNode } from "../platform/app-data-placement.js";
 import { createNodeEnrollmentAuthority } from "../platform/node-enrollment.js";
 import { publishAgentTrust, publishEnrollmentEndpoint } from "../platform/node-routes.js";
-import { availableRequirements } from "./_recipe-requirements.js";
-import { runtimePlatform } from "./_recipe-runtimes.js";
+import { availableRequirements } from "./recipes/_recipe-requirements.js";
+import { runtimePlatform } from "./recipes/_recipe-runtimes.js";
 import { provisionableRequirements } from "../project-host-packages.js";
 import { composeCloudCapacity } from "../platform/cloud-engine.js";
 import type { CloudCapacityController } from "../platform/cloud-capacity.js";
-import { loadRemoteNodeSources } from "./_remote-node-sources.js";
-import { createHttpsProjectDispatcher } from "./_project-dispatch-https.js";
+import { loadRemoteNodeSources } from "../platform/remote-node-sources.js";
+import { createHttpsProjectDispatcher, probeProjectAgent } from "./agent/_project-dispatch-https.js";
 import type { ZelavisProjectDispatcher } from "../project.js";
 import type { FabricNode } from "../core/fabric/index.js";
-import { createLocalAgentProcessRunner } from "./_agent-process-runner.js";
-import { createAgentRemoteEnvironment, REMOTE_ENVIRONMENT_WORKLOAD_PREFIX } from "./_agent-remote-environment.js";
+import { createLocalAgentProcessRunner } from "./agent/_agent-process-runner.js";
+import { createAgentRemoteEnvironment, REMOTE_ENVIRONMENT_WORKLOAD_PREFIX } from "./agent/_agent-remote-environment.js";
 import type { ZelavisAgentProcessRunner } from "../core/agent/process-command.js";
-export { createAgentRemoteEnvironment } from "./_agent-remote-environment.js";
+export { createAgentRemoteEnvironment } from "./agent/_agent-remote-environment.js";
 export {
   createHttpsProjectDispatcher,
   createProjectDispatchHttpsServer,
   type ProjectDispatchHttpsServer,
-} from "./_project-dispatch-https.js";
-export { createRemoteProjectAgent } from "./_remote-project-agent.js";
-import { createLocalSqliteSystemStore } from "./_sqlite-system-store.js";
+} from "./agent/_project-dispatch-https.js";
+export { createRemoteProjectAgent } from "./agent/_remote-project-agent.js";
+import { createLocalSqliteSystemStore } from "./storage/_sqlite-system-store.js";
 import {
   createLocalProjectRuntime,
   type LocalProjectRuntimeOptions,
-} from "./_local-project-runtime.js";
+} from "./projects/_local-project-runtime.js";
 import {
   createLocalFileStorage,
   createMemoryKeyValueStore,
-} from "./_shared.js";
+} from "./storage/local-storage.js";
 import {
   normalizeDataDirectory,
   createLocalFrontendDirectoryResolver,
   createLocalServiceSources,
   createLocalRuntimeServiceImporter,
-  createLocalRuntimeServicePackageInstaller,
-  type LocalRuntimeServiceOptions,
-} from "./_local-runtime.js";
+} from "./services/local-services.js";
+import type { LocalRuntimeServiceOptions } from "./services/local-service-options.js";
+import { createLocalRuntimeServicePackageInstaller } from "./services/package-installer.js";
 import { createBuiltinDeploymentBackends } from "../backends/index.js";
-import { createNodeBackendHostProbes } from "./_node-backend-host.js";
-import { installAsyncPluginContextStorage } from "./_async-plugin-context.js";
+import { createNodeBackendHostProbes } from "./runtime/_node-backend-host.js";
+export { createNodeBackendHostProbes } from "./runtime/_node-backend-host.js";
+export {
+  ZelavisConfinementError,
+  assertNoSymlinkOrHardlinkEscape,
+  verifyLinuxHardenedExecution,
+  type LinuxHardenedExecutionVerification,
+} from "./runtime/_linux-hardened-exec.js";
+import { installAsyncPluginContextStorage } from "./services/_async-plugin-context.js";
+import { installNodePluginWorkerIsolate } from "./services/_plugin-worker-isolate.js";
+export {
+  createNodePluginWorkerIsolate,
+  installNodePluginWorkerIsolate,
+  type NodePluginWorkerIsolate,
+  type NodePluginWorkerIsolateOptions,
+  type NodePluginWorkerIsolateStats,
+  type PluginIsolateInvokeRequest,
+} from "./services/_plugin-worker-isolate.js";
 import { createNodeUpdateControl } from "./_node-updates.js";
-import { createNodeDiagnosticsControl } from "./_node-diagnostics.js";
-import { createNodeTerminalControl } from "./_node-terminal.js";
+import { createNodeDiagnosticsControl } from "./runtime/_node-diagnostics.js";
+import { createNodeTelemetryControl } from "./runtime/_node-telemetry.js";
+export { createNodeTelemetryCollector, createNodeTelemetryControl } from "./runtime/_node-telemetry.js";
+import { createNodeTerminalControl } from "./runtime/_node-terminal.js";
 import type { ZelavisTerminalControl } from "../terminal.js";
-import { readOrCreatePlatformAuthorityKey } from "./_platform-authority-key.js";
+import { readOrCreatePlatformAuthorityKey } from "./agent/_platform-authority-key.js";
 import {
   createHostOperationBroker,
   type ZelavisHostOperationBroker,
@@ -98,15 +116,15 @@ import {
 export {
   resolveLocalPackageManifest,
   createLocalRuntimeServiceManifestResolver,
-} from "./_local-runtime.js";
+} from "./services/local-services.js";
 export {
   createNodeFileArtifactStore,
   type NodeFileArtifactStoreOptions,
-} from "./_node-artifact-store.js";
+} from "./storage/_node-artifact-store.js";
 export {
   createNodeInstallationUninstaller,
   type NodeInstallationUninstallerOptions,
-} from "./_node-installation-uninstaller.js";
+} from "./installation/_node-installation-uninstaller.js";
 
 export interface NodeAdapterDatabaseOptions {
   /** Directory holding one SQLite file per shard. */
@@ -244,6 +262,7 @@ export const createNodeServiceImporter = createLocalRuntimeServiceImporter;
 
 export function nodeAdapter(options: NodeAdapterOptions = {}) {
   installAsyncPluginContextStorage();
+  installNodePluginWorkerIsolate();
   let ownership: Promise<LocalOwnershipLease> | undefined;
   let edgeOwnership: Promise<LocalOwnershipLease> | undefined;
   let ownerOptions: ZelavisOptions | undefined;
@@ -552,6 +571,12 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             localNodeId: remote.localNodeId,
             staticNodes: remote.nodes,
             ...(systemStore ? { registry: createNodeEnrollmentAuthority({ store: systemStore }) } : {}),
+            loadDestination: (node) =>
+              integration(() => readFile(resolve(node.caFile), "utf8")).pipe(
+                Effect.map((caPem) => ({ url: node.url, agentId: node.agentId, caPem })),
+              ),
+            probe: (destination, nodeId) => integration(() => probeProjectAgent(destination, nodeId)),
+            workerRuntime: { runtimeEngine: "node", runtimeDriver: "local-project" },
           });
           projectDispatcher = createHttpsProjectDispatcher({
             localNodeId: remote.localNodeId,
@@ -758,6 +783,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
           ...(serviceSources.marketplace ? { marketplace: serviceSources.marketplace.control } : {}),
           ...(!isProjectRuntime && systemStore ? { updates: createNodeUpdateControl({ dataDirectory }) } : {}),
           ...(!isProjectRuntime && systemStore ? { diagnostics: createNodeDiagnosticsControl({ dataDirectory }) } : {}),
+          ...(!isProjectRuntime && systemStore ? { telemetry: createNodeTelemetryControl({ dataDirectory }) } : {}),
           ...(!isProjectRuntime && systemStore && options.terminal !== false ? { terminal: options.terminal ?? createNodeTerminalControl({ dataDirectory }) } : {}),
           ...(platformBackups === undefined ? {} : { platformBackups }),
         },

@@ -62,19 +62,28 @@ export function isProjectServiceWebhook(method: string, pathname: string, apiBas
 // The App data plane is a separate allow-list from Auth and provider ingress.
 const publicAppRoutes: ReadonlyMap<string, readonly string[]> = new Map([
   ["GET", [
-    "/app/capabilities", "/app/openapi.json", "/app/types.d.ts", "/app/graphql/schema.graphql", "/app/soap/wsdl", "/app/soap", "/app/mcp",
+    "/app/capabilities", "/app/openapi.json", "/app/types.d.ts",
+    "/app/graphql/schema.graphql", "/app/graphql/subscriptions",
+    "/app/soap/wsdl", "/app/soap",
+    "/app/jsonrpc/openrpc.json",
+    "/app/odata", "/app/odata/$metadata", "/app/odata/:entitySet", "/app/odata/:entitySet/:id",
+    "/app/connect/schema.proto",
+    "/app/mcp",
     "/app/collections/:collection", "/app/collections/:collection/:id",
     "/app/workloads/entities/:name/:id/state",
   ]],
   ["POST", [
-    "/app/mcp", "/app/graphql", "/app/soap", "/app/collections/:collection",
+    "/app/mcp", "/app/graphql", "/app/soap", "/app/jsonrpc",
+    "/app/odata/:entitySet",
+    "/app/connect/:service/:method",
+    "/app/collections/:collection",
     ...["query", "search", "aggregate", "related", "spatial", "similar"]
       .map((action) => `/app/collections/:collection/${action}`),
     "/app/workloads/functions/:name", "/app/workloads/jobs/:name",
     "/app/workloads/entities/:name/:id/send", "/app/workloads/entities/:name/:id/send/:tag", "/app/workloads/schedules/:name/trigger",
   ]],
-  ["PATCH", ["/app/collections/:collection/:id"]],
-  ["DELETE", ["/app/collections/:collection/:id", "/app/mcp"]],
+  ["PATCH", ["/app/collections/:collection/:id", "/app/odata/:entitySet/:id"]],
+  ["DELETE", ["/app/collections/:collection/:id", "/app/odata/:entitySet/:id", "/app/mcp"]],
 ]);
 
 function isPublicAppRoute(method: string, path: string): boolean {

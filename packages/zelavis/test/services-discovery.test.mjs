@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   discoverProductServices,
   SERVICES_DIRECTORY,
-} from "../dist/adapters/_local-runtime.js";
+} from "../dist/adapters/services/local-services.js";
 
 async function folder() {
   const root = await mkdtemp(join(tmpdir(), "zelavis-services-"));

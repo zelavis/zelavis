@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { runAgentCommand } from "../dist/cli/agent.js";
-import { createAgentProcessClient } from "../dist/adapters/_agent-ipc.js";
+import { createAgentProcessClient } from "../dist/adapters/agent/_agent-ipc.js";
 import { hostOperationArgumentsDigest, signAgentAuthority } from "../dist/index.js";
 import { createAuthorityKey } from "./fixtures/authority-keys.mjs";
 

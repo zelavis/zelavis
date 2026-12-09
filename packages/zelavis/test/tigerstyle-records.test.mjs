@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { parseJson, objectFields, isString, isJsonValue } from "../dist/core/json-validation.js";
 import { documentRecord, collectionRecord } from "../dist/db/documents.js";
 import { runtimeReleaseRecord } from "../dist/core/runtime/handover.js";
-import { projectDescriptorRecord } from "../dist/adapters/_project-record-validation.js";
+import { projectDescriptorRecord } from "../dist/adapters/projects/_project-record-validation.js";
 import { openShardOverKv } from "../dist/db/kv-store.js";
 import { memoryKvEngine } from "../dist/db/engines/memory-kv.js";
 import { partitionKeys } from "../dist/db/keys.js";

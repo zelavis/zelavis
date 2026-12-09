@@ -574,7 +574,7 @@ test("a wildcard certificate is issued through dns-01: the TXT is served by ever
   const { fakeDnsProvider, FAKE_TOKEN, pluginEntry } = await import("./_dns-provider-fake.mjs");
   const { collectDnsProviders } = await import("../dist/edge/dns-provider.js");
   const { createEdgeDnsController } = await import("../dist/edge/dns-connections.js");
-  const { createAuthoritativeDnsTxtResolver } = await import("../dist/adapters/_node-authoritative-dns.js");
+  const { createAuthoritativeDnsTxtResolver } = await import("../dist/adapters/network/_node-authoritative-dns.js");
 
   const authority = await startDnsAuthority(t, { zones: new Map([["example.com", { ns: ["ns1.example.com", "ns2.example.com"] }]]) });
   const resolver = createAuthoritativeDnsTxtResolver({ recursiveServers: [authority.address], authoritativePort: authority.port });

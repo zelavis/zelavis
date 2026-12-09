@@ -1,21 +1,21 @@
 import { Effect } from "effect";
 import { present, integrationValue, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
-import { acquireLocalDataOwnership, type LocalOwnershipLease } from "./_local-ownership.js";
+import { acquireLocalDataOwnership, type LocalOwnershipLease } from "./runtime/_local-ownership.js";
 import { join, resolve } from "node:path";
-import { installAsyncPluginContextStorage } from "./_async-plugin-context.js";
+import { installAsyncPluginContextStorage } from "./services/_async-plugin-context.js";
 import {
   defineAdapter,
   type ZelavisOptions,
   type ZelavisResolvedPlatformOptions,
 } from "../index.js";
-import { createBunSqliteSystemStore } from "./_bun-sqlite-system-store.js";
+import { createBunSqliteSystemStore } from "./storage/_bun-sqlite-system-store.js";
 import { directoryComponent, sqliteFileComponent } from "../db/node-backups.js";
-import { createLocalFileStorage, createMemoryKeyValueStore } from "./_shared.js";
+import { createLocalFileStorage, createMemoryKeyValueStore } from "./storage/local-storage.js";
 import {
   normalizeDataDirectory,
   createLocalServiceSources,
   type LocalServiceSourceOptions,
-} from "./_local-runtime.js";
+} from "./services/local-services.js";
 
 export interface BunAdapterDatabaseOptions {
   /** Directory holding one SQLite file per shard. */

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
+import { createHttpsProjectDispatcher } from "../dist/adapters/agent/_project-dispatch-https.js";
 import { readAgentShardOptions, runAgentCommand } from "../dist/cli/agent.js";
 
 const run = promisify(execFile);

@@ -11,6 +11,7 @@ import type { DatabaseRuntimeApi } from "../db/runtime-api.js";
 import {
   APP_TENANT_ID,
   AUTH_TENANT_ID,
+  isReservedCollectionName,
   LEGACY_AUTH_SETTINGS_TENANT_ID,
 } from "../db/naming.js";
 import { tenantOfPartition } from "../db/topology.js";
@@ -104,6 +105,10 @@ interface InternalMenuItem {
 }
 
 const INTERNAL_CONTENT_COLLECTIONS = new Set(["zelavis_system"]);
+
+function isSystemCollectionName(name: string): boolean {
+  return INTERNAL_CONTENT_COLLECTIONS.has(name) || isReservedCollectionName(name) || name.startsWith("zelavis_");
+}
 
 function slug(value: string): string {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -417,7 +422,8 @@ function loadDynamicProjectData(input: {
             path: "/database",
             search: { databaseTenant: tenantId, databaseTable: col.name },
           };
-          if (isPlugin) pluginTables.push(entry);
+          if (isSystemCollectionName(col.name)) systemTables.push(entry);
+          else if (isPlugin) pluginTables.push(entry);
           else tables.push(entry);
         }
       }
@@ -601,11 +607,23 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
                   return {
                     ...child,
                     icon: "database",
-                    items: namespaces.map((namespace) => ({
-                      title: namespace,
-                      path: "/server/database",
-                      search: { namespace },
-                    })),
+                    items: [
+                      { id: "overview", title: "Overview", path: "/server/database", icon: "overview" },
+                      { id: "api-explorer", title: "API Explorer", path: "/server/database/api", icon: "workloads" },
+                      ...(namespaces.length > 0
+                        ? [{
+                            id: "system-tables",
+                            title: "System Tables",
+                            path: "/server/database",
+                            search: { namespace: namespaces[0]! },
+                            items: namespaces.map((namespace) => ({
+                              title: namespace,
+                              path: "/server/database",
+                              search: { namespace },
+                            })),
+                          }]
+                        : []),
+                    ],
                   };
                 }
                 return child;
@@ -739,12 +757,15 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
                       title: "Create Table",
                       path: "/database",
                       search: { databaseDialog: "create-table" },
+                      icon: "page",
                       access: { permissions: ["project.runtime.manage"] },
                     },
-                    { id: "tenants", title: "Tenants", path: "/database/tenants" },
-                    { id: "cross-tenant-indexes", title: "Cross-Tenant Indexes", path: "/database/cross-tenant-indexes" },
-                    { id: "shards", title: "Shards", path: "/database/shards" },
-                    { id: "images", title: "Images", path: "/database/images" },
+                    {
+                      id: "api-explorer",
+                      title: "API Explorer",
+                      path: "/database/api",
+                      icon: "workloads",
+                    },
                     ...dynamic.tables,
                     ...(dynamic.pluginTables.length > 0
                       ? [{
@@ -755,15 +776,19 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
                           items: dynamic.pluginTables,
                         }]
                       : []),
-                    ...(dynamic.systemTables.length > 0
-                      ? [{
-                          id: "system-tables",
-                          title: "System Tables",
-                          path: "/database",
-                          search: dynamic.systemTables[0]!.search,
-                          items: dynamic.systemTables,
-                        }]
-                      : []),
+                    {
+                      id: "system-tables",
+                      title: "System Tables",
+                      path: dynamic.systemTables[0]?.path ?? "/database/tenants",
+                      ...(dynamic.systemTables[0]?.search ? { search: dynamic.systemTables[0]!.search } : {}),
+                      items: [
+                        { id: "tenants", title: "Tenants", path: "/database/tenants", icon: "users" },
+                        { id: "cross-tenant-indexes", title: "Cross-Tenant Indexes", path: "/database/cross-tenant-indexes", icon: "database" },
+                        { id: "shards", title: "Shards", path: "/database/shards", icon: "fabric" },
+                        { id: "images", title: "Images", path: "/database/images", icon: "backups" },
+                        ...dynamic.systemTables,
+                      ],
+                    },
                   ],
                 }
               : {}),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { takeInheritedSocket } from "../dist/adapters/_systemd-socket.js";
+import { takeInheritedSocket } from "../dist/adapters/runtime/_systemd-socket.js";
 
 test("the inherited socket is taken only by the process systemd named, and the variables are cleared", () => {
   const env = { LISTEN_PID: "42", LISTEN_FDS: "1", LISTEN_FDNAMES: "x", KEEP: "1" };

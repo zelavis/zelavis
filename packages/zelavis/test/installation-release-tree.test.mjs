@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { assembleNpmReleaseTree } from "../dist/adapters/_release-tree.js";
+import { assembleNpmReleaseTree } from "../dist/adapters/installation/_release-tree.js";
 
 /** What install.sh hands the installer: the private Node and the npm package. */
 async function prepared(t, { version = "9.9.9", linkNode = true, privateNode = false } = {}) {
@@ -24,7 +24,7 @@ async function prepared(t, { version = "9.9.9", linkNode = true, privateNode = f
 
 const options = { nodeVersion: process.versions.node, installTraefik: async () => true };
 async function assemblePrivate(root, target) {
-  const script = `import { assembleNpmReleaseTree } from ${JSON.stringify(new URL("../dist/adapters/_release-tree.js", import.meta.url).href)};
+  const script = `import { assembleNpmReleaseTree } from ${JSON.stringify(new URL("../dist/adapters/installation/_release-tree.js", import.meta.url).href)};
     const [root, options] = JSON.parse(process.argv[1]);
     const traefik = [];
     const result = await assembleNpmReleaseTree(root, { ...options, installTraefik: async (output, version, target) => {

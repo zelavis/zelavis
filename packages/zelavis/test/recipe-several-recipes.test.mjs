@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createLocalProjectRuntime } from "../dist/adapters/_local-project-runtime.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { createRecipeProjectRuntime } from "../dist/adapters/_recipe-project-runtime.js";
+import { createLocalProjectRuntime } from "../dist/adapters/projects/_local-project-runtime.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { createRecipeProjectRuntime } from "../dist/adapters/recipes/_recipe-project-runtime.js";
 import { createProjectManager } from "../dist/project.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
 import { entry, soloEntry, soloPackage, sourcesIn } from "./fixtures/managed-live.mjs";

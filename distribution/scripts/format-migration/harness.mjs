@@ -295,7 +295,7 @@ await timed("old-answers", async () => {
 });
 
 // 4. The shipped migration, then the same questions of what it produced.
-const { migrateDataLayout } = await import(pathToFileURL(join(args.repo, "packages/zelavis/dist/adapters/_node-data-migration.js")).href);
+const { migrateDataLayout } = await import(pathToFileURL(join(args.repo, "packages/zelavis/dist/adapters/storage/_node-data-migration.js")).href);
 const earlierPlatform = join(work, "earlier-platform");
 mkdirSync(earlierPlatform);
 symlinkSync(join(args["old-host"], "node_modules/zelavis/dist"), join(earlierPlatform, "dist"));
@@ -303,7 +303,7 @@ symlinkSync(join(args["old-host"], "node_modules"), join(earlierPlatform, "node_
 let report;
 await timed("migrate", async () => {
   report = await runNew(migrateDataLayout({ sourceShards: sourceDir, sourceFormat, workDirectory: join(work, "migration"), oldNode: process.execPath,
-    oldPlatform: earlierPlatform, exportWorker: join(args.repo, "packages/zelavis/dist/adapters/_data-export-worker.js") }));
+    oldPlatform: earlierPlatform, exportWorker: join(args.repo, "packages/zelavis/dist/adapters/storage/_data-export-worker.js") }));
 });
 log("migration report:", JSON.stringify({ ...report, shardsDirectory: undefined }));
 // Without --from the generated history is known: every Tenant's log is whole, and the dropped collection's events

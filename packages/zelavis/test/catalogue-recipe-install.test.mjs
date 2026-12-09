@@ -9,7 +9,7 @@ import { Effect } from "effect";
 
 import { createMemorySystemStore, zelavis } from "../dist/index.js";
 import { createMemoryServiceRegistryStore } from "../dist/platform/settings.js";
-import { createLocalRuntimeServiceManifestResolver } from "../dist/adapters/_local-runtime.js";
+import { createLocalRuntimeServiceManifestResolver } from "../dist/adapters/services/local-services.js";
 
 const OWNER = { principal: { id: "owner", type: "user", roles: ["owner"], permissions: ["*"] } };
 const NAME = "@acme/wiki";

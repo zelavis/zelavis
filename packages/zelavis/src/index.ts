@@ -82,8 +82,8 @@ import {
 } from "./platform/service-lifecycle-errors.js";
 import { ZELAVIS_BASELINE_SERVICE_ELEMENTS } from "./platform/service-elements.js";
 import { injectServiceUi, serviceUiRevision } from "./platform/service-page-ui.js";
-import { readServicePageFile } from "./adapters/_service-page-file.js";
-import { PAGE_CAPABILITY_LIFETIME_MS, mintPageCapability, projectPageRequest, verifyPageCapability } from "./platform/page-capability.js";
+import { readServicePageFile } from "./adapters/services/_service-page-file.js";
+import { PAGE_CAPABILITY_LIFETIME_MS, applyExtensionPageIsolationHeaders, mintPageCapability, projectPageRequest, verifyPageCapability } from "./platform/page-capability.js";
 import type { WorkloadsStore } from "./app/workloads/workloads-service.js";
 import { createSystemStoreInspectionRoutes } from "./platform/system-store-inspection.js";
 import {
@@ -102,7 +102,25 @@ export {
 };
 import { platformBackupRoutes } from "./platform/platform-backups.js";
 import type { DatabaseBackupsHost } from "./db/node-backups.js";
-import { createNodeRoutes } from "./platform/node-routes.js";
+import {
+  createNodeRoutes,
+  DEFAULT_WORKER_UPDATE_POLICY,
+  WORKER_UPDATE_POLICY_NAMESPACE,
+  type ZelavisWorkerUpdateChannel,
+  type ZelavisWorkerUpdatePolicy,
+  type ZelavisWorkerUpdatePolicyInput,
+  type ZelavisWorkerUpdatePolicyMode,
+  type ZelavisWorkerUpdateWindow,
+} from "./platform/node-routes.js";
+export {
+  DEFAULT_WORKER_UPDATE_POLICY,
+  WORKER_UPDATE_POLICY_NAMESPACE,
+  type ZelavisWorkerUpdateChannel,
+  type ZelavisWorkerUpdatePolicy,
+  type ZelavisWorkerUpdatePolicyInput,
+  type ZelavisWorkerUpdatePolicyMode,
+  type ZelavisWorkerUpdateWindow,
+};
 import { createLeaseCapabilityAuthenticator, createWriterLeaseRoutes } from "./platform/writer-lease-routes.js";
 import { ZELAVIS_VERSION as PLATFORM_VERSION } from "./version.js";
 import { createCloudRoutes } from "./platform/cloud-routes.js";
@@ -153,7 +171,29 @@ import {
   createServerReadTools,
 } from "./assistant-tools.js";
 import { createAssistantApprovalStore } from "./assistant-approvals.js";
-import { createAssistantTurnLimiter } from "./assistant-limits.js";
+import {
+  ASSISTANT_SPEND_POLICY_NAMESPACE,
+  ASSISTANT_SPEND_USAGE_NAMESPACE,
+  DEFAULT_ASSISTANT_SPEND_LIMITS,
+  createAssistantSpendController,
+  createAssistantTurnLimiter,
+  type ZelavisAssistantBudgetDecision,
+  type ZelavisAssistantSpendController,
+  type ZelavisAssistantSpendLimits,
+  type ZelavisAssistantSpendLimitsInput,
+  type ZelavisAssistantSpendUsageSummary,
+} from "./assistant-limits.js";
+export {
+  ASSISTANT_SPEND_POLICY_NAMESPACE,
+  ASSISTANT_SPEND_USAGE_NAMESPACE,
+  DEFAULT_ASSISTANT_SPEND_LIMITS,
+  createAssistantSpendController,
+  type ZelavisAssistantBudgetDecision,
+  type ZelavisAssistantSpendController,
+  type ZelavisAssistantSpendLimits,
+  type ZelavisAssistantSpendLimitsInput,
+  type ZelavisAssistantSpendUsageSummary,
+};
 import { readSetupReveals, recordSetupReveal } from "./platform/project-setup-audit.js";
 import { AssistantAuditQueryError, createAssistantAuditReader } from "./assistant-audit.js";
 import {
@@ -177,6 +217,37 @@ import { hasCanonicalSitePath } from "./platform/project-public-auth.js";
 import { principalHasPermission } from "./core/runtime/request-dispatcher.js";
 import { compareVersions, isExactVersion, ZelavisUpdateRefusal, type ZelavisUpdateControl } from "./updates.js";
 import { DIAGNOSTICS_PLATFORM_LOG_ENTRIES, DIAGNOSTICS_PROJECT_LOG_LINES, type ZelavisDiagnosticsControl, type ZelavisProjectDiagnostics } from "./diagnostics.js";
+import {
+  createOperationalTelemetryStore,
+  TELEMETRY_MAX_QUERY_LIMIT,
+  type ZelavisTelemetryControl,
+  type ZelavisTelemetryQuery,
+} from "./platform/telemetry.js";
+export {
+  createOperationalTelemetryStore,
+  DEFAULT_HOST_ALERT_RULES,
+  DEFAULT_PROJECT_ALERT_RULES,
+  evaluateAlertRules,
+  formatOtlpTelemetryJson,
+  formatPrometheusTelemetry,
+  type CreateTelemetryStoreOptions,
+  type MetricValue,
+  type ZelavisAlertMetricKey,
+  type ZelavisAlertStatus,
+  type ZelavisHostMetricsSample,
+  type ZelavisHostProbeSample,
+  type ZelavisHostTelemetrySnapshot,
+  type ZelavisMetricAlertEvaluation,
+  type ZelavisMetricAlertRule,
+  type ZelavisProjectMetricsSample,
+  type ZelavisProjectProbeSample,
+  type ZelavisProjectTelemetrySnapshot,
+  type ZelavisRequestMetricInput,
+  type ZelavisRequestWindowMetrics,
+  type ZelavisTelemetryCollector,
+  type ZelavisTelemetryControl,
+  type ZelavisTelemetryQuery,
+} from "./platform/telemetry.js";
 import { isTerminalSessionId, ZelavisTerminalRefusal, type ZelavisTerminalControl } from "./terminal.js";
 import type { ZelavisPrincipal, ZelavisRouteResponse } from "./core/runtime/contracts.js";
 export {
@@ -381,6 +452,7 @@ import {
   createTraefikEdgeAdapter,
   createTraefikCertificateDistributor,
   performEdgeOnboarding,
+  rollbackEdgeOnboarding,
   preflightHostname,
   ZelavisEdgeConflictError,
   ZelavisEdgeSwitchError,
@@ -388,6 +460,7 @@ import {
   createZelavisCertificateController,
   createAcmeChallengeService,
   createAcmeClient,
+  AcmeError,
   type ZelavisCertificateController,
   type ZelavisEdgeCertificateRecord,
   type ZelavisEdgeCertificateSummary,
@@ -409,7 +482,9 @@ export {
   createZelavisCertificateController,
   createAcmeChallengeService,
   createAcmeClient,
+  AcmeError,
   performEdgeOnboarding,
+  rollbackEdgeOnboarding,
   preflightHostname,
   type ZelavisCertificateController,
   type ZelavisEdgeCertificateRecord,
@@ -425,6 +500,13 @@ import { synthesizeServiceAppService } from "./service-app.js";
 import { createServiceStore } from "./platform/service-store.js";
 export * from "./storage/s3.js";
 export * from "./storage/conditions.js";
+export * from "./platform/media-processing.js";
+export * from "./platform/usage-metering.js";
+export * from "./platform/planning.js";
+export * from "./platform/collaboration.js";
+import { createProductPillarRoutes } from "./platform/product-pillars-routes.js";
+import { createPlanningController } from "./platform/planning.js";
+import { createCollaborationController } from "./platform/collaboration.js";
 export * from "./core/mcp/index.js";
 export * from "./core/capabilities/index.js";
 export * from "./app/app-capabilities-service.js";
@@ -643,6 +725,7 @@ export interface ZelavisServerOptions {
   /** The Platform's own scheduled, encrypted, off-site backups of its System Store. */
   platformBackups?: DatabaseBackupsHost;
   diagnostics?: ZelavisDiagnosticsControl;
+  telemetry?: ZelavisTelemetryControl;
   serviceActivation?: ZelavisServiceActivationController;
   serviceContext?: ZelavisServiceContextOptions;
   subsystems?: ZelavisSubsystemOptions;
@@ -912,6 +995,8 @@ export interface ZelavisPlatformResources {
   platformBackups?: DatabaseBackupsHost;
   /** Read-only answers to the questions that otherwise need a shell: which processes run, and which are copies. */
   diagnostics?: ZelavisDiagnosticsControl;
+  /** Operational host and per-Project metrics, bounded history, alerts, and Prometheus/OTLP exporters. */
+  telemetry?: ZelavisTelemetryControl;
   /** Cloud capacity: the provider connection and machines requested through it. */
   cloudCapacity?: CloudCapacityController;
   projectInstallHost?: () => Promise<ZelavisProjectInstallHost>;
@@ -1987,6 +2072,7 @@ function resolveRuntimeManagementCore(
     terminal?: ZelavisTerminalControl;
     platformBackups?: DatabaseBackupsHost;
     diagnostics?: ZelavisDiagnosticsControl;
+    telemetry?: ZelavisTelemetryControl;
     /** Read by the Project diagnostic; the Project routes themselves are not part of the runtime management routes. */
     projects?: ZelavisProjectManager;
     /** The Platform's own recent log, read through `runtime/logs`. */
@@ -2268,10 +2354,17 @@ function resolveRuntimeManagementCore(
     const headers = new Headers({ "content-type": contentType, "cache-control": "no-cache", "access-control-allow-origin": "*", etag });
     return request.headers.get("if-none-match") === etag ? { status: 304, headers, body: "" } : { status: 200, headers, body: text };
   };
-  /** A module script a sandboxed page imports is a CORS request from an opaque origin; the capability in the path is the authorization, and no credential is involved. */
+  /**
+   * A module script a sandboxed page imports is a CORS request from an opaque
+   * origin; the capability in the path is the authorization, and no credential
+   * is involved. Active documents also carry a sandbox CSP so opening the
+   * capability URL directly in a browser tab still executes in an opaque origin.
+   */
   const crossOrigin = (response: ZelavisRouteResponse): ZelavisRouteResponse => {
-    const headers = new Headers(response.headers);
-    headers.set("access-control-allow-origin", "*");
+    const headers = applyExtensionPageIsolationHeaders(new Headers(response.headers), {
+      sandboxDocument: true,
+      crossOrigin: true,
+    });
     return { ...response, headers };
   };
   const injectIntoPage = (response: ZelavisRouteResponse): ZelavisRouteResponse => {
@@ -2322,6 +2415,7 @@ function resolveRuntimeManagementCore(
       };
     }
 
+    const isExtension = (entry.service.scope ?? (composedService ? "system" : "extension")) !== "system";
     const normalizedPath = normalizeBundleAssetPath(assetPath);
 
     // Validate every namespace independently, even when disk rather than object storage serves the file.
@@ -2334,7 +2428,10 @@ function resolveRuntimeManagementCore(
     );
     if (body) return {
       status: 200,
-      headers: new Headers({ "content-type": guessServiceAssetContentType(normalizedPath), "cache-control": "no-cache" }),
+      headers: applyExtensionPageIsolationHeaders(
+        new Headers({ "content-type": guessServiceAssetContentType(normalizedPath), "cache-control": "no-cache" }),
+        { sandboxDocument: isExtension },
+      ),
       body,
     };
 
@@ -2364,6 +2461,7 @@ function resolveRuntimeManagementCore(
     if (asset.contentDisposition) {
       headers.set("content-disposition", asset.contentDisposition);
     }
+    applyExtensionPageIsolationHeaders(headers, { sandboxDocument: isExtension });
 
     return {
       status: 200,
@@ -2997,6 +3095,88 @@ function resolveRuntimeManagementCore(
             const status = yield* integration(() => context.updates!.status());
             const history = context.updates.history ? yield* integration(() => context.updates!.history!()) : [];
             return { status: 200, headers: { "cache-control": "no-store" }, body: { status, history } };
+          })),
+        },
+        {
+          id: "runtime.metrics.host",
+          method: "GET",
+          path: joinPathParts(context.apiPrefix, context.apiVersion, "runtime/metrics"),
+          access: { permissions: ["server.resources.view"], scope: { type: "system" } },
+          spec: {
+            operationId: "getHostMetrics",
+            summary: "Host and per-Project operational metrics, bounded history, alerts, and Prometheus/OTLP export",
+            tags: ["runtime"],
+            queryParams: {
+              limit: { type: "integer", description: `Maximum number of retained samples to return (1..${TELEMETRY_MAX_QUERY_LIMIT})` },
+              since: { type: "string", description: "Return only samples at or after this ISO-8601 timestamp" },
+              format: { type: "string", description: "Output format: json (default), prometheus, or otlp" },
+            },
+            responses: {
+              200: { description: "Host operational metrics snapshot or exported telemetry" },
+              400: { description: "Invalid query parameters" },
+            },
+          },
+          handler: ({ query }: { query: URLSearchParams }): Promise<ZelavisRouteResponse> => present(Effect.gen(function* (): Effect.fn.Return<ZelavisRouteResponse, IntegrationFailure> {
+            const parsed = parseTelemetryQueryParams(query);
+            if ("error" in parsed) return { status: 400, body: { error: parsed.error } };
+            const telemetry = context.telemetry;
+            if (!telemetry) return { status: 404, body: { error: "This runtime does not expose telemetry." } };
+            if (parsed.format === "prometheus") {
+              const text = yield* integration(() => telemetry.exportPrometheus());
+              return { status: 200, headers: new Headers({ "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" }), body: text };
+            }
+            if (parsed.format === "otlp") {
+              const otlp = yield* integration(() => telemetry.exportOtlpJson());
+              return { status: 200, headers: new Headers({ "cache-control": "no-store" }), body: otlp };
+            }
+            const snapshot = yield* integration(() => telemetry.host(parsed.query));
+            return { status: 200, headers: new Headers({ "cache-control": "no-store" }), body: snapshot };
+          })),
+        },
+        {
+          id: "runtime.metrics.project",
+          method: "GET",
+          path: joinPathParts(context.apiPrefix, context.apiVersion, "runtime/projects/:projectId/metrics"),
+          access: { permissions: ["project.view"], scope: { type: "project", projectIdParam: "projectId" } },
+          spec: {
+            operationId: "getProjectMetrics",
+            summary: "Scoped operational metrics, bounded history, alerts, and Prometheus/OTLP export for one Project",
+            tags: ["projects"],
+            pathParams: {
+              projectId: { type: "string", required: true, description: "Project identifier" },
+            },
+            queryParams: {
+              limit: { type: "integer", description: `Maximum number of retained samples to return (1..${TELEMETRY_MAX_QUERY_LIMIT})` },
+              since: { type: "string", description: "Return only samples at or after this ISO-8601 timestamp" },
+              format: { type: "string", description: "Output format: json (default), prometheus, or otlp" },
+            },
+            responses: {
+              200: { description: "Project operational metrics snapshot or exported telemetry" },
+              400: { description: "Invalid query parameters" },
+              404: { description: "Project not found" },
+            },
+          },
+          handler: ({ params, query }: { params: Record<string, string>; query: URLSearchParams }): Promise<ZelavisRouteResponse> => present(Effect.gen(function* (): Effect.fn.Return<ZelavisRouteResponse, IntegrationFailure> {
+            const parsed = parseTelemetryQueryParams(query);
+            if ("error" in parsed) return { status: 400, body: { error: parsed.error } };
+            const telemetry = context.telemetry;
+            if (!telemetry) return { status: 404, body: { error: "This runtime does not expose telemetry." } };
+            const projectId = params.projectId?.trim() ?? "";
+            if (!projectId) return { status: 400, body: { error: "Project id is required." } };
+            if (context.projects) {
+              const found = yield* integration(() => context.projects!.view(projectId));
+              if (!found) return { status: 404, body: { error: `Project "${projectId}" was not found.` } };
+            }
+            if (parsed.format === "prometheus") {
+              const text = yield* integration(() => telemetry.exportPrometheus({ projectId }));
+              return { status: 200, headers: new Headers({ "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" }), body: text };
+            }
+            if (parsed.format === "otlp") {
+              const otlp = yield* integration(() => telemetry.exportOtlpJson({ projectId }));
+              return { status: 200, headers: new Headers({ "cache-control": "no-store" }), body: otlp };
+            }
+            const snapshot = yield* integration(() => telemetry.project(projectId, parsed.query));
+            return { status: 200, headers: new Headers({ "cache-control": "no-store" }), body: snapshot };
           })),
         },
         {
@@ -4770,6 +4950,7 @@ function resolvePlatformEndpointGroup(
   registrar?: RegistrarController,
   platformLog?: PlatformLog,
   diagnostics?: ZelavisDiagnosticsControl,
+  telemetry?: ZelavisTelemetryControl,
 ): Promise<ZelavisEndpointGroup<any>> {
   return present(Effect.gen(function* () {
   // The Assistant reaches a Project through the same forwarder as the Gateway,
@@ -4833,10 +5014,11 @@ function resolvePlatformEndpointGroup(
     setInterval(() => void assistantAudit.prune().catch(() => undefined), 6 * 60 * 60_000).unref?.();
   }
   const assistantTurns = createAssistantTurnLimiter();
-  const tooManyAssistantTurns = (retryAfterSeconds: number): ZelavisRouteResponse => ({
+  const assistantSpend = systemStore ? createAssistantSpendController({ store: systemStore }) : undefined;
+  const tooManyAssistantTurns = (retryAfterSeconds: number, reason?: string): ZelavisRouteResponse => ({
     status: 429,
     headers: { "retry-after": String(retryAfterSeconds) },
-    body: { error: "You are sending messages too quickly. Try again shortly." },
+    body: { error: reason ?? "You are sending messages too quickly. Try again shortly." },
   });
   const assistant =
     systemStore && assistantOption !== false
@@ -4933,6 +5115,13 @@ function resolvePlatformEndpointGroup(
         ...runtimeManagementRoutes,
         ...createSystemStoreInspectionRoutes(systemStore),
         ...createNodeRoutes({ store: systemStore, platformVersion: PLATFORM_VERSION }),
+        ...createProductPillarRoutes({
+          store: systemStore,
+          diagnostics,
+          telemetry,
+          projects,
+          platformVersion: PLATFORM_VERSION,
+        }),
         ...createAppShardOperatorRoutes({
           authority: appShards?.authority,
           allocations: appShards?.allocations,
@@ -5639,6 +5828,81 @@ function resolvePlatformEndpointGroup(
 })),
         },
         {
+          id: "runtime.assistant.limits.get",
+          spec: {
+            operationId: "getAssistantLimits",
+            summary: "Read the Assistant spend limits and current usage counters",
+            tags: ["assistant"],
+            responses: { 200: { description: "Current spend limits and usage" } },
+          },
+          method: "GET",
+          path: "/assistant/limits",
+          access: { permissions: ["system.settings.manage"] },
+          handler: ({ principal }: { principal?: ZelavisPrincipal }) =>
+            present(Effect.gen(function* () {
+              if (!assistantSpend) {
+                return { status: 503, body: { error: "Assistant spend limits require the Platform System Store." } };
+              }
+              const limits = yield* integration(() => assistantSpend.getLimits());
+              const usage = yield* integration(() => assistantSpend.getUsage(principal?.id));
+              return { status: 200, body: { limits, usage } };
+            })),
+        },
+        {
+          id: "runtime.assistant.limits.set",
+          spec: {
+            operationId: "setAssistantLimits",
+            summary: "Configure the Assistant spend limits",
+            tags: ["assistant"],
+            responses: {
+              200: { description: "Updated spend limits" },
+              400: { description: "Invalid spend limits" },
+            },
+          },
+          method: "PUT",
+          path: "/assistant/limits",
+          access: { permissions: ["system.settings.manage"] },
+          handler: ({ body }: { body: unknown }) =>
+            present(Effect.gen(function* () {
+              if (!assistantSpend) {
+                return { status: 503, body: { error: "Assistant spend limits require the Platform System Store." } };
+              }
+              const result = yield* integration(() => assistantSpend.setLimits(body));
+              if (!result.ok) {
+                return { status: 400, body: { error: result.error } };
+              }
+              return { status: 200, body: { limits: result.limits } };
+            })),
+        },
+        {
+          id: "runtime.assistant.owners.cleanup",
+          spec: {
+            operationId: "cleanupAssistantOwnerThreads",
+            summary: "Delete all Assistant threads and pending approvals owned by a removed account",
+            tags: ["assistant"],
+            responses: { 200: { description: "Deleted owner threads count" } },
+          },
+          method: "DELETE",
+          path: "/assistant/owners/:ownerId/threads",
+          access: { permissions: ["system.settings.manage"] },
+          handler: ({ params }: { params: Record<string, string> }) =>
+            present(Effect.gen(function* () {
+              if (!assistant) {
+                return { status: 503, body: { error: "Assistant requires the Platform System Store." } };
+              }
+              const ownerId = (params.ownerId ?? "").trim();
+              if (!ownerId) {
+                return { status: 400, body: { error: "An ownerId is required." } };
+              }
+              const deletedThreads = yield* integration(() =>
+                assistant.deleteOwnerThreads(ownerId, (threadId) =>
+                  present(assistantApprovals ? integration(() => assistantApprovals.deleteForThread(threadId)) : Effect.void),
+                ),
+              );
+              return { status: 200, body: { ownerId, deletedThreads } };
+            })),
+        },
+        {
           id: "runtime.assistant.provider.get",
           spec: {
             operationId: "getAssistantProvider",
@@ -6024,18 +6288,31 @@ function resolvePlatformEndpointGroup(
               const thread = yield* integration(() => assistant.get(params.threadId ?? "", principal.id));
               const denied = assistantProjectDenied(principal, thread?.projectId);
               if (denied) return denied;
+              const contentText = typeof input.content === "string" ? input.content : "";
+              if (assistantSpend) {
+                const budget = yield* integration(() => assistantSpend.checkBudget(principal.id, contentText.length));
+                if (!budget.allowed) {
+                  return tooManyAssistantTurns(budget.retryAfterSeconds, budget.reason);
+                }
+              }
               const turn = assistantTurns.acquire(principal.id);
               if ("retryAfterSeconds" in turn) {
                 return tooManyAssistantTurns(turn.retryAfterSeconds);
               }
               try {
+                const result = yield* integration(() => assistant.appendMessage(
+                  params.threadId ?? "",
+                  contentText,
+                  principal,
+                ));
+                if (assistantSpend) {
+                  yield* integration(() =>
+                    assistantSpend.recordUsage(principal.id, contentText.length + result.assistantMessage.content.length),
+                  );
+                }
                 return {
                   status: 201,
-                  body: yield* integration(() => assistant.appendMessage(
-                    params.threadId ?? "",
-                    typeof input.content === "string" ? input.content : "",
-                    principal,
-                  )),
+                  body: result,
                 };
               } finally {
                 turn.permit.release();
@@ -6220,6 +6497,12 @@ function resolvePlatformEndpointGroup(
               return unwrapIntegrationResult(yield* Effect.result(integrationValue(assistantErrorResponse(error))));
             }
 
+            if (assistantSpend) {
+              const budget = yield* integration(() => assistantSpend.checkBudget(principal.id, content.length));
+              if (!budget.allowed) {
+                return (yield* integrationValue(tooManyAssistantTurns(budget.retryAfterSeconds, budget.reason)));
+              }
+            }
             const turn = assistantTurns.acquire(principal.id);
             if ("retryAfterSeconds" in turn) {
               return (yield* integrationValue(tooManyAssistantTurns(turn.retryAfterSeconds)));
@@ -6248,6 +6531,11 @@ function resolvePlatformEndpointGroup(
                     signal,
                     onEvent: (event) => send(event.type, event),
                   }))));
+                  if (assistantSpend) {
+                    yield* integration(() =>
+                      assistantSpend.recordUsage(principal.id, content.length + result.assistantMessage.content.length),
+                    ).pipe(Effect.ignore);
+                  }
                   send("done", result);
                 } catch (error) {
                   send("error", {
@@ -6842,6 +7130,96 @@ function resolvePlatformEndpointGroup(
           projectErrorResponse,
         }),
         {
+          id: "runtime.projects.prunePreviews",
+          spec: {
+            operationId: "pruneExpiredProjectPreviews",
+            summary: "Delete expired preview branch Projects through the complete deletion pipeline",
+            tags: ["projects"],
+            requestBody: {
+              required: false,
+              schema: {
+                type: "object",
+                properties: {
+                  dryRun: { type: "boolean", description: "Report expired previews without deleting them" },
+                  now: { type: "string", description: "Optional ISO-8601 reference timestamp" },
+                },
+              },
+            },
+            responses: {
+              200: { description: "Expired preview pruning summary" },
+              400: { description: "Invalid prune parameters" },
+            },
+          },
+          method: "POST",
+          path: "/projects/previews/prune",
+          access: {
+            permissions: ["project.delete"],
+            scope: { type: "system" },
+          },
+          handler: ({ body }: { body: unknown }) => present(Effect.gen(function* () {
+            if (!projects) return unavailableProjectsResponse();
+            return yield* Effect.gen(function* () {
+              const input = isRecord(body) ? body : {};
+              const result = yield* integration(() => projects.pruneExpiredPreviews({
+                ...(typeof input.dryRun === "boolean" ? { dryRun: input.dryRun } : {}),
+                ...(typeof input.now === "string" ? { now: input.now } : {}),
+              }));
+              return { status: 200, body: result };
+            }).pipe(Effect.catchCause((cause) => Effect.succeed(projectErrorResponse(unwrapFailure(Cause.squash(cause))))));
+          })),
+        },
+        {
+          id: "runtime.projects.clone",
+          spec: {
+            operationId: "cloneProject",
+            summary: "Clone a Project over verified backup/restore into a new isolated Project or preview branch",
+            tags: ["projects"],
+            pathParams: {
+              projectId: { type: "string", required: true, description: "Source Project identifier" },
+            },
+            requestBody: {
+              required: false,
+              schema: {
+                type: "object",
+                properties: {
+                  id: { type: "string", description: "Optional explicit ID for the cloned Project" },
+                  name: { type: "string", description: "Display name for the cloned Project" },
+                  branch: { type: "string", description: "Optional preview branch label" },
+                  ttlMs: { type: "integer", description: "Relative preview lifetime in milliseconds" },
+                  expiresAt: { type: "string", description: "Explicit future ISO-8601 expiry timestamp" },
+                  mask: { type: "array", description: "Explicit field masking rules ({ collection, fields, strategy?, tenantId? })" },
+                  includeMedia: { type: "boolean", description: "Copy stored media files (default true)" },
+                  pauseWorkloads: { type: "boolean", description: "Pause copied jobs, schedules, and webhooks (default true)" },
+                  start: { type: "boolean", description: "Start the cloned Project immediately (default true)" },
+                },
+              },
+            },
+            responses: {
+              201: { description: "Project cloned successfully" },
+              400: { description: "Invalid clone configuration" },
+              403: { description: "Missing project.view on source Project or projects.create" },
+              404: { description: "Source Project not found" },
+              409: { description: "Target Project ID already exists or source Project cannot be cloned" },
+            },
+          },
+          method: "POST",
+          path: "/projects/:projectId/clone",
+          access: {
+            permissions: ["project.view"],
+            scope: { type: "project", projectIdParam: "projectId" },
+          },
+          handler: ({ params, body, principal }: { params: Record<string, string>; body: unknown; principal?: ZelavisPrincipal }) => present(Effect.gen(function* () {
+            if (!projects) return unavailableProjectsResponse();
+            if (!principalHasPermission(principal, "projects.create")) {
+              return { status: 403, body: { error: "Missing required permissions: projects.create." } };
+            }
+            return yield* Effect.gen(function* () {
+              const project = yield* integration(() => projects.clone(params.projectId ?? "", body as Parameters<ZelavisProjectManager["clone"]>[1]));
+              return { status: 201, body: { project } };
+            }).pipe(Effect.catchCause((cause) => Effect.succeed(projectErrorResponse(unwrapFailure(Cause.squash(cause))))));
+          })),
+        },
+        {
           id: "runtime.projects.remove",
           spec: {
             operationId: "deleteProject",
@@ -7289,6 +7667,17 @@ export function zelavis(
             bootstrapToken: options.bootstrap?.token ?? readOptionalProcessEnv("ZELAVIS_BOOTSTRAP_TOKEN"),
             environment: projectRole ? {} : readProcessEnvironment(),
             oauthProviders: collectOAuthProviders(serviceRegistry),
+            onAccountRemoved: !projectRole && systemStore
+              ? (accountId: string) => {
+                  const ownerAssistant = createAssistantManager({ store: systemStore });
+                  const ownerApprovals = createAssistantApprovalStore(systemStore);
+                  return integration(() =>
+                    ownerAssistant.deleteOwnerThreads(accountId, (threadId) =>
+                      ownerApprovals.deleteForThread(threadId),
+                    ),
+                  ).pipe(Effect.asVoid);
+                }
+              : undefined,
             validateGrantScopes: (scopes) => Effect.gen(function* () {
               const ids = new Set(scopes.flatMap((scope) => scope.type === "project" && scope.projectId !== undefined ? [scope.projectId] : []));
               const names = new Set(scopes.flatMap((scope) => scope.type === "service" && scope.serviceName !== undefined ? [scope.serviceName] : []));
@@ -7937,6 +8326,20 @@ export function zelavis(
                           },
                         ]
                       : []),
+                    ...(systemStore
+                      ? [
+                          {
+                            id: "planning-and-collaboration",
+                            cleanup: (project: Readonly<ZelavisProjectRecord>) =>
+                              present(Effect.gen(function* () {
+                                const p = createPlanningController({ store: systemStore });
+                                const c = createCollaborationController({ store: systemStore });
+                                yield* integration(() => p.cleanupProject(project.id));
+                                yield* integration(() => c.cleanupProject(project.id));
+                              })),
+                          },
+                        ]
+                      : []),
                   ],
                 }),
               )
@@ -7992,6 +8395,7 @@ export function zelavis(
         setUnexpectedErrorSink(recordUnexpected);
         yield* Effect.addFinalizer(() => Effect.sync(() => setUnexpectedErrorSink(undefined)));
         const pageCapabilitySecret = systemStore ? yield* integration(() => loadPlatformMasterSecret(systemStore)) : undefined;
+        const telemetry = options.telemetry ?? createOperationalTelemetryStore();
         runtimeManagement = yield* integration(() =>
           resolveRuntimeManagementCore(options.frontend, {
             apiPrefix,
@@ -8011,6 +8415,7 @@ export function zelavis(
             terminal: options.terminal,
             platformBackups: options.platformBackups,
             diagnostics: options.diagnostics,
+            telemetry,
             ...(projects ? { projects } : {}),
             platformLog,
             serviceActivation: options.serviceActivation,
@@ -8150,6 +8555,7 @@ export function zelavis(
             registrar,
             platformLog,
             options.diagnostics,
+            telemetry,
           ),
         );
         const productServices = [
@@ -8270,6 +8676,7 @@ export function zelavis(
         const close = (): Promise<void> => {
           closePromise ??= present(
             apiUsage.flush.pipe(
+              Effect.ensuring(Effect.sync(() => telemetry.stop())),
               Effect.ensuring(integration(() => runtimeManagement?.closeMcp()).pipe(Effect.orDie)),
               Effect.ensuring(integration(() => closeMountedRuntime()).pipe(Effect.orDie)),
               Effect.ensuring(integration(() => registrar?.close()).pipe(Effect.orDie)),
@@ -8324,20 +8731,43 @@ export function zelavis(
         const dispatch: typeof runtime.dispatch = (request, context) =>
           present(
             Effect.gen(function* () {
+              const startedAt = performance.now();
+              const pathname = safeRequestPathname(request.url);
+              const recordObserved = (response: Response) => {
+                if (pathname.endsWith("/runtime/metrics") || /\/runtime\/projects\/[^/]+\/metrics$/.test(pathname)) {
+                  return;
+                }
+                const projectMatch = /\/runtime\/projects\/([^/]+)(?:\/|$)/.exec(pathname);
+                const projectId = projectMatch?.[1] ? safeDecodeSegment(projectMatch[1]) : undefined;
+                telemetry.recordRequest({
+                  ...(projectId ? { projectId } : {}),
+                  status: response.status,
+                  durationMs: Math.max(0, performance.now() - startedAt),
+                  requestBytes: parseContentLengthHeader(request.headers.get("content-length")),
+                  responseBytes: parseContentLengthHeader(response.headers.get("content-length")),
+                });
+              };
               if (projectDomains && edgeRoutes) {
                 const response = yield* integration(() => guardProjectDomainHost(
                   edgeRoutes, publicDomainOptions, request, hasCanonicalSitePath(request, context), edgeCertificates?.challengeStore,
                 ));
-                if (response) return { matched: true, response };
+                if (response) {
+                  recordObserved(response);
+                  return { matched: true, response };
+                }
               }
               if (publicDomainOptions.domainBindings) {
                 const response = yield* integration(() =>
                   guardControlPlaneHost(publicDomainOptions, request, rootPath, hasCanonicalSitePath(request, context)));
-                if (response) return { matched: true, response };
+                if (response) {
+                  recordObserved(response);
+                  return { matched: true, response };
+                }
               }
               const result = yield* integration(() =>
                 composedDispatch(request, context),
               );
+              recordObserved(result.response);
               apiUsage.record(result);
               yield* apiUsage.flush;
               return result;
@@ -8358,6 +8788,7 @@ export function zelavis(
           auth: authSubsystem?.service,
           database: databaseSubsystem?.api as DatabaseRuntimeApi | undefined,
           email: emailSubsystem?.outbox,
+          telemetry,
         });
       }),
     ),
@@ -8371,6 +8802,59 @@ export interface ZelavisRuntime extends ZelavisServerRuntime<unknown> {
   database?: DatabaseRuntimeApi;
   /** The runtime's outbox, for subsystems that send mail (verification, recovery, invitations). */
   email?: EmailOutbox;
+  /** Shared operational telemetry store for host and per-Project metrics. */
+  telemetry?: ZelavisTelemetryControl;
+}
+
+function parseTelemetryQueryParams(
+  query: URLSearchParams,
+): { readonly format: "json" | "prometheus" | "otlp"; readonly query: ZelavisTelemetryQuery } | { readonly error: string } {
+  const formatRaw = query.get("format")?.trim().toLowerCase() || "json";
+  if (formatRaw !== "json" && formatRaw !== "prometheus" && formatRaw !== "otlp") {
+    return { error: `Unsupported metrics format "${formatRaw}". Expected json, prometheus, or otlp.` };
+  }
+  const limitRaw = query.get("limit");
+  let limit: number | undefined;
+  if (limitRaw !== null && limitRaw !== "") {
+    const parsed = Number(limitRaw);
+    if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > TELEMETRY_MAX_QUERY_LIMIT) {
+      return { error: `limit must be an integer between 1 and ${TELEMETRY_MAX_QUERY_LIMIT}.` };
+    }
+    limit = parsed;
+  }
+  const since = query.get("since")?.trim() || undefined;
+  if (since !== undefined && !Number.isFinite(Date.parse(since))) {
+    return { error: `since must be a valid ISO-8601 timestamp.` };
+  }
+  return {
+    format: formatRaw,
+    query: {
+      ...(limit !== undefined ? { limit } : {}),
+      ...(since !== undefined ? { since } : {}),
+    },
+  };
+}
+
+function safeRequestPathname(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).pathname;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function safeDecodeSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function parseContentLengthHeader(raw: string | null): number | undefined {
+  if (!raw) return undefined;
+  const n = Number(raw.trim());
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : undefined;
 }
 
 /** One retention sweep per store, however many runtimes are composed over it. */
@@ -8596,6 +9080,7 @@ function mergeZelavisServerOptions(
     terminal: override.terminal ?? base.terminal,
     platformBackups: override.platformBackups ?? base.platformBackups,
     diagnostics: override.diagnostics ?? base.diagnostics,
+    telemetry: override.telemetry ?? base.telemetry,
     serviceActivation: override.serviceActivation ?? base.serviceActivation,
     systemStore: override.systemStore ?? base.systemStore,
     projectRuntime: override.projectRuntime ?? base.projectRuntime,
@@ -8911,6 +9396,7 @@ export class Zelavis {
           terminal: platformResources.terminal,
           platformBackups: platformResources.platformBackups,
           diagnostics: platformResources.diagnostics,
+          telemetry: platformResources.telemetry,
           serviceActivation: platformResources.services,
           bundleStore,
           domainBindings,

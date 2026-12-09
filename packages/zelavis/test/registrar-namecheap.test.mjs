@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createNamecheapRegistrar } from "../dist/adapters/_registrar-namecheap.js";
-import { parseXmlResponse } from "../dist/adapters/_xml-response.js";
+import { createNamecheapRegistrar } from "../dist/adapters/providers/_registrar-namecheap.js";
+import { parseXmlResponse } from "../dist/adapters/providers/_xml-response.js";
 const credentials = { apiUser: "user", apiKey: "secret-key", userName: "account", clientIp: "192.0.2.1" };
 const envelope = (command, body, status = "OK") => `<?xml version="1.0"?><ApiResponse Status="${status}"><Errors />` + `<CommandResponse Type="${command}">${body}</CommandResponse></ApiResponse>`;
 const contact = { firstName: "Test", lastName: "Owner", address1: "1 Test Street", city: "City", stateProvince: "CA", postalCode: "90001", country: "US", phone: "+1.5550100", email: "owner@example.com" };

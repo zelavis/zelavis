@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createServerFrontendProjectRuntime } from "../dist/adapters/_server-frontend-project-runtime.js";
+import { createServerFrontendProjectRuntime } from "../dist/adapters/projects/_server-frontend-project-runtime.js";
 
 /** Writes a frontend package whose server binds whatever port it is given. */
 async function writeFrontend(root, { name = "@acme/app", portEnv, server } = {}) {

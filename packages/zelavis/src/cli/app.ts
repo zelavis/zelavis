@@ -5,7 +5,7 @@ import { createZelavisClient, type ZelavisClient } from "../sdk/fetch.js";
 import { withAuthSessionFile } from "./auth-session-file.js";
 
 export const appUsage =
-  "zelavis app <capabilities|openapi|graphql|graphql-schema|soap|wsdl|collections|workloads|collection|function|job|entity|schedule> [args...] [--project ID] [--tenant ID] [--data JSON] [--url URL] [--token TOKEN] [--session-file FILE] [--json]";
+  "zelavis app <capabilities|openapi|graphql|graphql-schema|soap|wsdl|jsonrpc|openrpc|odata|odata-metadata|connect|proto|collections|workloads|collection|function|job|entity|schedule> [args...] [--project ID] [--tenant ID] [--data JSON] [--url URL] [--token TOKEN] [--session-file FILE] [--json]";
 
 export const typesUsage =
   "zelavis types [--project ID] [--tenant ID] [--out FILE] [--url URL] [--token TOKEN] [--session-file FILE] [--json]";
@@ -212,6 +212,67 @@ export function runAppCommand(args: readonly string[]): Promise<void> {
                 if (res.fault) {
                   process.exitCode = 1;
                 }
+                return;
+              }
+              if (subcommand === "openrpc") {
+                const doc = yield* integrationValue(app.openRpc());
+                console.log(JSON.stringify(doc, null, 2));
+                return;
+              }
+              if (subcommand === "jsonrpc") {
+                const method = flags.positional[1];
+                if (!method) {
+                  throw new Error(`app jsonrpc requires a JSON-RPC method name. ${appUsage}`);
+                }
+                const res = yield* integrationValue(app.jsonRpc(method, payload));
+                console.log(JSON.stringify(res, null, 2));
+                if (res.error) {
+                  process.exitCode = 1;
+                }
+                return;
+              }
+              if (subcommand === "odata-metadata") {
+                const meta = yield* integrationValue(app.odataMetadata());
+                if (flags.jsonOutput) {
+                  console.log(JSON.stringify(meta, null, 2));
+                } else {
+                  process.stdout.write(meta.xml);
+                }
+                return;
+              }
+              if (subcommand === "odata") {
+                const entitySet = flags.positional[1];
+                if (!entitySet) {
+                  const service = yield* integrationValue(app.odataService());
+                  console.log(JSON.stringify(service, null, 2));
+                  return;
+                }
+                const queryParams: Record<string, string | number | boolean> = {};
+                for (const [k, v] of Object.entries(payload)) {
+                  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+                    queryParams[k] = v;
+                  }
+                }
+                const res = yield* integrationValue(app.odataQuery(entitySet, queryParams));
+                console.log(JSON.stringify(res, null, 2));
+                return;
+              }
+              if (subcommand === "proto") {
+                const protoDoc = yield* integrationValue(app.protoSchema());
+                if (flags.jsonOutput) {
+                  console.log(JSON.stringify(protoDoc, null, 2));
+                } else {
+                  process.stdout.write(protoDoc.proto);
+                }
+                return;
+              }
+              if (subcommand === "connect") {
+                const method = flags.positional[1];
+                if (!method) {
+                  throw new Error(`app connect requires a Connect RPC method name. ${appUsage}`);
+                }
+                const res = yield* integrationValue(app.connectCall(method, payload));
+                console.log(JSON.stringify(res, null, 2));
                 return;
               }
               if (subcommand === "collections") {

@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect, Exit, Scope } from "effect";
-import { createNodePlatformHost } from "../dist/adapters/_node-platform-host.js";
-import { requestNodeRuntimeControl } from "../dist/adapters/_node-runtime-control.js";
+import { createNodePlatformHost } from "../dist/adapters/runtime/_node-platform-host.js";
+import { requestNodeRuntimeControl } from "../dist/adapters/runtime/_node-runtime-control.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 
 const release = { version: "1.0.0", digest: `sha256:${"a".repeat(64)}` };

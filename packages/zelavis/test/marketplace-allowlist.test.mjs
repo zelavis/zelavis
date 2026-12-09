@@ -10,7 +10,7 @@ import { Effect } from "effect";
 
 import { Zelavis, ZELAVIS_VERSION, createMemorySystemStore } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createLocalServiceSources } from "../dist/adapters/_local-runtime.js";
+import { createLocalServiceSources } from "../dist/adapters/services/local-services.js";
 
 const runStep = (step) => Effect.runPromise(Effect.scoped(step));
 const NPM = "https://registry.npmjs.org";

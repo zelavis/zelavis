@@ -3052,6 +3052,53 @@ export function defineDatabaseDocumentsService(
           })),
         },
         {
+          id: "database.documents.getMany",
+          method: "POST",
+          access: { permissions: ["database.read"] },
+          path: "/:collection/by-ids",
+          spec: {
+            operationId: "getDocumentsByIds",
+            summary: "Get multiple documents by ID",
+            tags: ["documents"],
+            pathParams: {
+              collection: { type: "string", required: true, description: "Collection name" },
+            },
+            requestBody: {
+              required: true,
+              schema: {
+                type: "object",
+                required: ["ids"],
+                properties: {
+                  tenantId: { type: "string", description: "Tenant ID" },
+                  ids: { type: "array", description: "Document IDs to retrieve" },
+                  select: { type: "array", description: "Optional top-level data field paths to project" },
+                },
+              },
+            },
+            responses: {
+              200: { description: "Documents retrieved successfully" },
+              400: { description: "Validation error" },
+            },
+          },
+          handler: ({ service, params, body, principal }) => present(Effect.gen(function* () {
+            const input = readBodyObject(body);
+            const ids = readStrings(input.ids, "ids");
+            if (ids.length > 1000) {
+              throw new TypeError("ids must contain at most 1000 document IDs.");
+            }
+            const select = input.select === undefined ? undefined : readStrings(input.select, "select");
+            return {
+              body: {
+                documents: yield* integration(() => tenantOf(service, input, principal).documents.findByIds({
+                  collection: params.collection,
+                  ids,
+                  ...(select !== undefined ? { select } : {}),
+                })),
+              },
+            };
+          }).pipe(Effect.catchCause((cause) => Effect.succeed(databaseErrorResponse(unwrapFailure(Cause.squash(cause)), 400))))),
+        },
+        {
           id: "database.documents.searchStatistics",
           method: "POST",
           access: { permissions: ["database.read"] },

@@ -84,6 +84,8 @@ export interface AdminRoutesOptions {
   readonly emailPassword: EmailPasswordMethod;
   /** The Platform's check that new grants name Projects and services that exist. */
   readonly validateGrantScopes?: ((scopes: ReadonlyArray<NonNullable<ZelavisPrincipalGrant["scope"]>>) => Effect.Effect<boolean>) | undefined;
+  /** Best-effort hook invoked after an account or service account is removed (e.g. cleaning up Assistant threads). */
+  readonly onAccountRemoved?: ((accountId: string) => Effect.Effect<void, unknown>) | undefined;
 }
 
 const REFUSALS: Readonly<Record<string, readonly [number, string]>> = {
@@ -522,9 +524,16 @@ export function defineAdminRoutes(options: AdminRoutesOptions): ReadonlyArray<Ze
       operationId: "revokeServiceAccount", summary: "Revoke and remove a Platform service account",
       responses: { 204: "Service account removed", 404: "Service account not found" },
     }, (context) => Effect.gen(function* () {
+      const accountId = context.params.accountId ?? "";
       const revoked = yield* runtime.mutation(callOf(context), (tx) =>
-        revokeServiceAccount(tx, { principal: context.principal, context: administration, accountId: context.params.accountId ?? "" }));
-      return revoked.ok ? { status: 204, headers: noStore } : refused(revoked);
+        revokeServiceAccount(tx, { principal: context.principal, context: administration, accountId }));
+      if (!revoked.ok) return refused(revoked);
+      if (options.onAccountRemoved && accountId) {
+        yield* options.onAccountRemoved(accountId).pipe(
+          Effect.catch((failure) => Effect.logWarning("auth.account-removed-hook-failed", { accountId, failure })),
+        );
+      }
+      return { status: 204, headers: noStore };
     })),
   ];
 

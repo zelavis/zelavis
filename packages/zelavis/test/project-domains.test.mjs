@@ -5,7 +5,7 @@ import { createMemorySystemStore, createZelavisEdgeManager, createZelavisEdgeRou
 import { createProjectDomainController, normalizeProjectDomainHostname, PROJECT_DOMAINS_NAMESPACE } from "../dist/edge/project-domains.js";
 import { ensureProductionEdge } from "../dist/edge/production.js";
 import { runProjectsCommand } from "../dist/cli/projects.js";
-import { createAuthoritativeDnsTxtResolver } from "../dist/adapters/_node-authoritative-dns.js";
+import { createAuthoritativeDnsTxtResolver } from "../dist/adapters/network/_node-authoritative-dns.js";
 import { platform } from "./_runtime.mjs";
 import { startDnsAuthority } from "./_dns-authority.mjs";
 

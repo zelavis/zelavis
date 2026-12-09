@@ -222,7 +222,7 @@ test("malformed provider quotes are provider failures and cannot create an inten
 
 test("Platform shutdown records an interrupted purchase and a reopened SQLite store reconciles it once", async t => {
   const { platform } = await import("./_runtime.mjs");
-  const { createLocalSqliteSystemStore } = await import("../dist/adapters/_sqlite-system-store.js");
+  const { createLocalSqliteSystemStore } = await import("../dist/adapters/storage/_sqlite-system-store.js");
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
   const directory = await mkdtemp(join(tmpdir(), "zelavis-registrar-restart-"));

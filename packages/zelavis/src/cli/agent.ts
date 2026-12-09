@@ -17,21 +17,21 @@ import { access, lstat, mkdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 import { resolveCliDataDirectory } from "./data-directory.js";
-import { createAgentProcessServer } from "../adapters/_agent-ipc.js";
-import { createLocalAgentProcessRunner } from "../adapters/_agent-process-runner.js";
-import { createLocalSqliteSystemStore } from "../adapters/_sqlite-system-store.js";
-import { REMOTE_ENVIRONMENT_WORKLOAD_PREFIX } from "../adapters/_agent-remote-environment.js";
+import { createAgentProcessServer } from "../adapters/agent/_agent-ipc.js";
+import { createLocalAgentProcessRunner } from "../adapters/agent/_agent-process-runner.js";
+import { createLocalSqliteSystemStore } from "../adapters/storage/_sqlite-system-store.js";
+import { REMOTE_ENVIRONMENT_WORKLOAD_PREFIX } from "../adapters/agent/_agent-remote-environment.js";
 import { readLocalProjectPlacementLease } from "../platform/project-placement-authority.js";
-import { createRemoteProjectAgent } from "../adapters/_remote-project-agent.js";
-import { TRUST_REFRESH_INTERVAL_MS, refreshTrustFile } from "../adapters/_trust-refresh.js";
+import { createRemoteProjectAgent } from "../adapters/agent/_remote-project-agent.js";
+import { TRUST_REFRESH_INTERVAL_MS, refreshTrustFile } from "../adapters/agent/_trust-refresh.js";
 import type { ZelavisHostOperationTrustStore } from "../core/deployment/index.js";
 import type { ZelavisAgentProcessRunner } from "../core/agent/process-command.js";
 import {
   createAgentHostOperationService,
   type AgentHostOperationService,
-} from "../adapters/_agent-host-operations.js";
-import { prepareDelegatedCgroupLayout } from "../adapters/_linux-cgroup-supervisor.js";
-import { consumeAgentHandover, publishAgentDescriptor } from "../adapters/_agent-lifecycle.js";
+} from "../adapters/agent/_agent-host-operations.js";
+import { prepareDelegatedCgroupLayout } from "../adapters/agent/_linux-cgroup-supervisor.js";
+import { consumeAgentHandover, publishAgentDescriptor } from "../adapters/agent/_agent-lifecycle.js";
 
 export interface RunAgentCommandOptions {
   /** Defaults to the same `.zelavis` directory the Platform uses. */

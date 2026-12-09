@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import test from "node:test";
-import { acquireLocalDataOwnership, acquireNodeInstallerLock } from "../dist/adapters/_local-ownership.js";
-import { createNodeInstallHost } from "../dist/adapters/_install-host.js";
+import { acquireLocalDataOwnership, acquireNodeInstallerLock } from "../dist/adapters/runtime/_local-ownership.js";
+import { createNodeInstallHost } from "../dist/adapters/installation/_install-host.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
 import { Zelavis } from "../dist/index.js";
 
-const module = new URL("../dist/adapters/_local-ownership.js", import.meta.url).href;
+const module = new URL("../dist/adapters/runtime/_local-ownership.js", import.meta.url).href;
 async function root(t) { const path = await mkdtemp(join(tmpdir(), "zelavis-ownership-")); t.after(() => rm(path, { recursive: true, force: true })); return path; }
 function holder(t, method, path) {
   const child = spawn(process.execPath, ["--input-type=module", "-e", `import {${method}} from ${JSON.stringify(module)}; await ${method}(${JSON.stringify(path)}); console.log("ready"); setInterval(()=>{},1000);`], { stdio: ["ignore", "pipe", "pipe"] });
@@ -97,7 +97,7 @@ test("read-only socket probes correlate occupied ports with the actual listener 
   assert.equal(await host.portOwnedBy(2147483647, port), false);
 });
 
-const { claimLocalEdgeOwner, acquireLocalEdgeOwnership, releaseLocalEdgeOwner } = await import("../dist/adapters/_local-ownership.js");
+const { claimLocalEdgeOwner, acquireLocalEdgeOwnership, releaseLocalEdgeOwner } = await import("../dist/adapters/runtime/_local-ownership.js");
 test("host Edge has one owner and live reservation, refusing secondary/foreign claims and removal", async (t) => {
   const prefix = await root(t);
   const selection = { prefix, instance: "default", dataDirectory: join(prefix, "data") };

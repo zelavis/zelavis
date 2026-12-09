@@ -1,3 +1,4 @@
+import { arrayOf, isString, isUnknown, objectFields, optional, parseJson, recordOf } from "../json-validation.js";
 import {
   ZELAVIS_SERVICE_KINDS,
   type ZelavisServiceKind,
@@ -57,6 +58,26 @@ export interface ZelavisPackageManifest {
   main?: unknown;
   zelavis?: ZelavisManifestConfig;
   [key: string]: unknown;
+}
+
+const servicePackageRecord = objectFields<ZelavisPackageManifest>({
+  name: isString,
+  version: optional(isString),
+  type: optional(isString),
+  exports: isUnknown,
+  main: isUnknown,
+  zelavis: optional(objectFields<ZelavisManifestConfig>({
+    kind: isString,
+    namespace: optional(isString),
+    capabilities: optional(arrayOf(isString)),
+    principal: optional(objectFields({ permissions: arrayOf(isString) })),
+    hostOperations: optional(arrayOf(isString)),
+    marketplace: optional(recordOf(isUnknown)),
+  })),
+});
+
+export function parseServicePackageManifest(source: string): ZelavisPackageManifest {
+  return parseJson(source, servicePackageRecord);
 }
 
 /**

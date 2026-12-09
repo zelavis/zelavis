@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { createNodeRuntimeSupervisor } from "../dist/adapters/_node-runtime-supervisor.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { createNodeRuntimeSupervisor } from "../dist/adapters/runtime/_node-runtime-supervisor.js";
 
 const fixtureModule = fileURLToPath(new URL("./fixtures/handover-engine.mjs", import.meta.url));
 const worker = fileURLToPath(new URL("../dist/adapters/_node-runtime-worker.js", import.meta.url));

@@ -5,8 +5,8 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import { once } from "node:events";
 import { Effect } from "effect";
-import { createNodeRuntimeIngress } from "../dist/adapters/_node-runtime-ingress.js";
-import { fetchNodeSite } from "../dist/adapters/_node-site-fetch.js";
+import { createNodeRuntimeIngress } from "../dist/adapters/runtime/_node-runtime-ingress.js";
+import { fetchNodeSite } from "../dist/adapters/network/_node-site-fetch.js";
 import { NODE_RUNTIME_READY_PATH } from "../dist/adapters/_node-runtime-protocol.js";
 
 async function until(predicate) {

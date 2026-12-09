@@ -133,7 +133,7 @@ test("Gateway authority never carries a wildcard downstream", async () => {
 
 test("Gateway account access proofs are signed, audience-bound and retained across handover", async () => {
   const { Effect } = await import("effect");
-  const { createNodeRuntimeGateway } = await import("../dist/adapters/_node-runtime-gateway.js");
+  const { createNodeRuntimeGateway } = await import("../dist/adapters/runtime/_node-runtime-gateway.js");
   const secret = createGatewayAuthoritySecret();
   const workerSecret = createGatewayAuthoritySecret();
   const accountAccessDigest = "a".repeat(64);
@@ -163,7 +163,7 @@ test("Gateway account access proofs are signed, audience-bound and retained acro
 
 test("Gateway authority carries the client address, signed, through the worker re-signing", async () => {
   const { Effect } = await import("effect");
-  const { createNodeRuntimeGateway } = await import("../dist/adapters/_node-runtime-gateway.js");
+  const { createNodeRuntimeGateway } = await import("../dist/adapters/runtime/_node-runtime-gateway.js");
   const secret = createGatewayAuthoritySecret();
   const workerSecret = createGatewayAuthoritySecret();
   const { signGatewayDispatch, splitGatewayDispatch, verifyGatewayClientAddress } = await import("../dist/platform/gateway-authority.js");

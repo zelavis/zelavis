@@ -7,8 +7,8 @@ import { promisify } from "node:util";
 import { request as httpsRequest } from "node:https";
 import { Effect } from "effect";
 
-import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
-import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
+import { createRemoteProjectAgent } from "../dist/adapters/agent/_remote-project-agent.js";
+import { createHttpsProjectDispatcher } from "../dist/adapters/agent/_project-dispatch-https.js";
 import { makeRemoteKvEngine } from "../dist/db/engines/remote-kv.js";
 import { makeRemoteTenantReads } from "../dist/db/engines/remote-reads.js";
 

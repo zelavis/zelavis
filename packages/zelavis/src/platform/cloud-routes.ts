@@ -24,6 +24,7 @@ function answerFor(error: CloudCapacityError) {
     case "invalid-request": return { status: 400, headers: noStore, body };
     case "policy-missing":
     case "policy-conflict":
+    case "stale-epoch":
     case "not-connected": return { status: 409, headers: noStore, body };
     case "already-connected": return { status: 409, headers: noStore, body };
     case "has-nodes": return { status: 409, headers: noStore, body };

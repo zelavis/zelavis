@@ -107,7 +107,7 @@ test("the database waits for the server's greeting, not only an open port", () =
 
 test("a greeting probe tells a proxy that merely accepts from a server that speaks", async (t) => {
   const { createServer } = await import("node:net");
-  const { loopbackPortAccepts } = await import("../dist/adapters/_loopback-probe.js");
+  const { loopbackPortAccepts } = await import("../dist/adapters/network/_loopback-probe.js");
   const listen = (handler) => new Promise((resolve) => { const server = createServer(handler); server.listen(0, "127.0.0.1", () => resolve(server)); });
   const proxy = await listen((socket) => socket.end());
   const mysql = await listen((socket) => { socket.write("\x4a\x00\x00\x00\x0a"); socket.end(); });

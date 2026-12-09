@@ -103,7 +103,7 @@ test("an Agent host forgets a released shard's record once the retention has pas
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const { createRemoteShardHost } = await import("../dist/adapters/_remote-shard-host.js");
+  const { createRemoteShardHost } = await import("../dist/adapters/agent/_remote-shard-host.js");
   const directory = await mkdtemp(join(tmpdir(), "zv-prune-"));
   const store = createMemorySystemStore();
   const host = createRemoteShardHost({ dataDirectory: directory, store, trust: () => trust, agentId: "agent-b", nodeId: "node-b", sweepEveryMillis: 20, retainReleasedMillis: 150 });

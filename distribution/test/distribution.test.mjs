@@ -126,7 +126,7 @@ test("the Platform service reads installer-generated first-run configuration", a
   const unit = await readFile(new URL("runtime/zelavis.service", distribution), "utf8");
   assert.match(unit, /^EnvironmentFile=-\/etc\/zelavis\/zelavis\.env$/m);
   assert.match(unit, /--host 127\.0\.0\.1/u);
-  const host = await readFile(new URL("../../packages/zelavis/src/adapters/_install-host.ts", import.meta.url), "utf8");
+  const host = await readFile(new URL("../../packages/zelavis/src/adapters/installation/_install-host.ts", import.meta.url), "utf8");
   assert.match(host, /randomBytes\(32\)/u);
   assert.match(host, /First-run bootstrap token/u);
 });
@@ -134,7 +134,7 @@ test("the Platform service reads installer-generated first-run configuration", a
 test("release staging bounds file hashing and includes complete uninstall", async () => {
   const builder = await readFile(new URL("scripts/build-stage.mjs", distribution), "utf8");
   assert.match(builder, /sealNodeRuntimeArtifact\(options\.output\)/u);
-  const artifact = await readFile(new URL("../../packages/zelavis/src/adapters/_node-runtime-artifact.ts", import.meta.url), "utf8");
+  const artifact = await readFile(new URL("../../packages/zelavis/src/adapters/runtime/_node-runtime-artifact.ts", import.meta.url), "utf8");
   assert.match(artifact, /concurrency: 8/u);
   assert.doesNotMatch(artifact, /Promise\.all\(files\.map/u);
   for (const flag of ["--ignore-scripts", "--omit=dev", "--omit=optional"]) assert.ok(builder.includes(flag));

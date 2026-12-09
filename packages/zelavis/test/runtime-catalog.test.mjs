@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Effect } from "effect";
-import { createNodeRuntimeCatalog } from "../dist/adapters/_node-runtime-catalog.js";
-import { sealNodeRuntimeArtifact, verifyNodeRuntimeArtifact } from "../dist/adapters/_node-runtime-artifact.js";
+import { createNodeRuntimeCatalog } from "../dist/adapters/runtime/_node-runtime-catalog.js";
+import { sealNodeRuntimeArtifact, verifyNodeRuntimeArtifact } from "../dist/adapters/runtime/_node-runtime-artifact.js";
 
 // Integrity/selection fixture, not a executable release qualification. Real
 // process handovers and staged installed distributions have separate tests.
@@ -67,7 +67,7 @@ test("dependency-link changes and byte changes invalidate an engine lock", async
 
 test("the Project verifier exits with only execution paths and checks the next selection again", async () => {
   const directory = await mkdtemp(join(tmpdir(), "zelavis-engine-verifier-"));
-  const verifier = fileURLToPath(new URL("../dist/adapters/_node-project-engine-verifier.js", import.meta.url));
+  const verifier = fileURLToPath(new URL("../dist/adapters/runtime/_node-project-engine-verifier.js", import.meta.url));
   const exec = promisify(execFile);
   const verify = (...args) => exec(process.execPath, [verifier, directory, "false", ...args], { timeout: 30_000 });
   try {
@@ -141,7 +141,7 @@ test("a release declares the data format it writes, and one that declares none i
 test("a bound App starts on the engine that wrote its data across a layout change, and follows the Platform otherwise", async () => {
   const directory = await mkdtemp(join(tmpdir(), "zelavis-bound-engine-"));
   try {
-    const { chooseBoundEngine } = await import("../dist/adapters/_node-bound-engine.js");
+    const { chooseBoundEngine } = await import("../dist/adapters/runtime/_node-bound-engine.js");
     const { ZELAVIS_VERSION } = await import("../dist/version.js");
     const older = await release(directory, "1.0.0");
     await release(directory, ZELAVIS_VERSION);

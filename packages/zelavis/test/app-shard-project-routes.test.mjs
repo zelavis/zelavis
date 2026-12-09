@@ -10,9 +10,9 @@ import { promisify } from "node:util";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createFileMasterSecretProvider } from "../dist/adapters/_node-master-secret.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
-import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
+import { createFileMasterSecretProvider } from "../dist/adapters/storage/_node-master-secret.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
+import { createRemoteProjectAgent } from "../dist/adapters/agent/_remote-project-agent.js";
 import { mintAppShardCapability } from "../dist/platform/app-shard-capability.js";
 import { attachMasterSecretProvider, loadPlatformMasterSecret } from "../dist/platform/master-secret.js";
 

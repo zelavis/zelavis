@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createNodeHostOperationExecutor } from "../dist/adapters/_node-host-operation-executor.js";
+import { createNodeHostOperationExecutor } from "../dist/adapters/agent/_node-host-operation-executor.js";
 
 
 test("Node host operation executor verifies authority, manifest digest, arguments, and idempotency", async () => {

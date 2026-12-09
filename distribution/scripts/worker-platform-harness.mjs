@@ -11,7 +11,7 @@ import { join } from "node:path";
 const dist = "/workspace/packages/zelavis/dist";
 const { zelavis } = await import(`${dist}/index.js`);
 const { nodeAdapter } = await import(`${dist}/adapters/node.js`);
-const { generateAgentCertificate } = await import(`${dist}/adapters/_agent-certificate.js`);
+const { generateAgentCertificate } = await import(`${dist}/adapters/agent/_agent-certificate.js`);
 
 const NODE_ID = process.env.WORKER_NODE_ID ?? "worker-1";
 const OWNER = { id: "owner", type: "user", permissions: ["*"] };

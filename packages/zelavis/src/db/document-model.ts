@@ -812,6 +812,8 @@ export interface FindPageInput {
    * so a reader that stops partway through a page resumes exactly there.
    */
   readonly cursors?: boolean;
+  /** Optional pushed-down field paths to project from `document.data` inside the DB read layer. */
+  readonly select?: ReadonlyArray<string>;
 }
 
 export interface DocumentPage {
@@ -917,6 +919,15 @@ export interface DocumentsApi {
     readonly id: string;
     readonly select?: ReadonlyArray<string>;
   }) => Effect.Effect<Document | undefined>;
+  /**
+   * Read many documents of one collection by identifier in a single batched pass,
+   * deduplicating repeated IDs and optionally projecting `select` fields in-engine.
+   */
+  readonly findByIds: (input: {
+    readonly collection: string;
+    readonly ids: ReadonlyArray<string>;
+    readonly select?: ReadonlyArray<string>;
+  }) => Effect.Effect<ReadonlyArray<Document>>;
   /**
    * Every matching document, ordered and sliced as asked.
    *

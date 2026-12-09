@@ -27,6 +27,8 @@ export const CLOUD_AUDIT_NAMESPACE = "fabric.cloud-audit.v1";
 export const CLOUD_POLICY_NAMESPACE = "fabric.cloud-policy.v1";
 export const CLOUD_SCALING_NAMESPACE = "fabric.cloud-scaling.v1";
 const SCALING_KEY = "default";
+const ADOPT_CONVENIENCES_KEY = "adopt-conveniences";
+const PROMOTION_EPOCH_KEY = "promotion-epoch";
 const LAST_REQUEST_KEY = "last-request";
 const LAST_RELEASE_KEY = "last-release";
 /** A shortfall must hold this long before a machine is requested: sustained need, not a spike. */
@@ -50,7 +52,7 @@ export const CLOUD_PROVIDERS = ["hetzner", "webhook"] as const;
 export type CloudProviderId = (typeof CLOUD_PROVIDERS)[number];
 
 export type CloudCapacityCode =
-  | "policy-missing" | "policy-conflict" | "invalid-request" | "not-connected" | "already-connected" | "has-nodes" | "audit-unavailable" | "provider-failed";
+  | "policy-missing" | "policy-conflict" | "invalid-request" | "not-connected" | "already-connected" | "has-nodes" | "audit-unavailable" | "provider-failed" | "stale-epoch";
 
 export class CloudCapacityError extends Data.TaggedError("CloudCapacityError")<{
   readonly code: CloudCapacityCode;
@@ -131,17 +133,57 @@ export const DEFAULT_SCALING: CloudScalingSettings = { consent: false, maxMachin
 
 /** Why the last look at demand did or did not request a machine. */
 export type CloudScaleOutOutcome =
-  | "idle" | "no-provider" | "no-consent" | "waiting" | "booting" | "at-limit" | "cooling-down" | "requested" | "failed";
+  | "idle" | "no-provider" | "no-consent" | "no-matching-class" | "waiting" | "booting" | "at-limit" | "cooling-down" | "requested" | "failed";
 
 /** Why the last look at drained-and-fenced nodes did or did not release a cloud machine. */
 export type CloudScaleInOutcome =
   | "idle" | "no-provider" | "no-consent" | "waiting" | "no-owned-machine" | "cooling-down" | "released" | "failed";
 
+/** Classifies whether an active capacity shortfall can be resolved automatically or needs operator intervention. */
+export type CloudShortfallReason =
+  | "no-provider" | "no-consent" | "no-matching-class" | "at-policy-ceiling" | "provider-unavailable";
+
+export interface CloudShortfallStatus {
+  readonly unplaced: number;
+  readonly fixable: boolean;
+  readonly reason?: CloudShortfallReason;
+  readonly detail: string;
+  readonly since: number;
+  readonly observedAt: number;
+}
+
+/**
+ * Optional provider conveniences for adopted/existing servers. Stored and consented
+ * separately from automatic scale-out so operators can use firewall/DNS automation
+ * without authorizing Zelavis to spend money on new machines.
+ */
+export interface CloudAdoptConveniences {
+  readonly firewall: boolean;
+  readonly dns: boolean;
+  readonly updatedAt: number;
+  readonly updatedBy: string;
+}
+
+export const DEFAULT_ADOPT_CONVENIENCES: CloudAdoptConveniences = {
+  firewall: false,
+  dns: false,
+  updatedAt: 0,
+  updatedBy: "",
+};
+
 export interface CloudScalingStatus {
   readonly settings: CloudScalingSettings;
   readonly last?: { readonly outcome: CloudScaleOutOutcome; readonly at: number };
   readonly lastScaleIn?: { readonly outcome: CloudScaleInOutcome; readonly nodeId?: string; readonly at: number };
+  readonly shortfall?: CloudShortfallStatus;
 }
+
+const isAdoptConveniences = (value: unknown): value is CloudAdoptConveniences => {
+  if (value === null || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return typeof v.firewall === "boolean" && typeof v.dns === "boolean" &&
+    Number.isFinite(v.updatedAt) && typeof v.updatedBy === "string";
+};
 
 const isScaling = (value: unknown): value is CloudScalingSettings => {
   if (value === null || typeof value !== "object") return false;
@@ -258,6 +300,7 @@ export function createCloudCapacityController(options: CloudCapacityOptions) {
   });
 
   let shortfallSince: number | undefined;
+  let activeShortfall: CloudShortfallStatus | undefined;
   let lastLook: { outcome: CloudScaleOutOutcome; at: number } | undefined;
   const drainedSince = new Map<string, number>();
   let lastScaleIn: { outcome: CloudScaleInOutcome; nodeId?: string; at: number } | undefined;
@@ -268,6 +311,14 @@ export function createCloudCapacityController(options: CloudCapacityOptions) {
       : fail("provider-failed", "The stored scaling settings are malformed.")),
     Effect.mapError((error) => error instanceof CloudCapacityError ? error
       : new CloudCapacityError({ code: "provider-failed", message: "The scaling settings could not be read.", cause: error })),
+  );
+
+  const readAdoptConveniences = integration(() => store.get(CLOUD_SCALING_NAMESPACE, ADOPT_CONVENIENCES_KEY)).pipe(
+    Effect.flatMap((record) => record === undefined ? Effect.succeed(DEFAULT_ADOPT_CONVENIENCES)
+      : isAdoptConveniences(record.value) ? Effect.succeed(record.value as CloudAdoptConveniences)
+      : fail("provider-failed", "The stored adopt convenience settings are malformed.")),
+    Effect.mapError((error) => error instanceof CloudCapacityError ? error
+      : new CloudCapacityError({ code: "provider-failed", message: "The adopt convenience settings could not be read.", cause: error })),
   );
 
   const wrap = <A>(action: () => Promise<A> | A) =>
@@ -346,18 +397,99 @@ export function createCloudCapacityController(options: CloudCapacityOptions) {
         Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The connection could not be removed.", cause })),
       );
       // Consent belongs to the connection it was given for: a later connection starts without it.
-      yield* Effect.forEach([SCALING_KEY, LAST_REQUEST_KEY, LAST_RELEASE_KEY], (key) => integration(() => store.delete(CLOUD_SCALING_NAMESPACE, key)), { discard: true }).pipe(
+      yield* Effect.forEach([SCALING_KEY, ADOPT_CONVENIENCES_KEY, PROMOTION_EPOCH_KEY, LAST_REQUEST_KEY, LAST_RELEASE_KEY], (key) => integration(() => store.delete(CLOUD_SCALING_NAMESPACE, key)), { discard: true }).pipe(
         Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The scaling settings could not be removed.", cause })),
       );
       shortfallSince = undefined;
+      activeShortfall = undefined;
       drainedSince.clear();
     }),
+
+    /**
+     * Rotates the stored provider token when a standby control plane is promoted.
+     * Fenced by a strictly increasing `promotionEpoch`, proves the new token by
+     * listing before overwriting, seals it under the Platform master secret, and
+     * audits the rotation without recording either token.
+     */
+    rotateTokenOnPromotion: (input: { readonly newToken: string; readonly promotionEpoch: number; readonly principalId: string }) =>
+      Effect.gen(function* () {
+        if (!Number.isSafeInteger(input.promotionEpoch) || input.promotionEpoch < 1) {
+          return yield* fail("invalid-request", "promotionEpoch must be a positive safe integer.");
+        }
+        if (typeof input.newToken !== "string" || !TOKEN.test(input.newToken) || input.newToken.length > MAX_TOKEN_LENGTH) {
+          return yield* fail("invalid-request", "The replacement provider token has an unexpected shape.");
+        }
+        const record = yield* readRecord;
+        if (record === undefined) return yield* fail("not-connected", "No cloud provider is connected.");
+        if (record.provider === "webhook" && input.newToken.length < 32) {
+          return yield* fail("invalid-request", "A webhook signing secret needs 32 to 512 printable characters.");
+        }
+        const epochRecord = yield* integration(() => store.get(CLOUD_SCALING_NAMESPACE, PROMOTION_EPOCH_KEY)).pipe(
+          Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The promotion epoch could not be read.", cause })),
+        );
+        const currentEpoch = typeof epochRecord?.value === "number" && Number.isSafeInteger(epochRecord.value) ? epochRecord.value : 0;
+        if (input.promotionEpoch <= currentEpoch) {
+          return yield* fail("stale-epoch", `Promotion epoch ${input.promotionEpoch} is stale (current epoch is ${currentEpoch}).`);
+        }
+        const rotatedAt = now();
+        const nextHint = input.newToken.slice(-4);
+        yield* audit(input.principalId, "rotate-on-promotion", {
+          provider: record.provider,
+          promotionEpoch: String(input.promotionEpoch),
+          previousHint: record.tokenHint,
+          nextHint,
+        });
+        const engine = yield* providerOf({
+          provider: record.provider,
+          token: input.newToken,
+          ...(record.endpoint ? { endpoint: record.endpoint } : {}),
+        });
+        yield* wrap(() => engine.list());
+        const updated: ConnectionRecord = {
+          ...record,
+          tokenHint: nextHint,
+          sealed: encryptSecret(input.newToken, sealKey(options.masterSecret)),
+        };
+        yield* integration(() => store.set(CLOUD_CONNECTION_NAMESPACE, CONNECTION_KEY, asValue(updated))).pipe(
+          Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The rotated token could not be stored.", cause })),
+        );
+        yield* integration(() => store.set(CLOUD_SCALING_NAMESPACE, PROMOTION_EPOCH_KEY, asValue(input.promotionEpoch))).pipe(
+          Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The promotion epoch could not be stored.", cause })),
+        );
+        return { summary: summarize(updated), promotionEpoch: input.promotionEpoch, rotatedAt };
+      }),
+
+    adoptConveniences: (): Effect.Effect<CloudAdoptConveniences, CloudCapacityError> => readAdoptConveniences,
+
+    /** Enables or disables firewall/DNS adopt conveniences separately from paid scale-out consent. */
+    setAdoptConveniences: (input: { readonly firewall: boolean; readonly dns: boolean; readonly principalId: string }) =>
+      Effect.gen(function* () {
+        if (typeof input.firewall !== "boolean" || typeof input.dns !== "boolean") {
+          return yield* fail("invalid-request", "firewall and dns must be booleans.");
+        }
+        if ((yield* readRecord) === undefined) return yield* fail("not-connected", "No cloud provider is connected.");
+        yield* audit(input.principalId, "adopt-conveniences.set", {
+          firewall: String(input.firewall),
+          dns: String(input.dns),
+        });
+        const conveniences: CloudAdoptConveniences = {
+          firewall: input.firewall,
+          dns: input.dns,
+          updatedAt: now(),
+          updatedBy: input.principalId,
+        };
+        yield* integration(() => store.set(CLOUD_SCALING_NAMESPACE, ADOPT_CONVENIENCES_KEY, asValue(conveniences))).pipe(
+          Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The adopt convenience settings could not be stored.", cause })),
+        );
+        return conveniences;
+      }),
 
     scaling: (): Effect.Effect<CloudScalingStatus, CloudCapacityError> =>
       readScaling.pipe(Effect.map((settings) => ({
         settings,
         ...(lastLook ? { last: lastLook } : {}),
         ...(lastScaleIn ? { lastScaleIn } : {}),
+        ...(activeShortfall ? { shortfall: activeShortfall } : {}),
       }))),
 
     /** Records whether Zelavis may request machines by itself, and within which limits. */
@@ -396,37 +528,90 @@ export function createCloudCapacityController(options: CloudCapacityOptions) {
      * and never inside the cooldown. It does not fail: the outcome says what happened, and a
      * failure to ask is audited like any other use of the token.
      */
-    observeShortfall: (unplaced: number): Effect.Effect<CloudScaleOutOutcome> => Effect.gen(function* () {
+    observeShortfall: (unplaced: number, demand?: ZelavisCapacityProvisionInput["resources"]): Effect.Effect<CloudScaleOutOutcome> => Effect.gen(function* () {
       const at = now();
+      const setShortfall = (fixable: boolean, detail: string, reason?: CloudShortfallReason) => {
+        const since = activeShortfall?.since ?? shortfallSince ?? at;
+        activeShortfall = {
+          unplaced,
+          fixable,
+          ...(reason === undefined ? {} : { reason }),
+          detail,
+          since,
+          observedAt: at,
+        };
+      };
       const decide = Effect.gen(function* () {
-        if (unplaced <= 0) { shortfallSince = undefined; return "idle" as const; }
+        if (unplaced <= 0) {
+          shortfallSince = undefined;
+          activeShortfall = undefined;
+          return "idle" as const;
+        }
         // Demand cancels pending scale-in watches immediately.
         drainedSince.clear();
-        if ((yield* readRecord) === undefined) return "no-provider" as const;
+        if ((yield* readRecord) === undefined) {
+          setShortfall(false, "Connect a cloud provider or enroll a server manually to satisfy unplaced demand.", "no-provider");
+          return "no-provider" as const;
+        }
         const settings = yield* readScaling;
-        if (!settings.consent) return "no-consent" as const;
+        if (!settings.consent) {
+          setShortfall(false, "Automatic scale-out consent is disabled; enable scale-out or request capacity manually.", "no-consent");
+          return "no-consent" as const;
+        }
+        const { policy } = yield* readPolicy;
+        if (policy !== null && demand !== undefined) {
+          const fits = policy.machineClasses.some((candidate) =>
+            candidate.cpuCores >= (demand.cpuCores ?? 0) &&
+            candidate.memoryBytes >= (demand.memoryBytes ?? 0) &&
+            candidate.diskBytes >= (demand.diskBytes ?? 0));
+          if (!fits) {
+            setShortfall(false, "No approved machine class in the capacity policy can fit the requested workload resources.", "no-matching-class");
+            return "no-matching-class" as const;
+          }
+        }
         shortfallSince ??= at;
-        if (at - shortfallSince < SCALE_OUT_SUSTAIN_MS) return "waiting" as const;
+        if (at - shortfallSince < SCALE_OUT_SUSTAIN_MS) {
+          setShortfall(true, "Waiting for sustained demand window before requesting a new machine.");
+          return "waiting" as const;
+        }
         const { provider } = yield* connected;
         yield* audit("autoscaler", "nodes.list");
         const machines = yield* wrap(() => provider.list());
-        if (machines.some((machine) => machine.state === "provisioning")) return "booting" as const;
-        if (machines.length >= settings.maxMachines) return "at-limit" as const;
+        if (machines.some((machine) => machine.state === "provisioning")) {
+          setShortfall(true, "A newly requested machine is still booting and enrolling.");
+          return "booting" as const;
+        }
+        const ceiling = policy === null ? settings.maxMachines : Math.min(settings.maxMachines, policy.maxNodes);
+        if (machines.length >= ceiling) {
+          setShortfall(false, `Cloud capacity ceiling (${ceiling} machine${ceiling === 1 ? "" : "s"}) is reached; raise the policy/scaling cap or enroll hardware.`, "at-policy-ceiling");
+          return "at-limit" as const;
+        }
         const cooldownMs = settings.cooldownMinutes * 60_000;
         const last = yield* integration(() => store.get(CLOUD_SCALING_NAMESPACE, LAST_REQUEST_KEY)).pipe(
           Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The last request could not be read.", cause })),
         );
         const lastAt = typeof last?.value === "number" ? last.value : 0;
-        if (at - lastAt < cooldownMs) return "cooling-down" as const;
+        if (at - lastAt < cooldownMs) {
+          setShortfall(true, "Waiting for scale-out cooldown before requesting another machine.");
+          return "cooling-down" as const;
+        }
         // Written before asking: if the ask fails the cooldown still holds, so a refusing cloud is not hammered.
         yield* integration(() => store.set(CLOUD_SCALING_NAMESPACE, LAST_REQUEST_KEY, asValue(at))).pipe(
           Effect.mapError((cause) => new CloudCapacityError({ code: "provider-failed", message: "The request time could not be stored.", cause })),
         );
         yield* audit("autoscaler", "provision", { requestId: `auto-${Math.floor(at / cooldownMs)}`, shortfall: String(unplaced) });
-        yield* wrap(() => provider.provision({ requestId: `auto-${Math.floor(at / cooldownMs)}`, platformId: options.platformId }));
+        yield* wrap(() => provider.provision({
+          requestId: `auto-${Math.floor(at / cooldownMs)}`,
+          platformId: options.platformId,
+          ...(demand === undefined ? {} : { resources: demand }),
+        }));
+        setShortfall(true, "Requested a replacement machine to satisfy unplaced capacity.");
         return "requested" as const;
       });
-      const outcome = yield* decide.pipe(Effect.catch(() => Effect.succeed("failed" as const)));
+      const outcome = yield* decide.pipe(Effect.catch(() => {
+        setShortfall(false, "The cloud provider rejected or could not fulfill the scale-out request.", "provider-unavailable");
+        return Effect.succeed("failed" as const);
+      }));
       if (outcome !== "idle") lastLook = { outcome, at };
       return outcome;
     }),
@@ -515,6 +700,45 @@ export function createCloudCapacityController(options: CloudCapacityOptions) {
       const { provider } = yield* connected;
       yield* audit(input.principalId, "release", { nodeId: input.nodeId });
       yield* wrap(() => provider.release(input.nodeId));
+    }),
+
+    /**
+     * Replaces a machine whose single-use enrollment token expired before first boot.
+     * Cloud `user_data` is immutable after creation, so this refuses already-enrolled
+     * nodes, releases the orphaned machine, and provisions a fresh machine under a
+     * new deterministic `replacementRequestId`.
+     */
+    replaceExpiredEnrollment: (input: {
+      readonly expiredNodeId: string;
+      readonly replacementRequestId: string;
+      readonly region?: string;
+      readonly resources?: ZelavisCapacityProvisionInput["resources"];
+      readonly principalId: string;
+    }) => Effect.gen(function* () {
+      if (typeof input.expiredNodeId !== "string" || !NODE_ID.test(input.expiredNodeId)) {
+        return yield* fail("invalid-request", "The expired node id has characters that are not allowed.");
+      }
+      if (typeof input.replacementRequestId !== "string" || !REQUEST_ID.test(input.replacementRequestId)) {
+        return yield* fail("invalid-request", "The replacement request id has characters that are not allowed.");
+      }
+      const { provider } = yield* connected;
+      const existing = yield* wrap(() => provider.get(input.expiredNodeId));
+      if (existing?.state === "ready") {
+        return yield* fail("invalid-request", `Node "${input.expiredNodeId}" is already enrolled and ready; drain and fence it instead of replacing.`);
+      }
+      yield* audit(input.principalId, "replace-expired-enrollment", {
+        expiredNodeId: input.expiredNodeId,
+        replacementRequestId: input.replacementRequestId,
+      });
+      if (existing !== undefined) {
+        yield* wrap(() => provider.release(input.expiredNodeId));
+      }
+      return yield* wrap(() => provider.provision({
+        requestId: input.replacementRequestId,
+        platformId: options.platformId,
+        ...(input.region === undefined ? {} : { region: input.region }),
+        ...(input.resources === undefined ? {} : { resources: input.resources }),
+      }));
     }),
   };
 }

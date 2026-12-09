@@ -1,5 +1,6 @@
 import { Cause, Effect } from "effect";
 import { createS3CompatibleFileStorage } from "../storage/s3.js";
+import { createZelavisMediaProcessor } from "./media-processing.js";
 import { checkUserPath, RESERVED_PREFIX, storageControls } from "./storage-uploads.js";
 import { present, integration, integrationValue, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 /**
@@ -210,6 +211,15 @@ export function resolveStorageEndpointGroup(
   }
 
   const controls = storageControls(storage);
+  const mediaProcessor = createZelavisMediaProcessor({
+    storage,
+    ...(options.media?.malwareScanner ? { scanner: options.media.malwareScanner } : {}),
+    ...(options.media?.cdn ? { cdn: options.media.cdn } : {}),
+    ...(options.media?.transformDriver ? { driver: options.media.transformDriver } : {}),
+    ...(options.media?.maxSourceBytes !== undefined ? { maxSourceBytes: options.media.maxSourceBytes } : {}),
+    ...(options.media?.maxDerivativeBytes !== undefined ? { maxDerivativeBytes: options.media.maxDerivativeBytes } : {}),
+    ...(options.media?.defaultCompress !== undefined ? { defaultCompress: options.media.defaultCompress } : {}),
+  });
   const run = <A>(effect: Effect.Effect<A, unknown>) => effect.pipe(
     Effect.map((body) => ({ status: 200, body })),
     Effect.catchCause((cause) => Effect.succeed(zelavisErrorResponse(unwrapFailure(Cause.squash(cause)), 400))),
@@ -432,13 +442,29 @@ export function resolveStorageEndpointGroup(
                           const path = params.path ?? "";
               checkUserPath(path);
               const body = yield* integration(() => readRequestBytes(request));
+              const contentType =
+                requestHeaders?.get("content-type") ?? undefined;
+              if (options.media?.malwareScanner) {
+                const scan = yield* integration(() =>
+                  mediaProcessor.scanBytes({ path, contentType, bytes: body }),
+                );
+                if (scan.verdict !== "clean") {
+                  return {
+                    status: 422,
+                    body: {
+                      error: scan.verdict === "infected"
+                        ? `Upload rejected by malware scanner "${scan.scanner}"${scan.signature ? ` (${scan.signature})` : ""}.`
+                        : `Malware scanner "${scan.scanner}" could not verify upload.`,
+                      code: scan.verdict === "infected" ? "malware_detected" : "scan_error",
+                    },
+                  };
+                }
+              }
               const checksum = yield* integration(() => computeSha256Hex(body));
               const metadata = createStorageMetadata(
                 readStorageMetadataHeaders(requestHeaders),
                 checksum,
               );
-              const contentType =
-                requestHeaders?.get("content-type") ?? undefined;
               const cacheControl =
                 requestHeaders?.get("cache-control") ?? undefined;
               const contentDisposition =
@@ -507,6 +533,7 @@ export function resolveStorageEndpointGroup(
               if (!deleted) {
                 throw new ZelavisValidationError("Storage file not found.");
               }
+              yield* integration(() => mediaProcessor.cleanupDerivatives(path)).pipe(Effect.ignore);
 
               return {
                 status: 200,

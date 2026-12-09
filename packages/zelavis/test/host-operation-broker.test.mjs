@@ -14,8 +14,8 @@ import {
   ZelavisHostOperationForbiddenError,
   ZelavisHostOperationNotFoundError,
 } from "../dist/index.js";
-import { readOrCreatePlatformAuthorityKey } from "../dist/adapters/_platform-authority-key.js";
-import { createAgentProcessClient } from "../dist/adapters/_agent-ipc.js";
+import { readOrCreatePlatformAuthorityKey } from "../dist/adapters/agent/_platform-authority-key.js";
+import { createAgentProcessClient } from "../dist/adapters/agent/_agent-ipc.js";
 import { runAgentCommand } from "../dist/cli/agent.js";
 import { runCli } from "../dist/cli/commands.js";
 import { createZelavisClient, ZelavisClientHttpError } from "../dist/sdk/fetch.js";

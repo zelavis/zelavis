@@ -15,10 +15,10 @@ import { GLOBAL_TENANT } from "./topology.js";
 
 export const TENANT_READ_OPS = [
   "documents.count", "documents.modalities", "documents.listCollections", "documents.collectionExists",
-  "documents.findById", "documents.findMany", "documents.findPage", "documents.searchStatistics",
+  "documents.findById", "documents.findByIds", "documents.findMany", "documents.findPage", "documents.searchStatistics",
   "documents.withRelated", "documents.traverse", "documents.summarize", "documents.covariance",
   "documents.histogram", "documents.summarizeBy",
-  "shared.listCollections", "shared.collectionExists", "shared.findById", "shared.findMany", "shared.findPage",
+  "shared.listCollections", "shared.collectionExists", "shared.findById", "shared.findByIds", "shared.findMany", "shared.findPage",
   "events.read", "aggregates.list", "aggregates.get", "outbox.read",
 ] as const;
 export type TenantReadOp = (typeof TENANT_READ_OPS)[number];
@@ -38,7 +38,7 @@ export interface RemoteTenantReads {
   readonly run: (request: Omit<TenantReadRequest, "protocol">) => Effect.Effect<unknown, unknown>;
 }
 export interface TenantReads {
-  readonly documents: Pick<DocumentsApi, "count" | "modalities" | "listCollections" | "collectionExists" | "findById" |
+  readonly documents: Pick<DocumentsApi, "count" | "modalities" | "listCollections" | "collectionExists" | "findById" | "findByIds" |
     "findMany" | "findPage" | "searchStatistics" | "withRelated" | "traverse" | "summarize" | "covariance" | "histogram" |
     "summarizeBy">;
   readonly shared: SharedDocumentsApi;

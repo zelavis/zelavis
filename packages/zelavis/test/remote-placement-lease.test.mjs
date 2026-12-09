@@ -8,7 +8,7 @@ import {
   createRemotePlacementLeaseStore,
   signRemotePlacementGrant,
 } from "../dist/index.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 
 test("remote Agent persists lease high-water and fences before a newer epoch", async () => {
   const directory = await mkdtemp(join(tmpdir(), "zelavis-remote-lease-"));

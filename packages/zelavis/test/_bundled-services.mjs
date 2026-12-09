@@ -1,4 +1,4 @@
-import { loadBundledServiceCatalog } from "../dist/adapters/_local-runtime.js";
+import { loadBundledServiceCatalog } from "../dist/adapters/services/local-services.js";
 
 /**
  * The bundled Marketplace and Auth packages, selected the way the host

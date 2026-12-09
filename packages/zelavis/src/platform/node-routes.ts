@@ -27,12 +27,47 @@ export const AGENT_TRUST_NAMESPACE = "fabric.agent-trust.v1";
 const TRUST_KEY = "platform";
 export const ENROLLMENT_ENDPOINT_NAMESPACE = "fabric.enrollment-endpoint.v1";
 const ENDPOINT_KEY = "platform";
+export const WORKER_UPDATE_POLICY_NAMESPACE = "fabric.worker-update-policy.v1";
+const UPDATE_POLICY_KEY = "platform";
 const PLACEMENT_NAMESPACE = "fabric.project-ownership.v1";
 const SHARD_LEDGER_NAMESPACE = "fabric.app-data-placement.v1";
 /** Attempts, not successes: a resource bound, since the tokens are unguessable. */
 const ENROLL_ATTEMPTS_PER_WINDOW = 120;
 const ENROLL_WINDOW_MS = 60_000;
 const MAX_TTL_MINUTES = 24 * 60;
+const MAX_CONCURRENT_WORKER_UPDATES = 16;
+
+export type ZelavisWorkerUpdatePolicyMode = "manual" | "auto";
+export type ZelavisWorkerUpdateChannel = "patch" | "minor";
+
+export interface ZelavisWorkerUpdateWindow {
+  readonly startHourUtc: number;
+  readonly endHourUtc: number;
+}
+
+export interface ZelavisWorkerUpdatePolicy {
+  readonly mode: ZelavisWorkerUpdatePolicyMode;
+  readonly channel: ZelavisWorkerUpdateChannel;
+  readonly drainBeforeUpdate: boolean;
+  readonly maxConcurrent: number;
+  readonly window?: ZelavisWorkerUpdateWindow;
+  readonly updatedAt?: string;
+}
+
+export interface ZelavisWorkerUpdatePolicyInput {
+  readonly mode?: ZelavisWorkerUpdatePolicyMode;
+  readonly channel?: ZelavisWorkerUpdateChannel;
+  readonly drainBeforeUpdate?: boolean;
+  readonly maxConcurrent?: number;
+  readonly window?: ZelavisWorkerUpdateWindow | null;
+}
+
+export const DEFAULT_WORKER_UPDATE_POLICY: ZelavisWorkerUpdatePolicy = {
+  mode: "manual",
+  channel: "patch",
+  drainBeforeUpdate: true,
+  maxConcurrent: 1,
+};
 
 /** The Platform's public keys, which a machine needs to verify what the Platform signs. */
 export const publishAgentTrust = (store: ZelavisSystemStore, trust: ZelavisHostOperationTrustStore) =>
@@ -87,6 +122,86 @@ function createAttemptLimiter(options: { readonly limit: number; readonly window
 
 const isObject = (value: unknown): value is { readonly [key: string]: unknown } =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+
+const isHourUtc = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 23;
+
+export function parseWorkerUpdatePolicyInput(
+  raw: unknown,
+  nowMs: number,
+): { readonly ok: true; readonly policy: ZelavisWorkerUpdatePolicy } | { readonly ok: false; readonly error: string } {
+  if (!isObject(raw)) return { ok: false, error: "A worker update policy object is required." };
+  const mode = raw.mode ?? DEFAULT_WORKER_UPDATE_POLICY.mode;
+  if (mode !== "manual" && mode !== "auto") {
+    return { ok: false, error: 'mode must be "manual" or "auto".' };
+  }
+  const channel = raw.channel ?? DEFAULT_WORKER_UPDATE_POLICY.channel;
+  if (channel !== "patch" && channel !== "minor") {
+    return { ok: false, error: 'channel must be "patch" or "minor".' };
+  }
+  const drainBeforeUpdate = raw.drainBeforeUpdate ?? DEFAULT_WORKER_UPDATE_POLICY.drainBeforeUpdate;
+  if (typeof drainBeforeUpdate !== "boolean") {
+    return { ok: false, error: "drainBeforeUpdate must be a boolean." };
+  }
+  const maxConcurrent = raw.maxConcurrent ?? DEFAULT_WORKER_UPDATE_POLICY.maxConcurrent;
+  if (
+    typeof maxConcurrent !== "number" ||
+    !Number.isInteger(maxConcurrent) ||
+    maxConcurrent < 1 ||
+    maxConcurrent > MAX_CONCURRENT_WORKER_UPDATES
+  ) {
+    return { ok: false, error: `maxConcurrent must be a whole number from 1 to ${MAX_CONCURRENT_WORKER_UPDATES}.` };
+  }
+  let window: ZelavisWorkerUpdateWindow | undefined;
+  if (raw.window !== undefined && raw.window !== null) {
+    if (!isObject(raw.window) || !isHourUtc(raw.window.startHourUtc) || !isHourUtc(raw.window.endHourUtc)) {
+      return { ok: false, error: "window.startHourUtc and window.endHourUtc must be integers from 0 to 23." };
+    }
+    window = { startHourUtc: raw.window.startHourUtc, endHourUtc: raw.window.endHourUtc };
+  }
+  return {
+    ok: true,
+    policy: {
+      mode,
+      channel,
+      drainBeforeUpdate,
+      maxConcurrent,
+      ...(window ? { window } : {}),
+      updatedAt: new Date(nowMs).toISOString(),
+    },
+  };
+}
+
+const readWorkerUpdatePolicy = (store: ZelavisSystemStore) =>
+  integration(() => store.get(WORKER_UPDATE_POLICY_NAMESPACE, UPDATE_POLICY_KEY)).pipe(
+    Effect.map((record): ZelavisWorkerUpdatePolicy => {
+      const value: unknown = record?.value;
+      if (!isObject(value)) return DEFAULT_WORKER_UPDATE_POLICY;
+      const mode = value.mode === "auto" ? "auto" : "manual";
+      const channel = value.channel === "minor" ? "minor" : "patch";
+      const drainBeforeUpdate = typeof value.drainBeforeUpdate === "boolean" ? value.drainBeforeUpdate : true;
+      const maxConcurrent =
+        typeof value.maxConcurrent === "number" &&
+        Number.isInteger(value.maxConcurrent) &&
+        value.maxConcurrent >= 1 &&
+        value.maxConcurrent <= MAX_CONCURRENT_WORKER_UPDATES
+          ? value.maxConcurrent
+          : 1;
+      const window =
+        isObject(value.window) && isHourUtc(value.window.startHourUtc) && isHourUtc(value.window.endHourUtc)
+          ? { startHourUtc: value.window.startHourUtc, endHourUtc: value.window.endHourUtc }
+          : undefined;
+      const updatedAt = typeof value.updatedAt === "string" ? value.updatedAt : undefined;
+      return {
+        mode,
+        channel,
+        drainBeforeUpdate,
+        maxConcurrent,
+        ...(window ? { window } : {}),
+        ...(updatedAt ? { updatedAt } : {}),
+      };
+    }),
+  );
 
 const noStore = { "cache-control": "no-store" } as const;
 const bad = (message: string) => ({ status: 400, body: { error: message } });
@@ -225,6 +340,34 @@ export function createNodeRoutes(options: {
         if (!store) return unavailable;
         const entries = yield* listEnrollmentAudit(store, 100);
         return { headers: noStore, body: { entries } };
+      })),
+    },
+    {
+      id: "runtime.nodes.update-policy.get", method: "GET", path: "/nodes/update-policy",
+      access: { permissions: ["server.nodes.manage"], scope: system },
+      spec: { operationId: "getNodeWorkerUpdatePolicy", summary: "Read the fleet worker update policy", tags: ["nodes"],
+        responses: { 200: { description: "Current worker update policy" } } },
+      handler: () => present(Effect.gen(function* () {
+        if (!store) return unavailable;
+        const policy = yield* readWorkerUpdatePolicy(store);
+        return { headers: noStore, body: { policy } };
+      })),
+    },
+    {
+      id: "runtime.nodes.update-policy.set", method: "PUT", path: "/nodes/update-policy",
+      access: { permissions: ["server.nodes.manage"], scope: system },
+      spec: { operationId: "setNodeWorkerUpdatePolicy", summary: "Configure the fleet worker update policy", tags: ["nodes"],
+        responses: { 200: { description: "Updated worker update policy" }, 400: { description: "Invalid policy" } } },
+      handler: ({ body }) => present(Effect.gen(function* () {
+        if (!store) return unavailable;
+        const parsed = parseWorkerUpdatePolicyInput(body, now());
+        if (!parsed.ok) return bad(parsed.error);
+        yield* integration(() => store.set(
+          WORKER_UPDATE_POLICY_NAMESPACE,
+          UPDATE_POLICY_KEY,
+          parsed.policy as unknown as ZelavisSystemStoreValue,
+        ));
+        return { headers: noStore, body: { policy: parsed.policy } };
       })),
     },
     {

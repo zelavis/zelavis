@@ -6,10 +6,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { createNodeHostOperationExecutor } from "../dist/adapters/_node-host-operation-executor.js";
+import { createNodeHostOperationExecutor } from "../dist/adapters/agent/_node-host-operation-executor.js";
 import { validateHostOperationManifest } from "../dist/core/deployment/index.js";
-import { createAgentProcessClient } from "../dist/adapters/_agent-ipc.js";
-import { readOrCreatePlatformAuthorityKey } from "../dist/adapters/_platform-authority-key.js";
+import { createAgentProcessClient } from "../dist/adapters/agent/_agent-ipc.js";
+import { readOrCreatePlatformAuthorityKey } from "../dist/adapters/agent/_platform-authority-key.js";
 import { runAgentCommand } from "../dist/cli/agent.js";
 import { createHostOperationBroker, createMemorySystemStore } from "../dist/index.js";
 

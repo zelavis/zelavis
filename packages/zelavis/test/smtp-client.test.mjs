@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Effect, Exit } from "effect";
 
-import { buildMimeMessage, sendSmtp, smtpTransport } from "../dist/adapters/_node-smtp.js";
+import { buildMimeMessage, sendSmtp, smtpTransport } from "../dist/adapters/network/_node-smtp.js";
 import { createTestCertificate, decodeWords, parseMessage, startSmtpServer } from "./_smtp-server.mjs";
 
 const message = (overrides = {}) => ({

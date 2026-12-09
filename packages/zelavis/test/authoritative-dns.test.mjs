@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createAuthoritativeDnsTxtResolver } from "../dist/adapters/_node-authoritative-dns.js";
+import { createAuthoritativeDnsTxtResolver } from "../dist/adapters/network/_node-authoritative-dns.js";
 import { startDnsAuthority } from "./_dns-authority.mjs";
 
 const challenge = "_zelavis-challenge.shop.example.com";

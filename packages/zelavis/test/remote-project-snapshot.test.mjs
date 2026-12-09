@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { packRemoteProjectSnapshot } from "../dist/adapters/_remote-project-snapshot.js";
+import { packRemoteProjectSnapshot } from "../dist/adapters/agent/_remote-project-snapshot.js";
 
 async function preparedProject(t) {
   const projects = await mkdtemp(join(tmpdir(), "zv-snapshot-"));

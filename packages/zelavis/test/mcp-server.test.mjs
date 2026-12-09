@@ -17,7 +17,7 @@ import {
 import { defineDatabaseService } from "../dist/db/index.js";
 import { openNodeDatabase } from "../dist/db/node-host.js";
 import { createMemorySystemStore, zelavis as boot } from "../dist/index.js";
-import { createLocalFileStorage } from "../dist/adapters/_shared.js";
+import { createLocalFileStorage } from "../dist/adapters/storage/local-storage.js";
 import { resolveStorageEndpointGroup } from "../dist/platform/storage.js";
 import { createZelavisClient, workloadContractSource, zelavis } from "../dist/sdk/fetch.js";
 import { loadPluginPackage } from "../dist/service.js";

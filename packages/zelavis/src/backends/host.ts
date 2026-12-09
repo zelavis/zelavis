@@ -3,7 +3,7 @@
  *
  * Backend identity, capability and policy stay runtime-neutral; the concrete
  * filesystem and command access belongs to a runtime adapter
- * (`src/adapters/_node-backend-host.ts` for Node) that supplies these. A probe
+ * (`src/adapters/runtime/_node-backend-host.ts` for Node) that supplies these. A probe
  * reports what it observed and never installs, configures or elevates.
  */
 export interface ZelavisBackendHostProbes {

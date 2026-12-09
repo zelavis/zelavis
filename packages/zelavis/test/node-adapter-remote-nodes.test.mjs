@@ -11,7 +11,7 @@ import { Effect } from "effect";
 
 import { nodeAdapter } from "../dist/adapters/node.js";
 import { createNodeEnrollmentAuthority } from "../dist/platform/node-enrollment.js";
-import { createNodeInstallHost } from "../dist/adapters/_install-host.js";
+import { createNodeInstallHost } from "../dist/adapters/installation/_install-host.js";
 
 const run = promisify(execFile);
 let certPem;
@@ -136,7 +136,7 @@ test("an enrolled node becomes ready only when a real Agent answers as that node
     notAfter: new Date(now + 60_000).toISOString(),
   }] };
 
-  const { createRemoteProjectAgent } = await import("../dist/adapters/_remote-project-agent.js");
+  const { createRemoteProjectAgent } = await import("../dist/adapters/agent/_remote-project-agent.js");
   const agent = await createRemoteProjectAgent({
     dataDirectory: join(root, "agent"), host: "localhost", port: 0,
     keyPem, certPem: liveCertPem, trust: () => trust, agentId: "agent-late", nodeId: "late",

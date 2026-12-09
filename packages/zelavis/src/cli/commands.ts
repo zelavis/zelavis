@@ -13,6 +13,10 @@ import { runPluginsCommand } from "./plugins.js";
 import { runMarketplaceCommand } from "./marketplace.js";
 import { runUpdateCommand } from "./update.js";
 import { runDebugCommand } from "./debug.js";
+import { runMetricsCommand } from "./metrics.js";
+import { runUsageCommand } from "./usage.js";
+import { runPlanningCommand } from "./planning.js";
+import { runCollaborationCommand } from "./collaboration.js";
 import { runLogsCommand } from "./logs.js";
 import { runTerminalCommand } from "./terminal.js";
 import { runProjectsCommand } from "./projects.js";
@@ -677,6 +681,22 @@ const runCliProgram = Effect.fn("CLI.dispatch")(function* (
     }
     if (args[0] === "debug") {
       (yield* integration(() => runDebugCommand(args.slice(1))));
+      return;
+    }
+    if (args[0] === "metrics") {
+      (yield* integration(() => runMetricsCommand(args.slice(1))));
+      return;
+    }
+    if (args[0] === "usage") {
+      (yield* integration(() => runUsageCommand(args.slice(1))));
+      return;
+    }
+    if (args[0] === "planning") {
+      (yield* integration(() => runPlanningCommand(args.slice(1))));
+      return;
+    }
+    if (args[0] === "collaboration") {
+      (yield* integration(() => runCollaborationCommand(args.slice(1))));
       return;
     }
     if (args[0] === "logs") {

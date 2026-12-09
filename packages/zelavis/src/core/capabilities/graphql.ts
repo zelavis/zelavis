@@ -1,6 +1,10 @@
 import * as Effect from "effect/Effect";
 import { evaluate, integration, present, unwrapFailure, type IntegrationFailure } from "../runtime/effect-boundary.js";
-import { normalizeLensSelectFields, type ZelavisLensProjection } from "./lens-kernel.js";
+import {
+  createLensRelationBatchLoader,
+  normalizeLensSelectFields,
+  type ZelavisLensProjection,
+} from "./lens-kernel.js";
 import { isCapabilityVisibleInLens, type ZelavisInterfaceLens } from "./registry.js";
 import type {
   ZelavisCapabilityDescriptor,
@@ -27,6 +31,19 @@ export const MAX_GRAPHQL_DEPTH = 12;
 export const MAX_GRAPHQL_SELECTIONS = 256;
 export const MAX_GRAPHQL_ALIASES = 64;
 export const MAX_GRAPHQL_RELATION_DEPTH = 4;
+export const DEFAULT_MAX_GRAPHQL_COMPLEXITY = 1_000;
+
+export interface GraphQLQueryLimits {
+  readonly maxDepth?: number;
+  readonly maxComplexity?: number;
+}
+
+export interface GraphQLComplexityReport {
+  readonly depth: number;
+  readonly complexity: number;
+  readonly maxDepth: number;
+  readonly maxComplexity: number;
+}
 
 export interface GraphQLEdgeFieldInfo {
   readonly fieldName: string;
@@ -39,10 +56,20 @@ export interface GraphQLCollectionTypeInfo {
   readonly collection: string;
   readonly recordTypeName: string;
   readonly documentTypeName: string;
+  readonly edgeTypeName: string;
   readonly pageTypeName: string;
+  readonly changeEventTypeName: string;
   readonly inputTypeName: string;
   readonly patchInputTypeName: string;
   readonly edges: readonly GraphQLEdgeFieldInfo[];
+}
+
+export interface GraphQLSubscriptionFieldInfo {
+  readonly fieldName: string;
+  readonly collection: string;
+  readonly changeEventTypeName: string;
+  readonly documentTypeName: string;
+  readonly readCapability: ZelavisCapabilityDescriptor;
 }
 
 export interface GraphQLArgInfo {
@@ -108,6 +135,7 @@ export interface ZelavisGraphQLProjection {
   readonly sdl: string;
   readonly queryFields: ReadonlyMap<string, GraphQLRootFieldInfo>;
   readonly mutationFields: ReadonlyMap<string, GraphQLRootFieldInfo>;
+  readonly subscriptionFields: ReadonlyMap<string, GraphQLSubscriptionFieldInfo>;
   readonly collectionTypesByCollection: ReadonlyMap<string, GraphQLCollectionTypeInfo>;
   readonly collectionTypesByDocType: ReadonlyMap<string, GraphQLCollectionTypeInfo>;
   readonly introspectionTypes: ReadonlyMap<string, GraphQLIntrospectionType>;
@@ -129,6 +157,8 @@ export interface ExecuteGraphQLOptions {
   readonly query: string;
   readonly variables?: Readonly<Record<string, unknown>>;
   readonly operationName?: string;
+  /** Optional query depth and cost complexity bounds (defaults: depth 12, complexity 1000). */
+  readonly limits?: GraphQLQueryLimits;
   readonly invokeCapability: (
     capability: ZelavisCapabilityDescriptor,
     args: Record<string, unknown>,
@@ -350,9 +380,11 @@ export function projectGraphToGraphQL(graph: ZelavisCapabilityGraph): ZelavisGra
   const usedTypeNames = new Set<string>([
     "Query",
     "Mutation",
+    "Subscription",
     "JSON",
     "FileReference",
     "DeleteReceipt",
+    "PageInfo",
   ]);
 
   // First pass: assign deterministic GraphQL type names for each visible collection.
@@ -363,7 +395,9 @@ export function projectGraphToGraphQL(graph: ZelavisCapabilityGraph): ZelavisGra
       pascal: string;
       recordTypeName: string;
       documentTypeName: string;
+      edgeTypeName: string;
       pageTypeName: string;
+      changeEventTypeName: string;
       inputTypeName: string;
       patchInputTypeName: string;
     }
@@ -376,12 +410,16 @@ export function projectGraphToGraphQL(graph: ZelavisCapabilityGraph): ZelavisGra
     }
     const recordTypeName = `${pascal}Record`;
     const documentTypeName = `${pascal}Document`;
+    const edgeTypeName = `${pascal}Edge`;
     const pageTypeName = `${pascal}Page`;
+    const changeEventTypeName = `${pascal}ChangeEvent`;
     const inputTypeName = `${pascal}Input`;
     const patchInputTypeName = `${pascal}PatchInput`;
     usedTypeNames.add(recordTypeName);
     usedTypeNames.add(documentTypeName);
+    usedTypeNames.add(edgeTypeName);
     usedTypeNames.add(pageTypeName);
+    usedTypeNames.add(changeEventTypeName);
     usedTypeNames.add(inputTypeName);
     usedTypeNames.add(patchInputTypeName);
     baseInfoByCollection.set(resource.name, {
@@ -389,7 +427,9 @@ export function projectGraphToGraphQL(graph: ZelavisCapabilityGraph): ZelavisGra
       pascal,
       recordTypeName,
       documentTypeName,
+      edgeTypeName,
       pageTypeName,
+      changeEventTypeName,
       inputTypeName,
       patchInputTypeName,
     });
@@ -414,7 +454,9 @@ export function projectGraphToGraphQL(graph: ZelavisCapabilityGraph): ZelavisGra
       collection: colName,
       recordTypeName: base.recordTypeName,
       documentTypeName: base.documentTypeName,
+      edgeTypeName: base.edgeTypeName,
       pageTypeName: base.pageTypeName,
+      changeEventTypeName: base.changeEventTypeName,
       inputTypeName: base.inputTypeName,
       patchInputTypeName: base.patchInputTypeName,
       edges,
@@ -548,6 +590,12 @@ export function projectGraphToGraphQL(graph: ZelavisCapabilityGraph): ZelavisGra
     `  id: ID!`,
     `}`,
     ``,
+    `type PageInfo {`,
+    `  hasNextPage: Boolean!`,
+    `  startCursor: String`,
+    `  endCursor: String`,
+    `}`,
+    ``,
   ];
 
   const introspectionTypes = new Map<string, GraphQLIntrospectionType>();
@@ -576,6 +624,16 @@ export function projectGraphToGraphQL(graph: ZelavisCapabilityGraph): ZelavisGra
     fields: [
       { name: "deleted", args: [], type: parseTypeRef("Boolean!"), isDeprecated: false, deprecationReason: null },
       { name: "id", args: [], type: parseTypeRef("ID!"), isDeprecated: false, deprecationReason: null },
+    ],
+  });
+  introspectionTypes.set("PageInfo", {
+    kind: "OBJECT",
+    name: "PageInfo",
+    interfaces: [],
+    fields: [
+      { name: "hasNextPage", args: [], type: parseTypeRef("Boolean!"), isDeprecated: false, deprecationReason: null },
+      { name: "startCursor", args: [], type: parseTypeRef("String"), isDeprecated: false, deprecationReason: null },
+      { name: "endCursor", args: [], type: parseTypeRef("String"), isDeprecated: false, deprecationReason: null },
     ],
   });
 
@@ -690,18 +748,62 @@ export function projectGraphToGraphQL(graph: ZelavisCapabilityGraph): ZelavisGra
     }
     sdlLines.push(`}`, ``);
 
+    sdlLines.push(`type ${info.edgeTypeName} {`);
+    sdlLines.push(`  cursor: String!`);
+    sdlLines.push(`  node: ${info.documentTypeName}!`);
+    sdlLines.push(`}`, ``);
+
     sdlLines.push(`type ${info.pageTypeName} {`);
     sdlLines.push(`  documents: [${info.documentTypeName}!]!`);
+    sdlLines.push(`  edges: [${info.edgeTypeName}!]!`);
+    sdlLines.push(`  pageInfo: PageInfo!`);
+    sdlLines.push(`}`, ``);
+
+    sdlLines.push(`type ${info.changeEventTypeName} {`);
+    sdlLines.push(`  eventId: ID!`);
+    sdlLines.push(`  cursor: String!`);
+    sdlLines.push(`  type: String!`);
+    sdlLines.push(`  collection: String!`);
+    sdlLines.push(`  documentId: ID`);
+    sdlLines.push(`  revision: Int!`);
+    sdlLines.push(`  timestamp: String!`);
+    sdlLines.push(`  document: ${info.documentTypeName}`);
     sdlLines.push(`}`, ``);
 
     introspectionTypes.set(info.recordTypeName, { kind: "OBJECT", name: info.recordTypeName, description: resource.description, interfaces: [], fields: recordFields });
     introspectionTypes.set(info.documentTypeName, { kind: "OBJECT", name: info.documentTypeName, interfaces: [], fields: docFields });
+    introspectionTypes.set(info.edgeTypeName, {
+      kind: "OBJECT",
+      name: info.edgeTypeName,
+      interfaces: [],
+      fields: [
+        { name: "cursor", args: [], type: parseTypeRef("String!"), isDeprecated: false, deprecationReason: null },
+        { name: "node", args: [], type: parseTypeRef(`${info.documentTypeName}!`), isDeprecated: false, deprecationReason: null },
+      ],
+    });
     introspectionTypes.set(info.pageTypeName, {
       kind: "OBJECT",
       name: info.pageTypeName,
       interfaces: [],
       fields: [
         { name: "documents", args: [], type: parseTypeRef(`[${info.documentTypeName}!]!`), isDeprecated: false, deprecationReason: null },
+        { name: "edges", args: [], type: parseTypeRef(`[${info.edgeTypeName}!]!`), isDeprecated: false, deprecationReason: null },
+        { name: "pageInfo", args: [], type: parseTypeRef("PageInfo!"), isDeprecated: false, deprecationReason: null },
+      ],
+    });
+    introspectionTypes.set(info.changeEventTypeName, {
+      kind: "OBJECT",
+      name: info.changeEventTypeName,
+      interfaces: [],
+      fields: [
+        { name: "eventId", args: [], type: parseTypeRef("ID!"), isDeprecated: false, deprecationReason: null },
+        { name: "cursor", args: [], type: parseTypeRef("String!"), isDeprecated: false, deprecationReason: null },
+        { name: "type", args: [], type: parseTypeRef("String!"), isDeprecated: false, deprecationReason: null },
+        { name: "collection", args: [], type: parseTypeRef("String!"), isDeprecated: false, deprecationReason: null },
+        { name: "documentId", args: [], type: parseTypeRef("ID"), isDeprecated: false, deprecationReason: null },
+        { name: "revision", args: [], type: parseTypeRef("Int!"), isDeprecated: false, deprecationReason: null },
+        { name: "timestamp", args: [], type: parseTypeRef("String!"), isDeprecated: false, deprecationReason: null },
+        { name: "document", args: [], type: parseTypeRef(info.documentTypeName), isDeprecated: false, deprecationReason: null },
       ],
     });
     introspectionTypes.set(info.inputTypeName, { kind: "INPUT_OBJECT", name: info.inputTypeName, inputFields });
@@ -765,11 +867,54 @@ export function projectGraphToGraphQL(graph: ZelavisCapabilityGraph): ZelavisGra
     introspectionTypes.set("Mutation", { kind: "OBJECT", name: "Mutation", interfaces: [], fields: mutIntroFields });
   }
 
+  // Root Subscription type (emitted when at least one readable collection exists)
+  const subscriptionFields = new Map<string, GraphQLSubscriptionFieldInfo>();
+  const usedSubNames = new Set<string>();
+  for (const [colName, colInfo] of collectionTypesByCollection) {
+    const readCap = visibleCaps.find(
+      (c) =>
+        c.origin.kind === "collection" &&
+        c.origin.collection === colName &&
+        (c.action === "list" || c.action === "get"),
+    );
+    if (!readCap) continue;
+    const fieldName = allocateUniqueName(`${toCamelCase(colName)}Changed`, usedSubNames);
+    subscriptionFields.set(fieldName, {
+      fieldName,
+      collection: colName,
+      changeEventTypeName: colInfo.changeEventTypeName,
+      documentTypeName: colInfo.documentTypeName,
+      readCapability: readCap,
+    });
+  }
+  if (subscriptionFields.size > 0) {
+    const subIntroFields: NonNullable<GraphQLIntrospectionType["fields"]>[number][] = [];
+    sdlLines.push(`type Subscription {`);
+    for (const sub of subscriptionFields.values()) {
+      const desc = `Stream live \`zelavis/db\` event-log changes for \`${sub.collection}\` over GraphQL SSE.`;
+      sdlLines.push(`${formatGqlDescription(desc, "  ")}  ${sub.fieldName}(documentId: ID, after: String): ${sub.changeEventTypeName}!`);
+      subIntroFields.push({
+        name: sub.fieldName,
+        description: desc,
+        args: [
+          { name: "documentId", description: "Optional document ID filter.", type: parseTypeRef("ID"), defaultValue: null },
+          { name: "after", description: "Optional event cursor to resume streaming from.", type: parseTypeRef("String"), defaultValue: null },
+        ],
+        type: parseTypeRef(`${sub.changeEventTypeName}!`),
+        isDeprecated: false,
+        deprecationReason: null,
+      });
+    }
+    sdlLines.push(`}`, ``);
+    introspectionTypes.set("Subscription", { kind: "OBJECT", name: "Subscription", interfaces: [], fields: subIntroFields });
+  }
+
   return {
     revision: graph.revision,
     sdl: `${sdlLines.join("\n").trimEnd()}\n`,
     queryFields,
     mutationFields,
+    subscriptionFields,
     collectionTypesByCollection,
     collectionTypesByDocType,
     introspectionTypes,
@@ -987,7 +1132,7 @@ interface AstVariableDef {
 }
 
 interface AstOperation {
-  readonly operation: "query" | "mutation";
+  readonly operation: "query" | "mutation" | "subscription";
   readonly name?: string;
   readonly variableDefs: readonly AstVariableDef[];
   readonly selections: readonly AstSelection[];
@@ -1192,10 +1337,7 @@ function parseGraphQLDocument(source: string): AstDocument {
       continue;
     }
     if (t.kind === "NAME" && (t.value === "query" || t.value === "mutation" || t.value === "subscription")) {
-      const op = next().value;
-      if (op === "subscription") {
-        throw new GraphQLSyntaxError("GraphQL subscriptions are not supported on this endpoint; use query or mutation.");
-      }
+      const op = next().value as "query" | "mutation" | "subscription";
       const name = peek().kind === "NAME" ? expectName() : undefined;
       const variableDefs: AstVariableDef[] = [];
       if (peek().kind === "PUNCT" && peek().value === "(") {
@@ -1216,7 +1358,7 @@ function parseGraphQLDocument(source: string): AstDocument {
       }
       parseDirectives(1);
       operations.push({
-        operation: op as "query" | "mutation",
+        operation: op,
         ...(name ? { name } : {}),
         variableDefs,
         selections: parseSelectionSet(1),
@@ -1412,14 +1554,33 @@ function extractRootFieldProjection(
   if (fieldInfo.resultKind === "page") {
     const pageFields = collectFields(field.selections, colInfo.pageTypeName, fragments, variables);
     const allFields: string[] = [];
+    let needsAllDataFields = false;
+    let wantsCursors = Boolean(field.args.after || field.args.first);
+
     for (const pf of pageFields) {
-      if (pf.name !== "documents") continue;
-      const docSelected = extractDocumentPushdownFields(pf.selections, colInfo, fragments, variables);
-      if (!docSelected) return undefined;
-      allFields.push(...docSelected);
+      if (pf.name === "edges" || pf.name === "pageInfo") {
+        wantsCursors = true;
+      }
+      if (pf.name === "documents") {
+        const docSelected = extractDocumentPushdownFields(pf.selections, colInfo, fragments, variables);
+        if (!docSelected) needsAllDataFields = true;
+        else allFields.push(...docSelected);
+      } else if (pf.name === "edges" && pf.selections) {
+        const edgeFields = collectFields(pf.selections, colInfo.edgeTypeName, fragments, variables);
+        for (const ef of edgeFields) {
+          if (ef.name !== "node") continue;
+          const docSelected = extractDocumentPushdownFields(ef.selections, colInfo, fragments, variables);
+          if (!docSelected) needsAllDataFields = true;
+          else allFields.push(...docSelected);
+        }
+      }
     }
-    const normalized = normalizeLensSelectFields(allFields);
-    return normalized ? { fields: normalized } : undefined;
+    const normalized = needsAllDataFields ? undefined : normalizeLensSelectFields(allFields);
+    if (!normalized && !wantsCursors) return undefined;
+    return {
+      ...(normalized ? { fields: normalized } : {}),
+      ...(wantsCursors ? { includeCursors: true } : {}),
+    };
   }
   return undefined;
 }
@@ -1534,7 +1695,7 @@ function resolveIntrospectionRootField(
     const schemaObj = {
       queryType: { name: "Query" },
       mutationType: projection.mutationFields.size > 0 ? { name: "Mutation" } : null,
-      subscriptionType: null,
+      subscriptionType: projection.subscriptionFields.size > 0 ? { name: "Subscription" } : null,
       types: [...projection.introspectionTypes.values()],
       directives: [],
     };
@@ -1548,6 +1709,447 @@ function resolveIntrospectionRootField(
       : null;
   }
   return null;
+}
+
+const GRAPHQL_DEFAULT_LIST_MULTIPLIER = 10;
+const GRAPHQL_MAX_LIST_MULTIPLIER = 100;
+const GRAPHQL_EDGE_MULTIPLIER = 5;
+
+function detectFragmentCycle(
+  selections: readonly AstSelection[],
+  fragments: ReadonlyMap<string, AstFragmentDef>,
+  stack: Set<string>,
+): string | undefined {
+  for (const sel of selections) {
+    if (sel.kind === "FragmentSpread") {
+      if (stack.has(sel.name)) return sel.name;
+      const frag = fragments.get(sel.name);
+      if (!frag) continue;
+      const nextStack = new Set(stack);
+      nextStack.add(sel.name);
+      const found = detectFragmentCycle(frag.selections, fragments, nextStack);
+      if (found) return found;
+    } else if (sel.kind === "InlineFragment") {
+      const found = detectFragmentCycle(sel.selections, fragments, stack);
+      if (found) return found;
+    } else if (sel.selections) {
+      const found = detectFragmentCycle(sel.selections, fragments, stack);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Static depth and complexity cost analyzer for parsed GraphQL operations.
+ * Expands fragments/inline fragments, detects circular fragment spreads, and
+ * bounds list/relation fan-out before any capability is invoked.
+ */
+export function analyzeGraphQLOperation(input: {
+  readonly doc: AstDocument;
+  readonly operation: AstOperation;
+  readonly projection: ZelavisGraphQLProjection;
+  readonly variables: Readonly<Record<string, unknown>>;
+  readonly limits?: GraphQLQueryLimits;
+}): { readonly ok: true; readonly report: GraphQLComplexityReport } | { readonly ok: false; readonly error: GraphQLExecutionError } {
+  const { doc, operation, projection, variables, limits } = input;
+  const maxDepth = limits?.maxDepth ?? MAX_GRAPHQL_DEPTH;
+  const maxComplexity = limits?.maxComplexity ?? DEFAULT_MAX_GRAPHQL_COMPLEXITY;
+
+  const cyclic = detectFragmentCycle(operation.selections, doc.fragments, new Set());
+  if (cyclic) {
+    return {
+      ok: false,
+      error: {
+        message: `Circular fragment spread "${cyclic}" is not allowed.`,
+        extensions: { code: "GRAPHQL_VALIDATION_FAILED" },
+      },
+    };
+  }
+
+  let observedMaxDepth = 0;
+
+  const measureSelectionSet = (
+    selections: readonly AstSelection[],
+    parentTypeName: string,
+    depth: number,
+    multiplier: number,
+  ): number => {
+    if (depth > observedMaxDepth) observedMaxDepth = depth;
+    const fields = collectFields(selections, parentTypeName, doc.fragments, variables);
+    let cost = 0;
+
+    for (const field of fields) {
+      if (field.name === "__typename") {
+        cost += 1;
+        continue;
+      }
+      if (depth === 1 && (field.name === "__schema" || field.name === "__type")) {
+        cost += 20;
+        if (field.selections) {
+          const introDepth = measurePlainDepth(field.selections, doc.fragments, depth + 1);
+          if (introDepth > observedMaxDepth) observedMaxDepth = introDepth;
+        }
+        continue;
+      }
+
+      if (depth === 1) {
+        const rootTable =
+          operation.operation === "query"
+            ? projection.queryFields
+            : operation.operation === "mutation"
+              ? projection.mutationFields
+              : undefined;
+        const rootInfo = rootTable?.get(field.name);
+        const subInfo =
+          operation.operation === "subscription"
+            ? projection.subscriptionFields.get(field.name)
+            : undefined;
+        if (rootInfo && rootInfo.resultKind === "page" && rootInfo.resultCollection) {
+          const rawLimit = field.args.limit
+            ? resolveAstValue(field.args.limit, variables)
+            : field.args.first
+              ? resolveAstValue(field.args.first, variables)
+              : undefined;
+          const listMult =
+            typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0
+              ? Math.min(GRAPHQL_MAX_LIST_MULTIPLIER, Math.max(1, Math.ceil(rawLimit)))
+              : GRAPHQL_DEFAULT_LIST_MULTIPLIER;
+          const colInfo = projection.collectionTypesByCollection.get(rootInfo.resultCollection);
+          const childCost = field.selections && colInfo
+            ? measureSelectionSet(field.selections, colInfo.pageTypeName, depth + 1, multiplier * listMult)
+            : 1;
+          cost += multiplier + childCost;
+          continue;
+        }
+        if (rootInfo && rootInfo.resultKind === "document" && rootInfo.resultCollection) {
+          const colInfo = projection.collectionTypesByCollection.get(rootInfo.resultCollection);
+          const childCost = field.selections && colInfo
+            ? measureSelectionSet(field.selections, colInfo.documentTypeName, depth + 1, multiplier)
+            : 1;
+          cost += multiplier + childCost;
+          continue;
+        }
+        if (subInfo) {
+          const childCost = field.selections
+            ? measureSelectionSet(field.selections, subInfo.changeEventTypeName, depth + 1, multiplier)
+            : 1;
+          cost += multiplier + childCost;
+          continue;
+        }
+        cost += multiplier;
+        if (field.selections) {
+          cost += measureSelectionSet(field.selections, "JSON", depth + 1, multiplier);
+        }
+        continue;
+      }
+
+      // Page -> documents / edges
+      const pageCol = [...projection.collectionTypesByCollection.values()].find(
+        (c) => c.pageTypeName === parentTypeName,
+      );
+      if (pageCol) {
+        if (field.name === "documents" && field.selections) {
+          cost += measureSelectionSet(field.selections, pageCol.documentTypeName, depth + 1, multiplier);
+          continue;
+        }
+        if (field.name === "edges" && field.selections) {
+          cost += measureSelectionSet(field.selections, pageCol.edgeTypeName, depth + 1, multiplier);
+          continue;
+        }
+        if (field.name === "pageInfo" && field.selections) {
+          cost += measureSelectionSet(field.selections, "PageInfo", depth + 1, 1);
+          continue;
+        }
+      }
+
+      // Edge -> node
+      const edgeCol = [...projection.collectionTypesByCollection.values()].find(
+        (c) => c.edgeTypeName === parentTypeName,
+      );
+      if (edgeCol && field.name === "node" && field.selections) {
+        cost += measureSelectionSet(field.selections, edgeCol.documentTypeName, depth + 1, multiplier);
+        continue;
+      }
+
+      // ChangeEvent -> document
+      const eventCol = [...projection.collectionTypesByCollection.values()].find(
+        (c) => c.changeEventTypeName === parentTypeName,
+      );
+      if (eventCol && field.name === "document" && field.selections) {
+        cost += measureSelectionSet(field.selections, eventCol.documentTypeName, depth + 1, multiplier);
+        continue;
+      }
+
+      // Document -> nested ReferenceField edge or data
+      const docCol = projection.collectionTypesByDocType.get(parentTypeName);
+      if (docCol) {
+        const edge = docCol.edges.find((e) => e.fieldName === field.name);
+        if (edge) {
+          const edgeMult = multiplier * GRAPHQL_EDGE_MULTIPLIER;
+          cost += edgeMult;
+          if (field.selections) {
+            cost += measureSelectionSet(field.selections, edge.targetDocumentType, depth + 1, edgeMult);
+          }
+          continue;
+        }
+        if (field.name === "data" && field.selections) {
+          cost += measureSelectionSet(field.selections, docCol.recordTypeName, depth + 1, multiplier);
+          continue;
+        }
+      }
+
+      // Leaf or nested JSON scalar/object field
+      cost += Math.max(1, Math.floor(multiplier / 10));
+      if (field.selections) {
+        cost += measureSelectionSet(field.selections, "JSON", depth + 1, multiplier);
+      }
+    }
+
+    return cost;
+  };
+
+  const measurePlainDepth = (
+    selections: readonly AstSelection[],
+    fragments: ReadonlyMap<string, AstFragmentDef>,
+    currentDepth: number,
+  ): number => {
+    let deepest = currentDepth;
+    for (const sel of selections) {
+      if (sel.kind === "Field" && sel.selections) {
+        deepest = Math.max(deepest, measurePlainDepth(sel.selections, fragments, currentDepth + 1));
+      } else if (sel.kind === "InlineFragment") {
+        deepest = Math.max(deepest, measurePlainDepth(sel.selections, fragments, currentDepth));
+      } else if (sel.kind === "FragmentSpread") {
+        const frag = fragments.get(sel.name);
+        if (frag) {
+          deepest = Math.max(deepest, measurePlainDepth(frag.selections, fragments, currentDepth));
+        }
+      }
+    }
+    return deepest;
+  };
+
+  const rootTypeName =
+    operation.operation === "query"
+      ? "Query"
+      : operation.operation === "mutation"
+        ? "Mutation"
+        : "Subscription";
+  const complexity = measureSelectionSet(operation.selections, rootTypeName, 1, 1);
+
+  if (observedMaxDepth > maxDepth) {
+    return {
+      ok: false,
+      error: {
+        message: `GraphQL query depth (${observedMaxDepth}) exceeds maximum allowed depth (${maxDepth}).`,
+        extensions: {
+          code: "GRAPHQL_DEPTH_EXCEEDED",
+          depth: observedMaxDepth,
+          maxDepth,
+        },
+      },
+    };
+  }
+  if (complexity > maxComplexity) {
+    return {
+      ok: false,
+      error: {
+        message: `GraphQL query complexity (${complexity}) exceeds maximum allowed cost (${maxComplexity}).`,
+        extensions: {
+          code: "GRAPHQL_COMPLEXITY_EXCEEDED",
+          cost: complexity,
+          maxCost: maxComplexity,
+        },
+      },
+    };
+  }
+  return {
+    ok: true,
+    report: { depth: observedMaxDepth, complexity, maxDepth, maxComplexity },
+  };
+}
+
+export interface PreparedGraphQLSubscription {
+  readonly outputKey: string;
+  readonly fieldInfo: GraphQLSubscriptionFieldInfo;
+  readonly collection: string;
+  readonly documentId?: string;
+  readonly after?: string;
+  readonly selectFields?: readonly string[];
+  readonly needsDocument: boolean;
+  readonly complexity: GraphQLComplexityReport;
+  readonly projectEvent: (
+    event: {
+      readonly eventId: string;
+      readonly cursor: string;
+      readonly type: string;
+      readonly collection: string;
+      readonly documentId?: string;
+      readonly revision: number;
+      readonly timestamp: string;
+    },
+    doc?: Record<string, unknown> | null,
+  ) => Promise<GraphQLExecutionResult>;
+}
+
+/**
+ * Parses and validates a GraphQL `subscription` operation against a
+ * `ZelavisGraphQLProjection`, enforcing depth/complexity guards and returning
+ * the subscribed collection filter plus a live event projector for SSE streaming.
+ */
+export function prepareGraphQLSubscription(options: {
+  readonly projection: ZelavisGraphQLProjection;
+  readonly query: string;
+  readonly variables?: Readonly<Record<string, unknown>>;
+  readonly operationName?: string;
+  readonly limits?: GraphQLQueryLimits;
+  readonly resolveRelatedDocuments?: ExecuteGraphQLOptions["resolveRelatedDocuments"];
+}):
+  | { readonly ok: true; readonly subscription: PreparedGraphQLSubscription }
+  | { readonly ok: false; readonly errors: readonly GraphQLExecutionError[] } {
+  let doc: AstDocument;
+  try {
+    doc = parseGraphQLDocument(options.query);
+  } catch (err) {
+    return {
+      ok: false,
+      errors: [{ message: err instanceof Error ? err.message : "Invalid GraphQL subscription.", extensions: { code: "GRAPHQL_PARSE_FAILED" } }],
+    };
+  }
+  let operation: AstOperation | undefined;
+  if (options.operationName) {
+    operation = doc.operations.find((op) => op.name === options.operationName);
+    if (!operation) {
+      return {
+        ok: false,
+        errors: [{ message: `Unknown operation named "${options.operationName}".`, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }],
+      };
+    }
+  } else if (doc.operations.length === 1) {
+    operation = doc.operations[0]!;
+  } else {
+    return {
+      ok: false,
+      errors: [{ message: "Must provide operationName if document contains multiple operations.", extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }],
+    };
+  }
+  if (operation.operation !== "subscription") {
+    return {
+      ok: false,
+      errors: [{ message: "Expected a GraphQL `subscription` operation.", extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }],
+    };
+  }
+
+  const resolvedVars: Record<string, unknown> = { ...(options.variables ?? {}) };
+  for (const vDef of operation.variableDefs) {
+    if (resolvedVars[vDef.name] === undefined && vDef.defaultValue !== undefined) {
+      resolvedVars[vDef.name] = resolveAstValue(vDef.defaultValue, resolvedVars);
+    }
+  }
+
+  const analysis = analyzeGraphQLOperation({
+    doc,
+    operation,
+    projection: options.projection,
+    variables: resolvedVars,
+    limits: options.limits,
+  });
+  if (!analysis.ok) {
+    return { ok: false, errors: [analysis.error] };
+  }
+
+  const rootSelections = collectFields(operation.selections, "Subscription", doc.fragments, resolvedVars);
+  if (rootSelections.length !== 1) {
+    return {
+      ok: false,
+      errors: [{ message: "A GraphQL subscription must select exactly one root field.", extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }],
+    };
+  }
+  const rootField = rootSelections[0]!;
+  const fieldInfo = options.projection.subscriptionFields.get(rootField.name);
+  if (!fieldInfo) {
+    return {
+      ok: false,
+      errors: [{ message: `Cannot subscribe to field "${rootField.name}" on type "Subscription".`, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }],
+    };
+  }
+
+  const rawDocId = rootField.args.documentId ? resolveAstValue(rootField.args.documentId, resolvedVars) : undefined;
+  const rawAfter = rootField.args.after ? resolveAstValue(rootField.args.after, resolvedVars) : undefined;
+  const documentId = typeof rawDocId === "string" && rawDocId.length > 0 ? rawDocId : undefined;
+  const after = typeof rawAfter === "string" && rawAfter.length > 0 ? rawAfter : undefined;
+
+  const colInfo = options.projection.collectionTypesByCollection.get(fieldInfo.collection);
+  const eventSelections = rootField.selections
+    ? collectFields(rootField.selections, fieldInfo.changeEventTypeName, doc.fragments, resolvedVars)
+    : [];
+  const docSelection = eventSelections.find((f) => f.name === "document");
+  const selectFields =
+    docSelection && colInfo
+      ? extractDocumentPushdownFields(docSelection.selections, colInfo, doc.fragments, resolvedVars)
+      : undefined;
+  const outputKey = rootField.alias ?? rootField.name;
+
+  return {
+    ok: true,
+    subscription: {
+      outputKey,
+      fieldInfo,
+      collection: fieldInfo.collection,
+      ...(documentId ? { documentId } : {}),
+      ...(after ? { after } : {}),
+      ...(selectFields ? { selectFields } : {}),
+      needsDocument: Boolean(docSelection),
+      complexity: analysis.report,
+      projectEvent: (event, resolvedDoc) =>
+        present(
+          Effect.gen(function* () {
+            let projectedDoc: unknown = null;
+            if (docSelection && resolvedDoc && colInfo) {
+              const batchedLoader = options.resolveRelatedDocuments
+                ? createLensRelationBatchLoader(options.resolveRelatedDocuments)
+                : undefined;
+              const projected = yield* projectCollectionDocuments({
+                docs: [resolvedDoc],
+                colInfo,
+                selections: docSelection.selections,
+                projection: options.projection,
+                fragments: doc.fragments,
+                variables: resolvedVars,
+                resolveRelatedDocuments: batchedLoader,
+                relationDepth: 0,
+              });
+              projectedDoc = projected[0] ?? null;
+            }
+            const eventRecord: Record<string, unknown> = {
+              eventId: event.eventId,
+              cursor: event.cursor,
+              type: event.type,
+              collection: event.collection,
+              documentId: event.documentId ?? null,
+              revision: event.revision,
+              timestamp: event.timestamp,
+              document: projectedDoc,
+            };
+            const out: Record<string, unknown> = {};
+            if (eventSelections.length === 0) {
+              out[outputKey] = eventRecord;
+            } else {
+              const evtObj: Record<string, unknown> = {};
+              for (const ef of eventSelections) {
+                const k = ef.alias ?? ef.name;
+                if (ef.name === "__typename") evtObj[k] = fieldInfo.changeEventTypeName;
+                else if (ef.name === "document") evtObj[k] = projectedDoc;
+                else evtObj[k] = eventRecord[ef.name] ?? null;
+              }
+              out[outputKey] = evtObj;
+            }
+            return { data: out };
+          }),
+        ),
+    },
+  };
 }
 
 /**
@@ -1588,12 +2190,38 @@ export function executeGraphQL(options: ExecuteGraphQLOptions): Promise<GraphQLE
         };
       }
 
+      if (operation.operation === "subscription") {
+        return {
+          errors: [{
+            message: "GraphQL subscriptions require SSE streaming (`Accept: text/event-stream` or `GET /app/graphql/subscriptions`).",
+            extensions: { code: "GRAPHQL_SUBSCRIPTION_REQUIRES_STREAM" },
+          }],
+        };
+      }
+
       const resolvedVars: Record<string, unknown> = { ...(options.variables ?? {}) };
       for (const vDef of operation.variableDefs) {
         if (resolvedVars[vDef.name] === undefined && vDef.defaultValue !== undefined) {
           resolvedVars[vDef.name] = resolveAstValue(vDef.defaultValue, resolvedVars);
         }
       }
+
+      // Enforce depth, complexity cost, and cycle-free fragment validation BEFORE any DB/capability execution!
+      const complexityCheck = analyzeGraphQLOperation({
+        doc,
+        operation,
+        projection: options.projection,
+        variables: resolvedVars,
+        limits: options.limits,
+      });
+      if (!complexityCheck.ok) {
+        return { errors: [complexityCheck.error] };
+      }
+
+      // Wrap relation resolver in a per-request DataLoader cache to guarantee zero duplicate lookups.
+      const cachedRelationLoader = options.resolveRelatedDocuments
+        ? createLensRelationBatchLoader(options.resolveRelatedDocuments)
+        : undefined;
 
       const rootTypeName = operation.operation === "query" ? "Query" : "Mutation";
       const rootTable = operation.operation === "query"
@@ -1691,6 +2319,16 @@ export function executeGraphQL(options: ExecuteGraphQLOptions): Promise<GraphQLE
             const rawDocs = isPlainObject(body) && Array.isArray(body.documents)
               ? (body.documents.filter(isPlainObject) as Record<string, unknown>[])
               : [];
+            const rawEdges: Record<string, unknown>[] = isPlainObject(body) && Array.isArray(body.edges)
+              ? (body.edges.filter(isPlainObject) as Record<string, unknown>[])
+              : rawDocs.map((node, idx): Record<string, unknown> => ({ cursor: String(node.id ?? idx), node }));
+            const rawPageInfo = isPlainObject(body) && isPlainObject(body.pageInfo)
+              ? body.pageInfo
+              : {
+                  hasNextPage: false,
+                  startCursor: rawEdges.length > 0 ? String(rawEdges[0]!.cursor ?? "") : null,
+                  endCursor: rawEdges.length > 0 ? String(rawEdges[rawEdges.length - 1]!.cursor ?? "") : null,
+                };
             if (colInfo && field.selections) {
               const pageFields = collectFields(field.selections, colInfo.pageTypeName, doc.fragments, resolvedVars);
               const pageOut: Record<string, unknown> = {};
@@ -1706,9 +2344,51 @@ export function executeGraphQL(options: ExecuteGraphQLOptions): Promise<GraphQLE
                     projection: options.projection,
                     fragments: doc.fragments,
                     variables: resolvedVars,
-                    resolveRelatedDocuments: options.resolveRelatedDocuments,
+                    resolveRelatedDocuments: cachedRelationLoader,
                     relationDepth: 0,
                   });
+                } else if (pf.name === "edges") {
+                  const edgeFields = pf.selections
+                    ? collectFields(pf.selections, colInfo.edgeTypeName, doc.fragments, resolvedVars)
+                    : [];
+                  const nodeSel = edgeFields.find((ef) => ef.name === "node");
+                  const edgeNodes = rawEdges
+                    .map((edge) => (isPlainObject(edge.node) ? edge.node : undefined))
+                    .filter((n): n is Record<string, unknown> => n !== undefined);
+                  const projectedNodes = nodeSel
+                    ? yield* projectCollectionDocuments({
+                        docs: edgeNodes,
+                        colInfo,
+                        selections: nodeSel.selections,
+                        projection: options.projection,
+                        fragments: doc.fragments,
+                        variables: resolvedVars,
+                        resolveRelatedDocuments: cachedRelationLoader,
+                        relationDepth: 0,
+                      })
+                    : edgeNodes;
+                  pageOut[pKey] = rawEdges.map((edge, idx) => {
+                    if (edgeFields.length === 0) {
+                      return { cursor: edge.cursor ?? null, node: projectedNodes[idx] ?? null };
+                    }
+                    const edgeObj: Record<string, unknown> = {};
+                    for (const ef of edgeFields) {
+                      const eKey = ef.alias ?? ef.name;
+                      if (ef.name === "__typename") edgeObj[eKey] = colInfo.edgeTypeName;
+                      else if (ef.name === "cursor") edgeObj[eKey] = edge.cursor ?? null;
+                      else if (ef.name === "node") edgeObj[eKey] = projectedNodes[idx] ?? null;
+                      else edgeObj[eKey] = edge[ef.name] ?? null;
+                    }
+                    return edgeObj;
+                  });
+                } else if (pf.name === "pageInfo") {
+                  pageOut[pKey] = projectPlainSelection(
+                    rawPageInfo,
+                    pf.selections,
+                    "PageInfo",
+                    doc.fragments,
+                    resolvedVars,
+                  );
                 } else {
                   pageOut[pKey] = isPlainObject(body) ? (body[pf.name] ?? null) : null;
                 }
@@ -1728,7 +2408,7 @@ export function executeGraphQL(options: ExecuteGraphQLOptions): Promise<GraphQLE
                 projection: options.projection,
                 fragments: doc.fragments,
                 variables: resolvedVars,
-                resolveRelatedDocuments: options.resolveRelatedDocuments,
+                resolveRelatedDocuments: cachedRelationLoader,
                 relationDepth: 0,
               });
               data[outKey] = projected[0] ?? null;

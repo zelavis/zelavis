@@ -242,3 +242,43 @@ test("search statistics, hybrid ranking and operator scatter agree through HTTP,
   assert.ok(results.http[3].answer.documents.every((doc) => doc.data.live && doc.score > 0));
   assert.equal(results.http[5].answer.rows.length, 4);
 });
+
+test("batch document lookup by IDs agrees through HTTP, SDK and CLI", async (t) => {
+  const inputs = [
+    { name: "batch ids", body: { ids: ["b", "a", "missing", "b"] }, cliArgs: ["--ids", "b,a,missing,b"] },
+    { name: "batch with select", body: { ids: ["a", "b"], select: ["title"] }, cliArgs: ["--data", JSON.stringify({ ids: ["a", "b"], select: ["title"] })] },
+    { name: "non-array ids refused", body: { ids: "a" }, cliArgs: ["--data", JSON.stringify({ ids: "a" })], refused: true },
+    { name: "foreign tenant refused", body: { ids: ["a"], tenantId: "other" }, cliArgs: ["--data", JSON.stringify({ ids: ["a"], tenantId: "other" })], refused: true },
+  ];
+  const results = {};
+  for (const surface of ["http", "sdk", "cli"]) {
+    const { api } = await openTemporaryDatabase(t);
+    const docs = api.forTenant("acme").documents;
+    await docs.createCollection({ name: "items" });
+    await docs.insert({ collection: "items", id: "a", data: { title: "Alpha", extra: 1 } });
+    await docs.insert({ collection: "items", id: "b", data: { title: "Beta", extra: 2 } });
+    const data = createZelavisClient({ baseUrl: "http://zv.test", rootPath: "/zelavis", fetch: platform(api) }).data("p1");
+    results[surface] = [];
+    for (const input of inputs) {
+      const run = surface === "http" ? async () => {
+        const response = await dispatch(api, app, "POST", "/documents/items/by-ids", { body: input.body });
+        if (response.status >= 400) throw new Error(response.body.error);
+        return response.body;
+      } : surface === "sdk" ? async () => ({ documents: await data.documents.getMany("items", input.body) })
+        : () => runCli(api, runDataCommand, ["get-many", "items", "--project", "p1", ...input.cliArgs]);
+      results[surface].push(await outcome(run));
+    }
+  }
+  for (const [i, input] of inputs.entries()) {
+    const expected = results.http[i];
+    if (input.refused) {
+      assert.ok(expected.refused, input.name);
+      for (const surface of ["sdk", "cli"]) assert.ok(results[surface][i].refused?.includes(expected.refused), `${input.name}: ${surface}`);
+    } else {
+      assert.ok(expected.answer, `${input.name}: ${JSON.stringify(expected)}`);
+      for (const surface of ["sdk", "cli"]) assert.deepEqual(results[surface][i], expected, `${input.name}: ${surface}`);
+    }
+  }
+  assert.deepEqual(results.http[0].answer.documents.map((doc) => doc.id), ["b", "a"]);
+  assert.deepEqual(results.http[1].answer.documents.map((doc) => doc.data), [{ title: "Alpha" }, { title: "Beta" }]);
+});

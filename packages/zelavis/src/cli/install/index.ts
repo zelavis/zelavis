@@ -2,11 +2,11 @@ import { Effect, Scope } from "effect";
 import { integration, IntegrationFailure, present, type TaggedFailure } from "../../core/runtime/effect-boundary.js";
 import { assertInstallationInstance, assertInstallationPort, installationInstanceScope } from "../../core/runtime/installation-instance.js";
 import { runWorkerInstallProgram } from "./worker.js";
-import { acquireNodeInstallerLock } from "../../adapters/_local-ownership.js";
+import { acquireNodeInstallerLock } from "../../adapters/runtime/_local-ownership.js";
 import { preflightZelavisInstallProgram } from "../../core/runtime/installation-health.js";
-import { createNodeInstallHost, nodeInstallationPaths, nodeUserInstallationPaths, assertNodeInstallationPrivilege } from "../../adapters/_install-host.js";
-import { firstRoutableAddress } from "../../adapters/_host-address.js";
-import { assembleNpmReleaseTreeProgram } from "../../adapters/_release-tree.js";
+import { createNodeInstallHost, nodeInstallationPaths, nodeUserInstallationPaths, assertNodeInstallationPrivilege } from "../../adapters/installation/_install-host.js";
+import { firstRoutableAddress } from "../../adapters/network/_host-address.js";
+import { assembleNpmReleaseTreeProgram } from "../../adapters/installation/_release-tree.js";
 import { executeZelavisInstallationPlanProgram, planZelavisReleaseInstallProgram, validateInstallationPaths, readNativeInstallationReceiptProgram, type ZelavisNativeInstallationReceipt } from "../../core/runtime/installation-plan.js";
 
 /** Host-local acquisition and execution of the shared installation plan. */

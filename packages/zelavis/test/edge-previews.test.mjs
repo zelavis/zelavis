@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { request } from 'node:http';
 import { createZelavisEdgePreviews } from '../dist/edge/previews.js';
-import { createNodeEdgePreviewHost } from '../dist/adapters/_node-edge-previews.js';
+import { createNodeEdgePreviewHost } from '../dist/adapters/network/_node-edge-previews.js';
 import { createMemorySystemStore } from '../dist/system-store.js';
 const running = { id: 'wordpress', runtime: { status: 'running', url: 'http://127.0.0.1:1' } };
 

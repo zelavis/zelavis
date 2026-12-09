@@ -6,6 +6,8 @@ import type {
   ZelavisGeneratedAppTypes,
 } from "../core/capabilities/types.js";
 import type { GraphQLExecutionResult } from "../core/capabilities/graphql.js";
+import type { JsonRpcResponseObject } from "../core/capabilities/jsonrpc.js";
+import { DEFAULT_CONNECT_PACKAGE, DEFAULT_CONNECT_SERVICE } from "../core/capabilities/connect.js";
 import {
   buildSoapRequestEnvelope,
   DEFAULT_SOAP_TARGET_NAMESPACE,
@@ -29,21 +31,42 @@ export interface ZelavisAppClientOptions {
 export interface ZelavisDynamicCollectionClient<TRecord = Record<string, unknown>> {
   list(input?: {
     readonly limit?: number;
+    readonly first?: number;
     readonly offset?: number;
+    readonly after?: string;
     readonly orderBy?: string;
     readonly direction?: "asc" | "desc";
     readonly select?: readonly string[];
     readonly format?: "document" | "row";
-  }): Promise<{ readonly documents?: readonly Record<string, unknown>[]; readonly rows?: readonly Record<string, unknown>[] }>;
+  }): Promise<{
+    readonly documents?: readonly Record<string, unknown>[];
+    readonly rows?: readonly Record<string, unknown>[];
+    readonly edges?: readonly { readonly cursor: string; readonly node: Record<string, unknown> }[];
+    readonly pageInfo?: { readonly hasNextPage: boolean; readonly startCursor: string | null; readonly endCursor: string | null };
+  }>;
   query(input?: {
     readonly equals?: Partial<TRecord>;
     readonly where?: readonly Record<string, unknown>[];
+    readonly related?: readonly {
+      readonly edge?: string;
+      readonly reference?: string;
+      readonly id?: string;
+      readonly equals?: Readonly<Record<string, unknown>>;
+      readonly where?: readonly Record<string, unknown>[];
+    }[];
     readonly orderBy?: readonly { readonly path: string; readonly direction?: "asc" | "desc" }[];
     readonly limit?: number;
+    readonly first?: number;
     readonly offset?: number;
+    readonly after?: string;
     readonly select?: readonly string[];
     readonly format?: "document" | "row";
-  }): Promise<{ readonly documents?: readonly Record<string, unknown>[]; readonly rows?: readonly Record<string, unknown>[] }>;
+  }): Promise<{
+    readonly documents?: readonly Record<string, unknown>[];
+    readonly rows?: readonly Record<string, unknown>[];
+    readonly edges?: readonly { readonly cursor: string; readonly node: Record<string, unknown> }[];
+    readonly pageInfo?: { readonly hasNextPage: boolean; readonly startCursor: string | null; readonly endCursor: string | null };
+  }>;
   get(
     idOrInput:
       | string
@@ -90,6 +113,14 @@ export interface ZelavisDynamicCollectionClient<TRecord = Record<string, unknown
     readonly groupBy?: string;
     readonly groups?: number;
     readonly equals?: Partial<TRecord>;
+    readonly where?: readonly Record<string, unknown>[];
+    readonly related?: readonly {
+      readonly edge?: string;
+      readonly reference?: string;
+      readonly id?: string;
+      readonly equals?: Readonly<Record<string, unknown>>;
+      readonly where?: readonly Record<string, unknown>[];
+    }[];
   }): Promise<Record<string, unknown>>;
   related(input: {
     readonly id: string;
@@ -150,6 +181,50 @@ export interface ZelavisAppClient {
     operationName?: string,
   ): Promise<GraphQLExecutionResult>;
   graphqlSchema(): Promise<{ readonly revision: string; readonly sdl: string }>;
+  graphqlSubscribe(
+    query: string,
+    options?: {
+      readonly variables?: Readonly<Record<string, unknown>>;
+      readonly operationName?: string;
+      readonly after?: string;
+      readonly replay?: boolean;
+      readonly maxEvents?: number;
+      readonly pollMs?: number;
+      readonly windowMs?: number;
+      readonly signal?: AbortSignal;
+    },
+  ): Promise<Response>;
+  jsonRpc<T = unknown>(
+    method: string,
+    params?: Readonly<Record<string, unknown>> | readonly unknown[],
+    id?: string | number,
+  ): Promise<JsonRpcResponseObject & { readonly result?: T }>;
+  jsonRpcBatch(
+    calls: readonly {
+      readonly method: string;
+      readonly params?: Readonly<Record<string, unknown>> | readonly unknown[];
+      readonly id?: string | number | null;
+    }[],
+  ): Promise<readonly JsonRpcResponseObject[]>;
+  openRpc(): Promise<Record<string, unknown>>;
+  odataService(): Promise<Record<string, unknown>>;
+  odataMetadata(): Promise<{ readonly revision: string; readonly xml: string }>;
+  odataQuery(
+    entitySet: string,
+    params?: Readonly<Record<string, string | number | boolean>>,
+  ): Promise<Record<string, unknown>>;
+  protoSchema(): Promise<{
+    readonly revision: string;
+    readonly packageName: string;
+    readonly serviceName: string;
+    readonly fullServiceName: string;
+    readonly proto: string;
+  }>;
+  connectCall<T = Record<string, unknown>>(
+    method: string,
+    payload?: Readonly<Record<string, unknown>>,
+    options?: { readonly service?: string },
+  ): Promise<T>;
   soap(
     operation: string,
     args?: Readonly<Record<string, unknown>>,
@@ -316,7 +391,9 @@ export function createAppClient(deps: {
       list(input) {
         const qs = new URLSearchParams();
         if (input?.limit !== undefined) qs.set("limit", String(input.limit));
+        if (input?.first !== undefined) qs.set("first", String(input.first));
         if (input?.offset !== undefined) qs.set("offset", String(input.offset));
+        if (input?.after) qs.set("after", input.after);
         if (input?.orderBy) qs.set("orderBy", input.orderBy);
         if (input?.direction) qs.set("direction", input.direction);
         if (input?.select && input.select.length > 0) qs.set("select", input.select.join(","));
@@ -484,6 +561,95 @@ export function createAppClient(deps: {
       appJson<{ readonly revision: string; readonly sdl: string }>("/graphql/schema.graphql?format=json", {
         method: "GET",
       }),
+    graphqlSubscribe: (query, subOptions) => {
+      const qs = new URLSearchParams({ query });
+      if (subOptions?.variables) qs.set("variables", JSON.stringify(subOptions.variables));
+      if (subOptions?.operationName) qs.set("operationName", subOptions.operationName);
+      if (subOptions?.after) qs.set("after", subOptions.after);
+      if (subOptions?.replay) qs.set("replay", "true");
+      if (subOptions?.maxEvents !== undefined) qs.set("maxEvents", String(subOptions.maxEvents));
+      if (subOptions?.pollMs !== undefined) qs.set("pollMs", String(subOptions.pollMs));
+      if (subOptions?.windowMs !== undefined) qs.set("windowMs", String(subOptions.windowMs));
+      return deps.request(withTenant(`${basePrefix}/graphql/subscriptions?${qs.toString()}`), {
+        method: "GET",
+        headers: { accept: "text/event-stream" },
+        ...(subOptions?.signal ? { signal: subOptions.signal } : {}),
+      });
+    },
+    jsonRpc: <T = unknown>(
+      method: string,
+      params?: Readonly<Record<string, unknown>> | readonly unknown[],
+      id: string | number = 1,
+    ) =>
+      appJson<JsonRpcResponseObject & { readonly result?: T }>("/jsonrpc", {
+        method: "POST",
+        body: {
+          jsonrpc: "2.0",
+          id,
+          method,
+          ...(params !== undefined ? { params } : {}),
+        },
+      }),
+    jsonRpcBatch: (calls) =>
+      appJson<readonly JsonRpcResponseObject[]>("/jsonrpc", {
+        method: "POST",
+        body: calls.map((c, idx) => ({
+          jsonrpc: "2.0",
+          ...(c.id === undefined ? { id: idx + 1 } : { id: c.id }),
+          method: c.method,
+          ...(c.params !== undefined ? { params: c.params } : {}),
+        })),
+      }),
+    openRpc: () => appJson<Record<string, unknown>>("/jsonrpc/openrpc.json", { method: "GET" }),
+    odataService: () => appJson<Record<string, unknown>>("/odata", { method: "GET" }),
+    odataMetadata: () =>
+      present(
+        Effect.gen(function* () {
+          const response = yield* integrationValue(
+            deps.request(withTenant(`${basePrefix}/odata/$metadata`), { method: "GET" }),
+          );
+          const xml = yield* integrationValue(response.text());
+          if (!response.ok) {
+            throw new Error(`Failed to fetch OData $metadata (HTTP ${response.status}): ${xml}`);
+          }
+          return {
+            revision: response.headers.get("x-zelavis-capability-revision") ?? "",
+            xml,
+          };
+        }),
+      ),
+    odataQuery: (entitySet, params) => {
+      const qs = new URLSearchParams();
+      if (params) {
+        for (const [k, v] of Object.entries(params)) {
+          qs.set(k, String(v));
+        }
+      }
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      return appJson<Record<string, unknown>>(`/odata/${encodeURIComponent(entitySet)}${suffix}`, {
+        method: "GET",
+      });
+    },
+    protoSchema: () =>
+      appJson<{
+        readonly revision: string;
+        readonly packageName: string;
+        readonly serviceName: string;
+        readonly fullServiceName: string;
+        readonly proto: string;
+      }>("/connect/schema.proto?format=json", { method: "GET" }),
+    connectCall: <T = Record<string, unknown>>(
+      method: string,
+      payload: Readonly<Record<string, unknown>> = {},
+      callOptions?: { readonly service?: string },
+    ) => {
+      const svc = callOptions?.service ?? `${DEFAULT_CONNECT_PACKAGE}.${DEFAULT_CONNECT_SERVICE}`;
+      return appJson<T>(`/connect/${encodeURIComponent(svc)}/${encodeURIComponent(method)}`, {
+        method: "POST",
+        headers: { "connect-protocol-version": "1" },
+        body: payload as object,
+      });
+    },
     soapRaw: (envelopeXml, soapOptions) =>
       present(
         Effect.gen(function* () {

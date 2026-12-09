@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { takeInheritedSocket } from "./adapters/_systemd-socket.js";
-import { readNodeInstallationRuntime } from "./adapters/_installation-runtime.js";
+import { takeInheritedSocket } from "./adapters/runtime/_systemd-socket.js";
+import { readNodeInstallationRuntime } from "./adapters/installation/_installation-runtime.js";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
@@ -17,8 +17,8 @@ import { createNodeInstallationUninstaller } from "./adapters/node.js";
 import { shutdownOnSignals } from "./runtimes/node.js";
 import { Effect, Exit, Option, Scope } from "effect";
 import { evaluate, integration, IntegrationFailure, present } from "./core/runtime/effect-boundary.js";
-import { createNodePlatformHost } from "./adapters/_node-platform-host.js";
-import { createNodeRuntimeCatalog } from "./adapters/_node-runtime-catalog.js";
+import { createNodePlatformHost } from "./adapters/runtime/_node-platform-host.js";
+import { createNodeRuntimeCatalog } from "./adapters/runtime/_node-runtime-catalog.js";
 import { isUnknown, objectFields, optional, parseJson } from "./core/json-validation.js";
 import { ZELAVIS_VERSION } from "./version.js";
 

@@ -3,7 +3,7 @@ import { cp, lstat, mkdir, realpath, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { integration, present, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
-import { acquireLocalDataOwnership } from "../adapters/_local-ownership.js";
+import { acquireLocalDataOwnership } from "../adapters/runtime/_local-ownership.js";
 import { openNodeDatabase } from "../db/node-host.js";
 import { GLOBAL_SHARD, TOPOLOGY_SHARD } from "../db/topology.js";
 import { resolveCliDataDirectory } from "./data-directory.js";

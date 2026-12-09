@@ -185,7 +185,7 @@ async function startPlatform(scope, config, dist, edgeFixture) {
   { nodeAdapter, createCloudflareDnsProvider }, { createNodeServer }, { ensureProductionEdge },
   { present }, { loadPlatformMasterSecret }, { toPublicationSummary }, { fetchNodeSite }] = await Promise.all([
     dist("index.js"), dist("adapters/node.js"), dist("runtimes/node.js"), dist("edge/production.js"),
-    dist("core/runtime/effect-boundary.js"), dist("platform/master-secret.js"), dist("edge/routes.js"), dist("adapters/_node-site-fetch.js"),
+    dist("core/runtime/effect-boundary.js"), dist("platform/master-secret.js"), dist("edge/routes.js"), dist("adapters/network/_node-site-fetch.js"),
   ]);
   const { work, directoryUrl, bootstrapToken, hostnames, apiBase, dns, connect } = config;
   const baseDir = join(work, "edge-state");
@@ -349,7 +349,7 @@ async function selfTest(scope, config, dist) {
   const [{ startDnsAuthority }, { startAcmeFake }, { startFakeCloudflare }, { createAuthoritativeDnsTxtResolver }, codec, { fetchNodeSite }] =
     await Promise.all([
       import("../../packages/zelavis/test/_dns-authority.mjs"), import("../../packages/zelavis/test/_acme-fake.mjs"),
-      import("./domains/fake-cloudflare.mjs"), dist("adapters/_node-authoritative-dns.js"), dist("edge/dns-wire.js"), dist("adapters/_node-site-fetch.js"),
+      import("./domains/fake-cloudflare.mjs"), dist("adapters/network/_node-authoritative-dns.js"), dist("edge/dns-wire.js"), dist("adapters/network/_node-site-fetch.js"),
     ]);
   // Platform marketplace refresh inherits an empty source list. Native App workers have no remote sources by default.
   process.env.ZELAVIS_ALLOWLIST_SOURCES = "";
@@ -648,7 +648,7 @@ async function zoneFor(client, apex) {
 }
 
 async function cloudflareClient(config, dist, apiBase) {
-  const { createCloudflareDnsProvider } = await dist("adapters/_dns-cloudflare.js");
+  const { createCloudflareDnsProvider } = await dist("adapters/providers/_dns-cloudflare.js");
   return createCloudflareDnsProvider({ apiBase }).createClient({ apiToken: config.token }, {
     fetch: (url, options) => fetch(url, { ...options, signal: timeout(10_000, true) }),
   });

@@ -6,10 +6,10 @@ import test from "node:test";
 import { ZELAVIS_VERSION } from "../dist/version.js";
 import { Effect } from "effect";
 import { createMemorySystemStore, zelavis } from "../dist/index.js";
-import { createEnrollmentListener } from "../dist/adapters/_enrollment-listener.js";
-import { createPinnedFetch } from "../dist/adapters/_pinned-fetch.js";
-import { generateAgentCertificate } from "../dist/adapters/_agent-certificate.js";
-import { fingerprintOf, loadOrCreatePlatformTls } from "../dist/adapters/_platform-tls.js";
+import { createEnrollmentListener } from "../dist/adapters/agent/_enrollment-listener.js";
+import { createPinnedFetch } from "../dist/adapters/network/_pinned-fetch.js";
+import { generateAgentCertificate } from "../dist/adapters/agent/_agent-certificate.js";
+import { fingerprintOf, loadOrCreatePlatformTls } from "../dist/adapters/network/_platform-tls.js";
 import { publishAgentTrust } from "../dist/platform/node-routes.js";
 
 const run = (effect) => Effect.runPromise(effect);

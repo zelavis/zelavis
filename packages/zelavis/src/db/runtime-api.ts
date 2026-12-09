@@ -229,6 +229,11 @@ export interface TenantRuntimeApi {
       id: string;
       select?: ReadonlyArray<string>;
     }) => Promise<Document | undefined>;
+    readonly findByIds: (input: {
+      collection: string;
+      ids: ReadonlyArray<string>;
+      select?: ReadonlyArray<string>;
+    }) => Promise<ReadonlyArray<Document>>;
     readonly findMany: (input: FindDocumentsInput) => Promise<ReadonlyArray<Document>>;
     readonly searchStatistics: (input: FindDocumentsInput & { readonly search: string }) => Promise<SearchStatistics>;
     readonly findPage: (input: FindPageInput) => Promise<DocumentPage>;
@@ -523,6 +528,7 @@ const tenantRuntime = (tenant: TenantApi): TenantRuntimeApi => ({
     collectionExists: (name) => run(tenant.documents.collectionExists(name)),
     insert: (input) => run(tenant.documents.insert(input)),
     findById: (input) => run(tenant.documents.findById(input)),
+    findByIds: (input) => run(tenant.documents.findByIds(input)),
     findMany: (input) => run(tenant.documents.findMany(input)),
     searchStatistics: (input) => run(tenant.documents.searchStatistics(input)),
     findPage: (input) => run(tenant.documents.findPage(input)),

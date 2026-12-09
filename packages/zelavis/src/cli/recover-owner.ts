@@ -1,9 +1,9 @@
 import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
-import { acquireLocalDataOwnership } from "../adapters/_local-ownership.js";
-import { createNodeMasterSecretProvider } from "../adapters/_node-master-secret.js";
-import { createLocalSqliteSystemStore } from "../adapters/_sqlite-system-store.js";
+import { acquireLocalDataOwnership } from "../adapters/runtime/_local-ownership.js";
+import { createNodeMasterSecretProvider } from "../adapters/storage/_node-master-secret.js";
+import { createLocalSqliteSystemStore } from "../adapters/storage/_sqlite-system-store.js";
 import {
   recoverPlatformOwner,
   type RecoverPlatformOwnerResult,

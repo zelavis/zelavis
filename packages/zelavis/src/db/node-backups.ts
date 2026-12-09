@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { Cron, Duration, Effect, FiberMap, Result, Scope, Semaphore } from "effect";
-import { createLocalFileStorage } from "../adapters/_shared.js";
+import { createLocalFileStorage } from "../adapters/storage/local-storage.js";
 import { isNonNegativeInteger, isString, objectFields, parseJson } from "../core/json-validation.js";
 import type { ZelavisFileStorage } from "../platform/storage-types.js";
 import { createS3CompatibleFileStorage } from "../storage/s3.js";

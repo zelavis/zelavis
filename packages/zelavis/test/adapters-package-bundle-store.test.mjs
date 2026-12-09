@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPackageDirectoryBundleStore } from "../dist/adapters/_local-runtime.js";
+import { createPackageDirectoryBundleStore } from "../dist/adapters/services/local-services.js";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "zelavis-bundle-"));

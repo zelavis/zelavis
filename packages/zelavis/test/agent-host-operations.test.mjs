@@ -7,8 +7,8 @@ import { createConnection } from "node:net";
 import test from "node:test";
 
 import { runAgentCommand } from "../dist/cli/agent.js";
-import { createAgentProcessClient } from "../dist/adapters/_agent-ipc.js";
-import { readHostOperationTrustStore } from "../dist/adapters/_agent-host-operations.js";
+import { createAgentProcessClient } from "../dist/adapters/agent/_agent-ipc.js";
+import { readHostOperationTrustStore } from "../dist/adapters/agent/_agent-host-operations.js";
 import { hostOperationArgumentsDigest, signAgentAuthority } from "../dist/index.js";
 import { createAuthorityKey } from "./fixtures/authority-keys.mjs";
 

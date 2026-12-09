@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { integration, IntegrationFailure, present, type TaggedFailure } from "../core/runtime/effect-boundary.js";
 import { execFile } from "node:child_process";
 
-import { nodeInstallationPaths, nodeUserInstallationPaths } from "../adapters/_install-host.js";
+import { nodeInstallationPaths, nodeUserInstallationPaths } from "../adapters/installation/_install-host.js";
 import { createZelavisClient } from "../sdk/fetch.js";
 import { fetchChannelVersion } from "../adapters/_node-updates.js";
 import { runUpdateProgram } from "../adapters/_update-runner.js";

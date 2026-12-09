@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCloudflareDnsProvider, cloudflareDnsProvider } from "../dist/adapters/_dns-cloudflare.js";
+import { createCloudflareDnsProvider, cloudflareDnsProvider } from "../dist/adapters/providers/_dns-cloudflare.js";
 
 const TOKEN = "cf-test-token-never-shown";
 const API = "https://cloudflare.fake/client/v4";

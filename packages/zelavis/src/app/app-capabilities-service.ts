@@ -1,17 +1,27 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import {
   buildCapabilityGraph,
   computeCapabilityGraphRevision,
+  connectInterfaceLens,
   createInterfaceLensRegistry,
+  executeConnectRequest,
   executeGraphQL,
+  executeJsonRpcRequest,
+  executeODataRequest,
   executeSoapRequest,
   formatSoapFaultEnvelope,
   graphqlInterfaceLens,
   isCapabilityVisibleInLens,
+  jsonRpcInterfaceLens,
   mcpInterfaceLens,
   normalizeLensSelectFields,
+  odataInterfaceLens,
+  ODATA_VERSION,
   openapiInterfaceLens,
+  parseODataEntitySegment,
+  prepareGraphQLSubscription,
   projectCapabilityToMcpTool,
   soapInterfaceLens,
   typescriptInterfaceLens,
@@ -51,6 +61,7 @@ import {
 import { deriveDeclarations } from "../db/schema/semantics.js";
 import { isRecord } from "../core/json-validation.js";
 import type { DatabaseRuntimeApi } from "../db/runtime-api.js";
+import type { EventCursor } from "../db/events.js";
 import { tenantOfPartition } from "../db/topology.js";
 import {
   compileWorkloadCapabilities,
@@ -259,6 +270,11 @@ export function createAppCapabilitiesEndpointGroup(
   const mcpInvocations = new WeakSet<Request>();
   const graphqlInvocations = new WeakSet<Request>();
   const soapInvocations = new WeakSet<Request>();
+  const jsonRpcInvocations = new WeakSet<Request>();
+  const odataInvocations = new WeakSet<Request>();
+  const connectInvocations = new WeakSet<Request>();
+  let activeGraphqlSubscriptions = 0;
+  const maxGraphqlSubscriptions = 64;
   const handlers = new Map<string, { handler: ZelavisMcpHttpHandler; requests: number }>();
   const maxCatalogues = 64;
   const acquireMcpCatalogue = (tenantId: string, graph: ZelavisCapabilityGraph) =>
@@ -373,6 +389,17 @@ export function createAppCapabilitiesEndpointGroup(
               query: queryParams,
               body: bodyPayload,
               ...(projection ? { projection } : {}),
+              canReadCollection: (targetCollection) =>
+                present(
+                  Effect.gen(function* () {
+                    if (isReservedCollectionName(targetCollection)) return false;
+                    const targetSchema = yield* integration(() => tenant.schemas.getActive(targetCollection));
+                    if (!targetSchema) return false;
+                    const readCap = compileCollectionSchemaCapabilities(targetSchema, { appApiPrefix })
+                      .capabilities.find((c) => c.action === "get" || c.action === "list");
+                    return Boolean(readCap && isCapabilityVisibleInLens(readCap, lens) && canUseCapability(readCap, principal));
+                  }),
+                ),
             }),
           );
           return {
@@ -493,6 +520,9 @@ export function createAppCapabilitiesEndpointGroup(
         const invocation = new Request(url, toolReq);
         if (lens === "graphql") graphqlInvocations.add(invocation);
         else if (lens === "soap") soapInvocations.add(invocation);
+        else if (lens === "jsonrpc") jsonRpcInvocations.add(invocation);
+        else if (lens === "odata") odataInvocations.add(invocation);
+        else if (lens === "connect") connectInvocations.add(invocation);
         else if (lens === "mcp") mcpInvocations.add(invocation);
         const response = yield* integration(() =>
           dispatch(invocation, { principal, platform: caller?.platform }),
@@ -596,7 +626,13 @@ export function createAppCapabilitiesEndpointGroup(
               ? "graphql"
               : soapInvocations.has(ctx.request)
                 ? "soap"
-                : lens;
+                : jsonRpcInvocations.has(ctx.request)
+                  ? "jsonrpc"
+                  : odataInvocations.has(ctx.request)
+                    ? "odata"
+                    : connectInvocations.has(ctx.request)
+                      ? "connect"
+                      : lens;
           authorizeAppCapability(cap, ctx.principal, interfaceLens);
           if (action === "related" && isRecord(ctx.body) && ctx.body.direction !== "inbound") {
             const edge = deriveDeclarations(activeSchema.version, activeSchema.fields).edges.find((item) => item.name === (ctx.body as { edge?: unknown }).edge);
@@ -617,6 +653,17 @@ export function createAppCapabilitiesEndpointGroup(
               id: ctx.params.id,
               query: ctx.query,
               body: ctx.body,
+              canReadCollection: (targetCollection) =>
+                present(
+                  Effect.gen(function* () {
+                    if (isReservedCollectionName(targetCollection)) return false;
+                    const targetSchema = yield* integration(() => tenant.schemas.getActive(targetCollection));
+                    if (!targetSchema) return false;
+                    const readCap = compileCollectionSchemaCapabilities(targetSchema, { appApiPrefix })
+                      .capabilities.find((c) => c.action === "get" || c.action === "list");
+                    return Boolean(readCap && isCapabilityVisibleInLens(readCap, interfaceLens) && canUseCapability(readCap, ctx.principal));
+                  }),
+                ),
             }),
           );
         }),
@@ -662,7 +709,13 @@ export function createAppCapabilitiesEndpointGroup(
               ? "graphql"
               : soapInvocations.has(ctx.request)
                 ? "soap"
-                : lens;
+                : jsonRpcInvocations.has(ctx.request)
+                  ? "jsonrpc"
+                  : odataInvocations.has(ctx.request)
+                    ? "odata"
+                    : connectInvocations.has(ctx.request)
+                      ? "connect"
+                      : lens;
           authorizeAppCapability(cap, ctx.principal, workloadLens);
           return yield* integration(() =>
             executeWorkloadCapability({
@@ -902,6 +955,152 @@ export function createAppCapabilitiesEndpointGroup(
                 const projection = graphqlInterfaceLens.project(visibleGraph);
                 const baseOrigin = new URL(ctx.request.url).origin;
                 const tenant = options.database ? options.database.forTenant(tenantId) : undefined;
+                const makeRelationLoader = () =>
+                  tenant
+                    ? (targetCollection: string, ids: readonly string[], targetSelect?: readonly string[]) =>
+                        present(
+                          Effect.gen(function* () {
+                            const out = new Map<string, Record<string, unknown>>();
+                            if (isReservedCollectionName(targetCollection) || ids.length === 0) return out;
+                            const readCap = visibleGraph.capabilities.find(
+                              (c) =>
+                                c.origin.kind === "collection" &&
+                                c.origin.collection === targetCollection &&
+                                c.action === "get" &&
+                                isCapabilityVisibleInLens(c, "graphql") &&
+                                canUseCapability(c, ctx.principal),
+                            );
+                            if (!readCap) return out;
+                            const loaded = yield* integration(() =>
+                              tenant.documents.findByIds({
+                                collection: targetCollection,
+                                ids,
+                                ...(targetSelect && targetSelect.length > 0 ? { select: targetSelect } : {}),
+                              }),
+                            );
+                            for (const doc of loaded) {
+                              out.set(doc.id, doc as unknown as Record<string, unknown>);
+                            }
+                            return out;
+                          }),
+                        )
+                    : undefined;
+
+                // Support GraphQL-over-SSE when client sends `Accept: text/event-stream` with a `subscription` operation.
+                const acceptHeader = ctx.request.headers.get("accept") ?? "";
+                if (acceptHeader.includes("text/event-stream") && /^\s*subscription\b/i.test(gqlQuery)) {
+                  if (!tenant) {
+                    return { status: 503, body: { errors: [{ message: "Project database is unavailable." }] } };
+                  }
+                  if (activeGraphqlSubscriptions >= maxGraphqlSubscriptions) {
+                    return { status: 503, body: { errors: [{ message: "GraphQL subscription capacity reached." }] } };
+                  }
+                  const prepared = prepareGraphQLSubscription({
+                    projection,
+                    query: gqlQuery,
+                    variables: gqlVariables,
+                    operationName: gqlOperationName,
+                    resolveRelatedDocuments: makeRelationLoader(),
+                  });
+                  if (!prepared.ok) {
+                    return { status: 400, body: { errors: prepared.errors } };
+                  }
+                  const sub = prepared.subscription;
+                  authorizeAppCapability(sub.fieldInfo.readCapability, ctx.principal, "graphql");
+                  const headerAfter = ctx.request.headers.get("last-event-id") ?? undefined;
+                  const startAfter = (sub.after ?? ctx.query.get("after") ?? headerAfter) as EventCursor | undefined;
+                  const replay = ctx.query.get("replay") === "true";
+                  const maxEventsRaw = Number(ctx.query.get("maxEvents"));
+                  const maxEvents = Number.isInteger(maxEventsRaw) && maxEventsRaw > 0 ? Math.min(500, maxEventsRaw) : undefined;
+                  const pollRaw = Number(ctx.query.get("pollMs"));
+                  const pollMs = Number.isInteger(pollRaw) && pollRaw >= 25 ? Math.min(5000, pollRaw) : 200;
+                  const windowRaw = Number(ctx.query.get("windowMs"));
+                  const windowMs = Number.isInteger(windowRaw) && windowRaw >= 200 ? Math.min(60_000, windowRaw) : 25_000;
+                  const encoder = new TextEncoder();
+
+                  let cursor = startAfter;
+                  if (!cursor && !replay) {
+                    const head = yield* integration(() => tenant.events.read({ collection: sub.collection, limit: 1000 }));
+                    cursor = head.cursor;
+                  }
+
+                  const stream = Stream.unwrap(
+                    Effect.gen(function* () {
+                      yield* Effect.acquireRelease(
+                        Effect.sync(() => { activeGraphqlSubscriptions += 1; }),
+                        () => Effect.sync(() => { activeGraphqlSubscriptions = Math.max(0, activeGraphqlSubscriptions - 1); }),
+                      );
+                      let emitted = 0;
+                      let firstTick = true;
+                      const pollChunk = Effect.gen(function* () {
+                        if (!firstTick) {
+                          yield* Effect.sleep(`${pollMs} millis`);
+                        }
+                        firstTick = false;
+                        if (maxEvents !== undefined && emitted >= maxEvents) {
+                          return undefined as Uint8Array | undefined;
+                        }
+                        const page = yield* integration(
+                          () =>
+                            tenant.events.read({
+                              collection: sub.collection,
+                              ...(sub.documentId ? { documentId: sub.documentId } : {}),
+                              ...(cursor ? { after: cursor } : {}),
+                              limit: maxEvents !== undefined ? Math.max(1, maxEvents - emitted) : 50,
+                            }),
+                          { interruptible: true },
+                        );
+                        if (page.cursor) cursor = page.cursor;
+                        if (page.events.length === 0) {
+                          return encoder.encode(": keep-alive\n\n");
+                        }
+                        let sseText = "";
+                        for (const evt of page.events) {
+                          if (maxEvents !== undefined && emitted >= maxEvents) break;
+                          let resolvedDoc: Record<string, unknown> | null = null;
+                          if (sub.needsDocument && evt.documentId && evt.type !== "document.deleted") {
+                            const found = yield* integration(
+                              () =>
+                                tenant.documents.findById({
+                                  collection: sub.collection,
+                                  id: evt.documentId!,
+                                  ...(sub.selectFields ? { select: sub.selectFields } : {}),
+                                }),
+                              { interruptible: true },
+                            );
+                            if (found) resolvedDoc = found as unknown as Record<string, unknown>;
+                          }
+                          const payload = yield* integration(() => sub.projectEvent(evt, resolvedDoc), {
+                            interruptible: true,
+                          });
+                          sseText += `id: ${evt.cursor}\nevent: next\ndata: ${JSON.stringify(payload)}\n\n`;
+                          emitted += 1;
+                        }
+                        return encoder.encode(sseText);
+                      });
+
+                      return Stream.fromEffectRepeat(pollChunk).pipe(
+                        Stream.takeWhile((chunk): chunk is Uint8Array => chunk !== undefined),
+                        Stream.interruptWhen(Effect.sleep(`${windowMs} millis`)),
+                        Stream.catch(() => Stream.empty),
+                      );
+                    }),
+                  );
+
+                  const body = Stream.make(encoder.encode(": subscribed\n\n")).pipe(
+                    Stream.concat(stream),
+                    Stream.concat(Stream.make(encoder.encode("event: complete\ndata: \n\n"))),
+                  );
+                  return {
+                    status: 200,
+                    headers: {
+                      "content-type": "text/event-stream; charset=utf-8",
+                      "cache-control": "no-store",
+                      "x-accel-buffering": "no",
+                    } as Record<string, string>,
+                    body: Stream.toReadableStream(body),
+                  } satisfies ZelavisRouteResponse;
+                }
 
                 const result = yield* integration(() =>
                   executeGraphQL({
@@ -925,43 +1124,7 @@ export function createAppCapabilitiesEndpointGroup(
                           baseOrigin,
                         },
                       ),
-                    resolveRelatedDocuments: tenant
-                      ? (targetCollection, ids, targetSelect) =>
-                          present(
-                            Effect.gen(function* () {
-                              const out = new Map<string, Record<string, unknown>>();
-                              if (isReservedCollectionName(targetCollection) || ids.length === 0) return out;
-                              // Verify the caller can read the target collection on the GraphQL lens!
-                              const readCap = visibleGraph.capabilities.find(
-                                (c) =>
-                                  c.origin.kind === "collection" &&
-                                  c.origin.collection === targetCollection &&
-                                  c.action === "get" &&
-                                  isCapabilityVisibleInLens(c, "graphql") &&
-                                  canUseCapability(c, ctx.principal),
-                              );
-                              if (!readCap) return out;
-                              const loaded = yield* Effect.forEach(
-                                ids,
-                                (id) =>
-                                  integration(() =>
-                                    tenant.documents.findById({
-                                      collection: targetCollection,
-                                      id,
-                                      ...(targetSelect && targetSelect.length > 0 ? { select: targetSelect } : {}),
-                                    }),
-                                  ).pipe(
-                                    Effect.map((doc) => [id, doc] as const),
-                                  ),
-                                { concurrency: 4 },
-                              );
-                              for (const [id, doc] of loaded) {
-                                if (doc) out.set(id, doc as unknown as Record<string, unknown>);
-                              }
-                              return out;
-                            }),
-                          )
-                      : undefined,
+                    resolveRelatedDocuments: makeRelationLoader(),
                   }),
                 );
 
@@ -970,9 +1133,598 @@ export function createAppCapabilitiesEndpointGroup(
                   headers: {
                     "content-type": "application/json",
                     "cache-control": "no-store",
-                  },
+                  } as Record<string, string>,
                   body: result,
+                } satisfies ZelavisRouteResponse;
+              }),
+            ),
+        },
+        {
+          id: "app.capabilities.graphql.subscriptions",
+          method: "GET",
+          path: "/graphql/subscriptions",
+          spec: {
+            operationId: "subscribeAppGraphQL",
+            summary: "Stream GraphQL real-time collection subscriptions over SSE from the zelavis/db event log",
+            description: "Accepts a GraphQL `subscription` query string via `?query=...`, enforces depth/complexity and collection permissions, and streams `event: next` frames over `text/event-stream`.",
+            tags: ["app", "graphql"],
+            mcp: { exclude: true },
+            queryParams: {
+              query: { type: "string", required: true, description: "GraphQL subscription operation document." },
+              variables: { type: "string", description: "Optional JSON-encoded GraphQL variables." },
+              operationName: { type: "string", description: "Optional operation name." },
+              after: { type: "string", description: "Optional event cursor to resume from." },
+              replay: { type: "string", enum: ["true", "false"], description: "When `true` and `after` is omitted, replay from the start of the log." },
+              maxEvents: { type: "integer", description: "Optional bounded maximum number of events to stream before completing." },
+              pollMs: { type: "integer", description: "Optional event-log poll interval in milliseconds (25..5000)." },
+              windowMs: { type: "integer", description: "Optional stream window duration in milliseconds (200..60000)." },
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            responses: { 200: { description: "GraphQL-over-SSE stream (`text/event-stream`)" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const gqlQuery = ctx.query.get("query")?.trim() ?? "";
+                if (!gqlQuery) {
+                  return { status: 400, body: { errors: [{ message: "Query parameter `query` is required." }] } };
+                }
+                let gqlVariables: Record<string, unknown> | undefined;
+                const rawVars = ctx.query.get("variables");
+                if (rawVars && rawVars.trim()) {
+                  const parsedVars = yield* Effect.result(evaluate((): unknown => JSON.parse(rawVars)));
+                  if (parsedVars._tag === "Failure" || !isRecord(parsedVars.success)) {
+                    return { status: 400, body: { errors: [{ message: "`variables` must be a valid JSON object." }] } };
+                  }
+                  gqlVariables = parsedVars.success;
+                }
+                const gqlOperationName = ctx.query.get("operationName") ?? undefined;
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const tenant = options.database ? options.database.forTenant(tenantId) : undefined;
+                if (!tenant) {
+                  return { status: 503, body: { errors: [{ message: "Project database is unavailable." }] } };
+                }
+                if (activeGraphqlSubscriptions >= maxGraphqlSubscriptions) {
+                  return { status: 503, body: { errors: [{ message: "GraphQL subscription capacity reached." }] } };
+                }
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const projection = graphqlInterfaceLens.project(visibleGraph);
+                const prepared = prepareGraphQLSubscription({
+                  projection,
+                  query: gqlQuery,
+                  variables: gqlVariables,
+                  operationName: gqlOperationName,
+                  resolveRelatedDocuments: (targetCollection, ids, targetSelect) =>
+                    present(
+                      Effect.gen(function* () {
+                        const out = new Map<string, Record<string, unknown>>();
+                        if (isReservedCollectionName(targetCollection) || ids.length === 0) return out;
+                        const readCap = visibleGraph.capabilities.find(
+                          (c) =>
+                            c.origin.kind === "collection" &&
+                            c.origin.collection === targetCollection &&
+                            c.action === "get" &&
+                            isCapabilityVisibleInLens(c, "graphql") &&
+                            canUseCapability(c, ctx.principal),
+                        );
+                        if (!readCap) return out;
+                        const loaded = yield* integration(() =>
+                          tenant.documents.findByIds({
+                            collection: targetCollection,
+                            ids,
+                            ...(targetSelect && targetSelect.length > 0 ? { select: targetSelect } : {}),
+                          }),
+                        );
+                        for (const doc of loaded) {
+                          out.set(doc.id, doc as unknown as Record<string, unknown>);
+                        }
+                        return out;
+                      }),
+                    ),
+                });
+                if (!prepared.ok) {
+                  return { status: 400, body: { errors: prepared.errors } };
+                }
+                const sub = prepared.subscription;
+                authorizeAppCapability(sub.fieldInfo.readCapability, ctx.principal, "graphql");
+                const headerAfter = ctx.request.headers.get("last-event-id") ?? undefined;
+                const startAfter = (sub.after ?? ctx.query.get("after") ?? headerAfter) as EventCursor | undefined;
+                const replay = ctx.query.get("replay") === "true";
+                const maxEventsRaw = Number(ctx.query.get("maxEvents"));
+                const maxEvents = Number.isInteger(maxEventsRaw) && maxEventsRaw > 0 ? Math.min(500, maxEventsRaw) : undefined;
+                const pollRaw = Number(ctx.query.get("pollMs"));
+                const pollMs = Number.isInteger(pollRaw) && pollRaw >= 25 ? Math.min(5000, pollRaw) : 200;
+                const windowRaw = Number(ctx.query.get("windowMs"));
+                const windowMs = Number.isInteger(windowRaw) && windowRaw >= 200 ? Math.min(60_000, windowRaw) : 25_000;
+                const encoder = new TextEncoder();
+
+                let cursor = startAfter;
+                if (!cursor && !replay) {
+                  const head = yield* integration(() => tenant.events.read({ collection: sub.collection, limit: 1000 }));
+                  cursor = head.cursor;
+                }
+
+                const stream = Stream.unwrap(
+                  Effect.gen(function* () {
+                    yield* Effect.acquireRelease(
+                      Effect.sync(() => { activeGraphqlSubscriptions += 1; }),
+                      () => Effect.sync(() => { activeGraphqlSubscriptions = Math.max(0, activeGraphqlSubscriptions - 1); }),
+                    );
+                    let emitted = 0;
+                    let firstTick = true;
+                    const pollChunk = Effect.gen(function* () {
+                      if (!firstTick) {
+                        yield* Effect.sleep(`${pollMs} millis`);
+                      }
+                      firstTick = false;
+                      if (maxEvents !== undefined && emitted >= maxEvents) {
+                        return undefined as Uint8Array | undefined;
+                      }
+                      const page = yield* integration(
+                        () =>
+                          tenant.events.read({
+                            collection: sub.collection,
+                            ...(sub.documentId ? { documentId: sub.documentId } : {}),
+                            ...(cursor ? { after: cursor } : {}),
+                            limit: maxEvents !== undefined ? Math.max(1, maxEvents - emitted) : 50,
+                          }),
+                        { interruptible: true },
+                      );
+                      if (page.cursor) cursor = page.cursor;
+                      if (page.events.length === 0) {
+                        return encoder.encode(": keep-alive\n\n");
+                      }
+                      let sseText = "";
+                      for (const evt of page.events) {
+                        if (maxEvents !== undefined && emitted >= maxEvents) break;
+                        let resolvedDoc: Record<string, unknown> | null = null;
+                        if (sub.needsDocument && evt.documentId && evt.type !== "document.deleted") {
+                          const found = yield* integration(
+                            () =>
+                              tenant.documents.findById({
+                                collection: sub.collection,
+                                id: evt.documentId!,
+                                ...(sub.selectFields ? { select: sub.selectFields } : {}),
+                              }),
+                            { interruptible: true },
+                          );
+                          if (found) resolvedDoc = found as unknown as Record<string, unknown>;
+                        }
+                        const payload = yield* integration(() => sub.projectEvent(evt, resolvedDoc), {
+                          interruptible: true,
+                        });
+                        sseText += `id: ${evt.cursor}\nevent: next\ndata: ${JSON.stringify(payload)}\n\n`;
+                        emitted += 1;
+                      }
+                      return encoder.encode(sseText);
+                    });
+
+                    return Stream.fromEffectRepeat(pollChunk).pipe(
+                      Stream.takeWhile((chunk): chunk is Uint8Array => chunk !== undefined),
+                      Stream.interruptWhen(Effect.sleep(`${windowMs} millis`)),
+                      Stream.catch(() => Stream.empty),
+                    );
+                  }),
+                );
+
+                const body = Stream.make(encoder.encode(": subscribed\n\n")).pipe(
+                  Stream.concat(stream),
+                  Stream.concat(Stream.make(encoder.encode("event: complete\ndata: \n\n"))),
+                );
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "text/event-stream; charset=utf-8",
+                    "cache-control": "no-store",
+                    "x-accel-buffering": "no",
+                  },
+                  body: Stream.toReadableStream(body),
                 };
+              }),
+            ),
+        },
+        {
+          id: "app.capabilities.jsonrpc.openrpc",
+          method: "GET",
+          path: "/jsonrpc/openrpc.json",
+          spec: {
+            operationId: "getAppOpenRpc",
+            summary: "Read this App's projected OpenRPC 1.3.2 specification",
+            description: "Projects caller-visible collections, Data Lenses, and workloads into an OpenRPC 1.3.2 discovery document.",
+            tags: ["app", "jsonrpc"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            responses: { 200: { description: "OpenRPC 1.3.2 document" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const reqUrl = new URL(ctx.request.url);
+                const projection = jsonRpcInterfaceLens.project(visibleGraph, {
+                  serverUrl: `${reqUrl.origin}${reqUrl.pathname.replace(/\/openrpc\.json$/, "")}`,
+                });
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "application/json",
+                    "cache-control": "no-store",
+                    etag: `"${projection.revision}"`,
+                  },
+                  body: projection.openRpc,
+                };
+              }),
+            ),
+        },
+        {
+          id: "app.capabilities.jsonrpc.execute",
+          rawRequestBody: true,
+          method: "POST",
+          path: "/jsonrpc",
+          spec: {
+            operationId: "executeAppJsonRpc",
+            summary: "Execute a JSON-RPC 2.0 single or batch request against this App's Capability Graph",
+            description: "Supports JSON-RPC 2.0 single calls, bounded batch arrays, notifications, `rpc.discover`, and pushed-down `_projection`.",
+            tags: ["app", "jsonrpc"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            responses: { 200: { description: "JSON-RPC 2.0 response object or batch array" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const origin = ctx.request.headers.get("origin");
+                if (
+                  origin !== null &&
+                  origin !== new URL(ctx.request.url).origin &&
+                  !options.allowedMcpOrigins?.includes(origin)
+                ) {
+                  return {
+                    status: 403,
+                    body: { jsonrpc: "2.0", id: null, error: { code: -32003, message: "Cross-origin JSON-RPC request refused." } },
+                  };
+                }
+                const rawText = yield* integration(() => ctx.request.text());
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const reqUrl = new URL(ctx.request.url);
+                const baseOrigin = reqUrl.origin;
+                const projection = jsonRpcInterfaceLens.project(visibleGraph, {
+                  serverUrl: `${baseOrigin}${reqUrl.pathname}`,
+                });
+                const result = yield* integration(() =>
+                  executeJsonRpcRequest({
+                    projection,
+                    rawBody: rawText,
+                    invokeCapability: (cap, args, pushedProjection) =>
+                      executeLensPlan(
+                        {
+                          capability: cap,
+                          lens: "jsonrpc",
+                          tenantId,
+                          args,
+                          ...(pushedProjection ? { projection: pushedProjection } : {}),
+                        },
+                        {
+                          principal: ctx.principal,
+                          platform: ctx.platform,
+                          request: ctx.request,
+                          baseOrigin,
+                        },
+                      ),
+                  }),
+                );
+                return {
+                  status: result.status,
+                  headers: {
+                    ...(result.body !== undefined ? { "content-type": "application/json" } : {}),
+                    "cache-control": "no-store",
+                  },
+                  body: result.body ?? null,
+                };
+              }),
+            ),
+        },
+        {
+          id: "app.capabilities.odata.service",
+          method: "GET",
+          path: "/odata",
+          spec: {
+            operationId: "getAppODataService",
+            summary: "Read this App's OData v4 Service Document",
+            tags: ["app", "odata"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            responses: { 200: { description: "OData v4 Service Document" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const reqUrl = new URL(ctx.request.url);
+                const projection = odataInterfaceLens.project(visibleGraph, {
+                  serviceRootUrl: `${reqUrl.origin}${reqUrl.pathname.replace(/\/+$/, "")}`,
+                });
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "application/json; odata.metadata=minimal",
+                    "odata-version": ODATA_VERSION,
+                    "cache-control": "no-store",
+                    etag: `"${projection.revision}"`,
+                  },
+                  body: projection.serviceDocument,
+                };
+              }),
+            ),
+        },
+        {
+          id: "app.capabilities.odata.metadata",
+          method: "GET",
+          path: "/odata/$metadata",
+          spec: {
+            operationId: "getAppODataMetadata",
+            summary: "Read this App's OData v4 CSDL XML metadata document",
+            tags: ["app", "odata"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            responses: { 200: { description: "OData v4 CSDL XML ($metadata)" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const reqUrl = new URL(ctx.request.url);
+                const projection = odataInterfaceLens.project(visibleGraph, {
+                  serviceRootUrl: `${reqUrl.origin}${reqUrl.pathname.replace(/\/\$metadata$/, "")}`,
+                });
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "application/xml; charset=utf-8",
+                    "odata-version": ODATA_VERSION,
+                    "x-zelavis-capability-revision": projection.revision,
+                    "cache-control": "no-store",
+                  },
+                  body: projection.metadataXml,
+                };
+              }),
+            ),
+        },
+        ...(["GET", "POST"] as const).map((odataMethod) => ({
+          id: odataMethod === "GET" ? "app.capabilities.odata.entitySetGet" : "app.capabilities.odata.entitySetPost",
+          method: odataMethod,
+          path: "/odata/:entitySet",
+          spec: {
+            operationId: odataMethod === "GET" ? "queryAppODataEntitySet" : "createAppODataEntity",
+            summary: odataMethod === "GET" ? "Query an OData v4 EntitySet" : "Create an OData v4 Entity",
+            tags: ["app", "odata"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "OData v4 JSON response" } },
+          },
+          handler: (ctx: ZelavisRouteContext<AppCapabilitiesController>) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const reqUrl = new URL(ctx.request.url);
+                const baseOrigin = reqUrl.origin;
+                const rawSegment = ctx.params.entitySet ?? "";
+                const parsed = parseODataEntitySegment(rawSegment);
+                const rootPath = reqUrl.pathname.slice(0, reqUrl.pathname.lastIndexOf("/"));
+                const projection = odataInterfaceLens.project(visibleGraph, {
+                  serviceRootUrl: `${baseOrigin}${rootPath}`,
+                });
+                return yield* integration(() =>
+                  executeODataRequest({
+                    projection,
+                    method: odataMethod,
+                    entitySet: parsed.entitySet,
+                    ...(parsed.entityId ? { entityId: parsed.entityId } : {}),
+                    query: ctx.query,
+                    body: ctx.body,
+                    invokeCapability: (cap, args, pushedProjection) =>
+                      executeLensPlan(
+                        {
+                          capability: cap,
+                          lens: "odata",
+                          tenantId,
+                          args,
+                          ...(pushedProjection ? { projection: pushedProjection } : {}),
+                        },
+                        {
+                          principal: ctx.principal,
+                          platform: ctx.platform,
+                          request: ctx.request,
+                          baseOrigin,
+                        },
+                      ),
+                  }),
+                );
+              }),
+            ),
+        })),
+        ...(["GET", "PATCH", "DELETE"] as const).map((odataMethod) => ({
+          id: `app.capabilities.odata.entity.${odataMethod.toLowerCase()}`,
+          method: odataMethod,
+          path: "/odata/:entitySet/:id",
+          spec: {
+            operationId: `odataAppEntity${odataMethod}`,
+            summary: `${odataMethod} a single OData v4 Entity by ID`,
+            tags: ["app", "odata"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "OData v4 Entity response" } },
+          },
+          handler: (ctx: ZelavisRouteContext<AppCapabilitiesController>) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const reqUrl = new URL(ctx.request.url);
+                const baseOrigin = reqUrl.origin;
+                const withoutId = reqUrl.pathname.slice(0, reqUrl.pathname.lastIndexOf("/"));
+                const rootPath = withoutId.slice(0, withoutId.lastIndexOf("/"));
+                const projection = odataInterfaceLens.project(visibleGraph, {
+                  serviceRootUrl: `${baseOrigin}${rootPath}`,
+                });
+                return yield* integration(() =>
+                  executeODataRequest({
+                    projection,
+                    method: odataMethod,
+                    entitySet: ctx.params.entitySet ?? "",
+                    entityId: ctx.params.id ?? "",
+                    query: ctx.query,
+                    body: ctx.body,
+                    invokeCapability: (cap, args, pushedProjection) =>
+                      executeLensPlan(
+                        {
+                          capability: cap,
+                          lens: "odata",
+                          tenantId,
+                          args,
+                          ...(pushedProjection ? { projection: pushedProjection } : {}),
+                        },
+                        {
+                          principal: ctx.principal,
+                          platform: ctx.platform,
+                          request: ctx.request,
+                          baseOrigin,
+                        },
+                      ),
+                  }),
+                );
+              }),
+            ),
+        })),
+        {
+          id: "app.capabilities.connect.proto",
+          method: "GET",
+          path: "/connect/schema.proto",
+          spec: {
+            operationId: "getAppProtoSchema",
+            summary: "Read this App's projected proto3 (.proto) schema",
+            description: "Projects caller-visible collections, Data Lenses, and workloads into a proto3 service and message contract.",
+            tags: ["app", "connect"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+              format: { type: "string", enum: ["proto", "json"], description: "Return raw `.proto` text (`proto`) or `{ revision, packageName, serviceName, proto }` JSON (`json`)." },
+            },
+            responses: { 200: { description: "Proto3 schema contract" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const projection = connectInterfaceLens.project(visibleGraph);
+                if (ctx.query.get("format") === "json") {
+                  return {
+                    status: 200,
+                    headers: {
+                      "content-type": "application/json",
+                      "cache-control": "no-store",
+                      etag: `"${projection.revision}"`,
+                    } as Record<string, string>,
+                    body: {
+                      revision: projection.revision,
+                      packageName: projection.packageName,
+                      serviceName: projection.serviceName,
+                      fullServiceName: projection.fullServiceName,
+                      proto: projection.proto,
+                    },
+                  } satisfies ZelavisRouteResponse;
+                }
+                return {
+                  status: 200,
+                  headers: {
+                    "content-type": "text/plain; charset=utf-8",
+                    "x-zelavis-capability-revision": projection.revision,
+                    "cache-control": "no-store",
+                  } as Record<string, string>,
+                  body: projection.proto,
+                } satisfies ZelavisRouteResponse;
+              }),
+            ),
+        },
+        {
+          id: "app.capabilities.connect.rpc",
+          method: "POST",
+          path: "/connect/:service/:method",
+          spec: {
+            operationId: "executeAppConnectRpc",
+            summary: "Execute a gRPC / Connect Protocol v1 unary JSON RPC against this App",
+            description: "Dispatches `POST /app/connect/<package>.<Service>/<Method>` with Connect status codes and optional `fieldMask` pushdown.",
+            tags: ["app", "connect"],
+            mcp: { exclude: true },
+            queryParams: {
+              tenantId: { type: "string", description: "Optional Tenant ID (requires `database.inspect` when addressing another Tenant)." },
+            },
+            responses: { 200: { description: "Connect Protocol JSON response" } },
+          },
+          handler: (ctx) =>
+            runSafe(() =>
+              Effect.gen(function* () {
+                const origin = ctx.request.headers.get("origin");
+                if (
+                  origin !== null &&
+                  origin !== new URL(ctx.request.url).origin &&
+                  !options.allowedMcpOrigins?.includes(origin)
+                ) {
+                  return {
+                    status: 403,
+                    headers: { "content-type": "application/json", "connect-protocol-version": "1" },
+                    body: { code: "permission_denied", message: "Cross-origin Connect RPC request refused." },
+                  };
+                }
+                const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+                const graph = yield* integration(() => graphForTenant(tenantId));
+                const visibleGraph = graphVisibleTo(graph, ctx.principal);
+                const projection = connectInterfaceLens.project(visibleGraph);
+                const baseOrigin = new URL(ctx.request.url).origin;
+                return yield* integration(() =>
+                  executeConnectRequest({
+                    projection,
+                    serviceName: ctx.params.service ?? "",
+                    methodName: ctx.params.method ?? "",
+                    payload: ctx.body,
+                    invokeCapability: (cap, args, pushedProjection) =>
+                      executeLensPlan(
+                        {
+                          capability: cap,
+                          lens: "connect",
+                          tenantId,
+                          args,
+                          ...(pushedProjection ? { projection: pushedProjection } : {}),
+                        },
+                        {
+                          principal: ctx.principal,
+                          platform: ctx.platform,
+                          request: ctx.request,
+                          baseOrigin,
+                        },
+                      ),
+                  }),
+                );
               }),
             ),
         },

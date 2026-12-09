@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
-import { resolveLocalPackageManifest } from "../../../dist/adapters/_local-runtime.js";
+import { resolveLocalPackageManifest } from "../../../dist/adapters/services/local-services.js";
 
 test("the package.json manifest is automatically resolved and validated", async () => {
   const manifest = resolveLocalPackageManifest(new URL("..", import.meta.url).pathname);

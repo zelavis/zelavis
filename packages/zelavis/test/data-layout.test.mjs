@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, rename } from "node:f
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Effect } from "effect";
-import { commitDataSwap, dataFormatOnDisk, settleDataSwap, swapInMigratedData, undoDataSwap } from "../dist/adapters/_node-data-layout.js";
+import { commitDataSwap, dataFormatOnDisk, settleDataSwap, swapInMigratedData, undoDataSwap } from "../dist/adapters/storage/_node-data-layout.js";
 
 async function project() {
   const root = await mkdtemp(join(tmpdir(), "zelavis-data-layout-"));
@@ -94,7 +94,7 @@ test("an undo that cannot find the data it set aside refuses instead of guessing
 });
 
 test("a host that will not start on the migrated data gets the old data and its own engine back, and the failure is the one reported", async () => {
-  const { startOnSwappedData } = await import("../dist/adapters/_node-data-layout.js");
+  const { startOnSwappedData } = await import("../dist/adapters/storage/_node-data-layout.js");
   const { root, paths, migrated } = await project();
   try {
     await run(swapInMigratedData(paths, { migratedShards: migrated, from: 2, to: 4, stamp: "s1", engine: "1.0.0" }));
@@ -120,7 +120,7 @@ test("a host that will not start on the migrated data gets the old data and its 
 });
 
 test("retained data is listed with its size and removed only by an exact name, never while a swap is unsettled", async () => {
-  const { listRetainedData, removeRetainedData } = await import("../dist/adapters/_node-data-layout.js");
+  const { listRetainedData, removeRetainedData } = await import("../dist/adapters/storage/_node-data-layout.js");
   const { root, paths, migrated } = await project();
   try {
     const { retained } = await run(swapInMigratedData(paths, { migratedShards: migrated, from: 2, to: 4, stamp: "s1" }));
@@ -144,8 +144,8 @@ test("retained data is listed with its size and removed only by an exact name, n
 });
 
 test("finalizeMigration auto-cleans empty pre-upgrade backups after commit but keeps non-empty backups", async () => {
-  const { listRetainedData } = await import("../dist/adapters/_node-data-layout.js");
-  const { finalizeMigration } = await import("../dist/adapters/_node-project-runtime.js");
+  const { listRetainedData } = await import("../dist/adapters/storage/_node-data-layout.js");
+  const { finalizeMigration } = await import("../dist/adapters/projects/_node-project-runtime.js");
 
   // Empty migrated database: auto-cleaned after commit, retained omitted from report, live data untouched.
   const emptyCase = await project();

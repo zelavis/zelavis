@@ -9,7 +9,7 @@ import test from "node:test";
 import { Effect } from "effect";
 
 import { parseRecipeManifest } from "zelavis/recipe";
-import { adoptionPending, applyAdoption, commitAdoption, detectAdoption, revertAdoption } from "../dist/adapters/_recipe-adoption.js";
+import { adoptionPending, applyAdoption, commitAdoption, detectAdoption, revertAdoption } from "../dist/adapters/recipes/_recipe-adoption.js";
 
 const ADOPT = {
   state: "legacy.json",

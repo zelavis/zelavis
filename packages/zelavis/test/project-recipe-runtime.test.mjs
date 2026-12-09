@@ -5,9 +5,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { createLocalProjectRuntime } from "../dist/adapters/_local-project-runtime.js";
+import { createLocalProjectRuntime } from "../dist/adapters/projects/_local-project-runtime.js";
 import { zelavis, createMemorySystemStore } from "../dist/index.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
 import { createProjectForwarder } from "../dist/platform/project-gateway.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 

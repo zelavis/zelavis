@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createRecipeProjectRuntime } from "../dist/adapters/_recipe-project-runtime.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { materializeRecipeArtifact, digestArtifactDirectory } from "../dist/adapters/_recipe-artifact.js";
+import { createRecipeProjectRuntime } from "../dist/adapters/recipes/_recipe-project-runtime.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { materializeRecipeArtifact, digestArtifactDirectory } from "../dist/adapters/recipes/_recipe-artifact.js";
 
 const MANIFEST = {
   contract: 1,

@@ -1,7 +1,7 @@
 /**
  * DNS message encoding and decoding (RFC 1035), just enough to ask a zone's authoritative servers for a TXT record
  * and read the flags that say whether the answer is authoritative. Pure: no host APIs, no imports. The transport lives
- * in `adapters/_node-authoritative-dns.ts`.
+ * in `adapters/network/_node-authoritative-dns.ts`.
  *
  * Every bound is checked before anything is copied: input of at most 65535 bytes, labels of 1-63 bytes, names of at
  * most 255 bytes on the wire, at most 64 compression pointers per name and at most 256 records per section. Names are

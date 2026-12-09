@@ -13,7 +13,7 @@ import { Effect } from "effect";
 
 import { zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { generateAgentCertificate } from "../dist/adapters/_agent-certificate.js";
+import { generateAgentCertificate } from "../dist/adapters/agent/_agent-certificate.js";
 import { createNodeEnrollmentAuthority } from "../dist/platform/node-enrollment.js";
 import { runAgentCommand } from "../dist/cli/agent.js";
 import { runWorkerCommand } from "../dist/cli/worker.js";

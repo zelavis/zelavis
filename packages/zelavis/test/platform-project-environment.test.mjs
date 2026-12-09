@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 // `projectProcessEnvironment` is its own leaf module (a Project's host reads it too),
 // so the regression imports it directly rather than scraping the built bundle.
-import { projectProcessEnvironment } from "../dist/adapters/_project-process-environment.js";
+import { projectProcessEnvironment } from "../dist/adapters/projects/_project-process-environment.js";
 
 test("Project children do not inherit Platform secrets", () => {
   const planted = {

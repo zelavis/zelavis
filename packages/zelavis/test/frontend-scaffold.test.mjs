@@ -8,7 +8,7 @@ import {
   readScaffoldOutput,
   resolveCreatePackageBin,
   runCreatePackage,
-} from "../dist/adapters/_package-scaffold.js";
+} from "../dist/adapters/services/_package-scaffold.js";
 import { createMemorySystemStore, zelavis } from "../dist/index.js";
 import { Effect } from "effect";
 

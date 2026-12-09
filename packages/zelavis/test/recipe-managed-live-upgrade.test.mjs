@@ -9,10 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createLocalProjectRuntime } from "../dist/adapters/_local-project-runtime.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { digestArtifactDirectory } from "../dist/adapters/_recipe-artifact.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+import { createLocalProjectRuntime } from "../dist/adapters/projects/_local-project-runtime.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { digestArtifactDirectory } from "../dist/adapters/recipes/_recipe-artifact.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 import { createProjectManager } from "../dist/project.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
 import { entry, sleep, sourcesIn } from "./fixtures/managed-live.mjs";

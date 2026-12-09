@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { createMemorySystemStore } from "../dist/index.js";
 import { collectDnsProviders } from "../dist/edge/dns-provider.js";
 import { createEdgeDnsController, DNS_CONNECTIONS_NAMESPACE } from "../dist/edge/dns-connections.js";
-import { createCloudflareDnsProvider } from "../dist/adapters/_dns-cloudflare.js";
+import { createCloudflareDnsProvider } from "../dist/adapters/providers/_dns-cloudflare.js";
 import { fakeDnsProvider, FAKE_TOKEN, pluginEntry } from "./_dns-provider-fake.mjs";
 
 const SECRET = "edge-dns-test-master-secret-0123456789";
