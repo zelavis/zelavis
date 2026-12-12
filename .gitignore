@@ -48,7 +48,7 @@ test-results/
 .claude/
 
 # Wrangler local state
-.wrangler/
+/website/.wrangler/
 
 # Editor directories and files
 .idea/

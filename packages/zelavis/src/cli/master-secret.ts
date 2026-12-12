@@ -2,12 +2,13 @@ import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/pro
 import { dirname, join, resolve } from "node:path";
 import { Effect } from "effect";
 import { acquireLocalDataOwnership } from "../adapters/runtime/_local-ownership.js";
-import { createNodeMasterSecretProvider } from "../adapters/storage/_node-master-secret.js";
+import { createNodeMasterSecretProvider, installedLegacyMasterSecretReader } from "../adapters/storage/_node-master-secret.js";
 import { createLocalSqliteSystemStore } from "../adapters/storage/_sqlite-system-store.js";
 import { evaluate, integration, IntegrationFailure, present } from "../core/runtime/effect-boundary.js";
 import { AUTH_TENANT_ID } from "../db/naming.js";
 import { openNodeDatabase, type OpenNodeDatabase } from "../db/node-host.js";
 import {
+  attachMasterSecretProvider,
   createMasterSecretRecoveryPayload,
   inspectPlatformMasterSecret,
   MasterSecretCustodyError,
@@ -120,7 +121,7 @@ export function runMasterSecretCommand(args: readonly string[]): Promise<void> {
         ...(status.fingerprint ? [`Fingerprint: ${status.fingerprint}`] : []),
         ...(status.expectedFingerprint ? [`Expected fingerprint: ${status.expectedFingerprint}`] : []),
         ...(status.matchesExpected !== undefined ? [`Matches store: ${status.matchesExpected ? "yes" : "NO"}`] : []),
-        ...(status.legacyInStore ? ["Legacy in-store secret: present (will move to OS custody on next start)"] : []),
+        ...(status.legacyInStore ? ["Legacy in-store secret: present"] : []),
       ].join("\n"));
       if (status.matchesExpected === false || (status.expectedFingerprint && !status.present)) {
         process.exitCode = 1;
@@ -191,6 +192,7 @@ export function runMasterSecretCommand(args: readonly string[]): Promise<void> {
         return yield* new IntegrationFailure(new Error(`No Platform System Store found at ${storeFile}.`));
       }
       const lease = yield* integration(() => acquireLocalDataOwnership(dataDirectory, "maintenance"));
+      attachMasterSecretProvider(store, provider, yield* installedLegacyMasterSecretReader());
       let identityDb: OpenNodeDatabase | undefined;
       yield* Effect.gen(function* () {
         const identityShardsDir = join(dataDirectory, "identity-database", "shards");

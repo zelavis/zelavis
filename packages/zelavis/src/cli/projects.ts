@@ -6,10 +6,11 @@ import { decodeSetAccountAccessInput } from "../auth/access/access.js";
 import { decodeRoleDefinitionInput } from "../auth/roles/catalogue.js";
 import { decodeEmailSettingsInput } from "../app/email/contracts.js";
 import { normalizeProjectUpdatePolicy, type ZelavisProjectRecord } from "../project.js";
+import { normalizeFirecrackerMigrationPolicy } from "../backends/firecracker/migration-policy.js";
 import { createZelavisClient, type CreateInvitationInput, type ZelavisTenantBackup, type ZelavisTenantRestoreMode } from "../sdk/fetch.js";
 
 const usage =
-  "zelavis projects <list|recipes|versions|setup|setup-audit|registration-settings|set-registration-settings|auth-method-settings|set-auth-method-settings|passkey-settings|set-passkey-settings|oauth-connections|configure-oauth-connection|remove-oauth-connection|mfa-policy|set-mfa-policy|rotate-auth-keys|email-settings|set-email-settings|send-test-email|email-deliveries|invitations|invite|resend-invitation|revoke-invitation|set-account-access|roles|create-role|update-role|delete-role|domains|hosted-zones|add-domain|verify-domain|remove-domain|get|create|clone|prune-previews|rename|start|stop|restart|upgrade|switch-version|retained-data|remove-retained-data|logs|remove|tenants|system-views|create-tenant|delete-tenant|branch-tenant|merge-branch|recovery-window|workflows|backup-schedules|create-backup-schedule|delete-backup-schedule|run-backup|backup-runs|verify-backup|restore-backup|drill-backup|storage|export-tenant|export-stream|images|create-image|delete-image|verify-image|prune-images|restore-tenant> [id|name] [new-name] [--id ID] [--recipe NAME] [--engine-version EXACT] [--method ID] [--software-version V] [--branch NAME] [--ttl-ms N] [--expires-at ISO] [--mask JSON] [--no-media] [--no-pause-workloads] [--no-start] [--restart] [--async] [--reveal] [--install-host-packages] [--tenant ID] [--table NAME] [--confirm ID] [--to ID] [--view NAME] [--limit N] [--after CURSOR] [--output FILE] [--file BACKUP.json] [--into empty|purge|merge] [--outbox leave|copy] [--as-of CURSOR|--as-of-time ISO] [--dry-run] [--resolve JSON] [--data JSON] [--recovery-key KEY] [--schedule NAME] [--durability crash|power] [--until-consistent] [--storage sqlite|lmdb|rocksdb] [--keep N] [--tls external|managed] [--dns manual|automatic] [--revision N] [--url URL] [--token TOKEN] [--json]";
+  "zelavis projects <list|recipes|versions|setup|setup-audit|registration-settings|set-registration-settings|auth-method-settings|set-auth-method-settings|passkey-settings|set-passkey-settings|oauth-connections|configure-oauth-connection|remove-oauth-connection|mfa-policy|set-mfa-policy|rotate-auth-keys|email-settings|set-email-settings|send-test-email|email-deliveries|invitations|invite|resend-invitation|revoke-invitation|set-account-access|roles|create-role|update-role|delete-role|domains|hosted-zones|add-domain|verify-domain|remove-domain|get|create|clone|prune-previews|rename|start|stop|restart|upgrade|switch-version|retained-data|remove-retained-data|logs|remove|tenants|system-views|create-tenant|delete-tenant|branch-tenant|merge-branch|recovery-window|workflows|backup-schedules|create-backup-schedule|delete-backup-schedule|run-backup|backup-runs|verify-backup|restore-backup|drill-backup|storage|export-tenant|export-stream|images|create-image|delete-image|verify-image|prune-images|restore-tenant|firecracker-migration|set-firecracker-migration> [id|name] [new-name] [--id ID] [--recipe NAME] [--engine-version EXACT] [--method ID] [--software-version V] [--branch NAME] [--ttl-ms N] [--expires-at ISO] [--mask JSON] [--no-media] [--no-pause-workloads] [--no-start] [--restart] [--async] [--reveal] [--install-host-packages] [--tenant ID] [--table NAME] [--confirm ID] [--to ID] [--view NAME] [--limit N] [--after CURSOR] [--output FILE] [--file BACKUP.json] [--into empty|purge|merge] [--outbox leave|copy] [--as-of CURSOR|--as-of-time ISO] [--dry-run] [--resolve JSON] [--data JSON] [--recovery-key KEY] [--schedule NAME] [--durability crash|power] [--until-consistent] [--storage sqlite|lmdb|rocksdb] [--keep N] [--tls external|managed] [--dns manual|automatic] [--revision N] [--url URL] [--token TOKEN] [--json]";
 
 /**
  * A backup file read back, checked only for being one.
@@ -193,7 +194,7 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
   if (after !== undefined && untilConsistent) throw new Error("--until-consistent starts an export; it takes no --after.");
   if (confirm !== undefined && !["delete-tenant", "delete-image", "delete-backup-schedule"].includes(action)) throw new Error("--confirm is only supported by projects delete-tenant, delete-image and delete-backup-schedule.");
   if (durability !== undefined && action !== "storage") throw new Error("--durability is only supported by projects storage.");
-  const dataActions = ["create-backup-schedule", "set-registration-settings", "set-auth-method-settings", "set-passkey-settings", "configure-oauth-connection", "set-mfa-policy", "set-email-settings", "set-account-access", "invite", "create-role", "update-role", "set-update-policy"];
+  const dataActions = ["create-backup-schedule", "set-registration-settings", "set-auth-method-settings", "set-passkey-settings", "configure-oauth-connection", "set-mfa-policy", "set-email-settings", "set-account-access", "invite", "create-role", "update-role", "set-update-policy", "set-firecracker-migration"];
   if (data !== undefined && !dataActions.includes(action)) throw new Error(`--data is only supported by projects ${dataActions.join(", ")}.`);
   if (recoveryKey !== undefined && action !== "restore-backup") throw new Error("--recovery-key is only supported by projects restore-backup.");
   if (scheduleFilter !== undefined && action !== "backup-runs") throw new Error("--schedule is only supported by projects backup-runs.");
@@ -464,6 +465,18 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
       print(policy, () => policy.mode === "manual"
         ? "Update policy: manual"
         : `Update policy: auto (${policy.channel ?? "patch"})${policy.window ? ` window ${policy.window.startHourUtc}:00-${policy.window.endHourUtc}:00 UTC` : ""}`);
+      return;
+    }
+    case "firecracker-migration": {
+      const state = yield* integration(() => client.projects.firecrackerMigration(requireTarget("id")));
+      print(state, () => state.migration ? `Firecracker migration ${state.migration.status}${state.migration.error ? `\n${state.migration.error}` : ""}` : "Firecracker migration has no policy.");
+      return;
+    }
+    case "set-firecracker-migration": {
+      if (data === undefined) throw new Error("projects set-firecracker-migration requires --data JSON.");
+      const policy = normalizeFirecrackerMigrationPolicy(JSON.parse(data));
+      const state = yield* integration(() => client.projects.setFirecrackerMigration(requireTarget("id"), policy));
+      print(state, () => state.policy.enabled ? "Firecracker migration enabled." : "Firecracker migration disabled.");
       return;
     }
     case "get":

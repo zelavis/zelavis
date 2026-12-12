@@ -3,18 +3,21 @@ import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { Semaphore } from "effect";
 import {
   BACKEND_MIGRATION_PHASES,
   ZelavisBackendMigrationError,
+  ZelavisDeploymentBackendConflictError,
   ZelavisIsolationPolicyError,
   allocateProjectUidGid,
   buildHardenedSystemdUnitProperties,
   compareIsolationProfiles,
   createBackendMigrationController,
+  createBuiltinDeploymentBackends,
   createDeploymentBackendManager,
-  createEnforcingDeploymentBackends,
-  createFirecrackerDeploymentBackend,
-  detectFirecrackerBackend,
+  createDeploymentBackendProjectRuntime,
+  detectFirecrackerMicroVm,
   validateFirecrackerMicroVmSpec,
   validateHardenedNativeProfile,
   validateOciContainerPolicy,
@@ -25,7 +28,7 @@ import {
   createNodeBackendHostProbes,
   verifyLinuxHardenedExecution,
 } from "../dist/adapters/node.js";
-import { createMemorySystemStore } from "../dist/index.js";
+import { createMemorySystemStore, createProjectManager } from "../dist/index.js";
 
 function createFakeHost(options = {}) {
   const existingPaths = new Set(options.existingPaths ?? []);
@@ -191,7 +194,7 @@ test("enforcing Docker/OCI policy accepts locked-down specs and rejects floating
   assert.ok(res.violations.some((v) => v.includes("encrypted")));
 });
 
-test("Firecracker detection refuses without fallback when KVM/jailer is absent and validates microVM confinement specs", async () => {
+test("Firecracker microVM isolation is an optional Native mode that refuses without fallback when KVM/jailer is absent", async () => {
   const noKvmHost = createFakeHost({
     platform: "linux",
     existingPaths: [],
@@ -200,11 +203,11 @@ test("Firecracker detection refuses without fallback when KVM/jailer is absent a
       jailer: { stdout: "Jailer v1.9.1\n" },
     },
   });
-  const noKvmDetection = await detectFirecrackerBackend(noKvmHost);
+  const noKvmDetection = await detectFirecrackerMicroVm(noKvmHost);
   assert.equal(noKvmDetection.state, "unavailable");
   assert.equal(noKvmDetection.healthy, false);
   assert.equal(noKvmDetection.details?.kvmAvailable, false);
-  assert.match(noKvmDetection.error ?? "", /\/dev\/kvm.*not fall back to native/i);
+  assert.match(noKvmDetection.error ?? "", /\/dev\/kvm.*not fall back to standard process isolation/i);
 
   const readyHost = createFakeHost({
     platform: "linux",
@@ -214,11 +217,67 @@ test("Firecracker detection refuses without fallback when KVM/jailer is absent a
       jailer: { stdout: "Jailer v1.9.1\n" },
     },
   });
-  const readyDetection = await detectFirecrackerBackend(readyHost);
+  const readyDetection = await detectFirecrackerMicroVm(readyHost);
   assert.equal(readyDetection.state, "ready");
   assert.equal(readyDetection.installed, true);
   assert.equal(readyDetection.healthy, true);
   assert.equal(readyDetection.version, "1.9.1");
+
+  // Built-in backends stay Native + Docker, with Firecracker exposed as a Native isolation option.
+  const stubDriver = { name: "stub-native", runtimeKinds: ["native"] };
+  const stubMicroVmDriver = { name: "stub-native-microvm", runtimeKinds: ["native"] };
+  const readyStore = createMemorySystemStore();
+  const readyManager = createDeploymentBackendManager({
+    store: readyStore,
+    backends: createBuiltinDeploymentBackends({
+      host: readyHost,
+      nativeProjectRuntime: stubDriver,
+      nativeMicroVmProjectRuntime: stubMicroVmDriver,
+    }),
+  });
+  const snapshots = await readyManager.list();
+  assert.deepEqual(snapshots.map((b) => b.id), ["native", "docker"]);
+  const nativeSnap = snapshots.find((b) => b.id === "native");
+  assert.equal(nativeSnap?.isolationMode, "process");
+  assert.equal(nativeSnap?.capabilities.isolationBoundary, "process");
+  assert.equal(nativeSnap?.isolationModes?.find((m) => m.id === "microvm")?.state, "ready");
+  assert.equal(nativeSnap?.isolationModes?.find((m) => m.id === "microvm")?.available, true);
+
+  // Switching Native to microvm succeeds on a KVM-capable VPS with a registered microVM driver.
+  const updatedPolicy = await readyManager.setIsolation("native", "microvm");
+  assert.equal(updatedPolicy.isolationModes?.native, "microvm");
+  assert.equal(readyManager.projectCapabilities("native", "microvm")?.isolationBoundary, "microvm");
+  const updatedNative = (await readyManager.list()).find((b) => b.id === "native");
+  assert.equal(updatedNative?.isolationMode, "microvm");
+  assert.equal(updatedNative?.capabilities.isolationBoundary, "microvm");
+
+  // Switching to microvm on a VPS without /dev/kvm refuses with ConflictError and never falls back.
+  const noKvmManager = createDeploymentBackendManager({
+    store: createMemorySystemStore(),
+    backends: createBuiltinDeploymentBackends({
+      host: noKvmHost,
+      nativeProjectRuntime: stubDriver,
+      nativeMicroVmProjectRuntime: stubMicroVmDriver,
+    }),
+  });
+  await assert.rejects(
+    () => noKvmManager.setIsolation("native", "microvm"),
+    (err) => err instanceof ZelavisDeploymentBackendConflictError && /\/dev\/kvm/i.test(err.message),
+  );
+  assert.equal(noKvmManager.projectCapabilities("native")?.isolationBoundary, "process");
+
+  // Switching to microvm when KVM is ready but no microVM runtime driver is registered also refuses honestly.
+  const detectOnlyManager = createDeploymentBackendManager({
+    store: createMemorySystemStore(),
+    backends: createBuiltinDeploymentBackends({
+      host: readyHost,
+      nativeProjectRuntime: stubDriver,
+    }),
+  });
+  await assert.rejects(
+    () => detectOnlyManager.setIsolation("native", "microvm"),
+    (err) => err instanceof ZelavisDeploymentBackendConflictError && /no registered Project runtime driver/i.test(err.message),
+  );
 
   const validVm = {
     projectId: "proj-vm",
@@ -265,6 +324,8 @@ test("profile comparison matrix captures real native-Linux baseline evidence for
   assert.deepEqual(profiles.map((p) => p.id), ["native", "hardened-native", "docker", "firecracker"]);
   assert.equal(profiles.find((p) => p.id === "native")?.enforcing, false);
   assert.equal(profiles.find((p) => p.id === "hardened-native")?.enforcing, true);
+  assert.equal(profiles.find((p) => p.id === "firecracker")?.backend, "native");
+  assert.equal(profiles.find((p) => p.id === "firecracker")?.isolationMode, "microvm");
   assert.equal(profiles.find((p) => p.id === "firecracker")?.sharedKernel, false);
   assert.ok((profiles.find((p) => p.id === "hardened-native")?.measuredBaseline.coldStartMs ?? 0) > 0);
 });
@@ -283,7 +344,7 @@ test("durable backend migration traverses every phase, refuses unavailable targe
   });
   const manager = createDeploymentBackendManager({
     store,
-    backends: createEnforcingDeploymentBackends({ host: readyHost }),
+    backends: createBuiltinDeploymentBackends({ host: readyHost }),
   });
   const controller = createBackendMigrationController({ store, backends: manager });
 
@@ -316,11 +377,15 @@ test("durable backend migration traverses every phase, refuses unavailable targe
       migrationId: "mig-happy",
       projectId: "proj-1",
       sourceBackend: "native",
-      targetBackend: "firecracker",
+      sourceIsolationMode: "process",
+      targetBackend: "native",
+      targetIsolationMode: "microvm",
     },
     happyHooks,
   );
   assert.equal(committed.phase, "committed");
+  assert.equal(committed.sourceIsolationMode, "process");
+  assert.equal(committed.targetIsolationMode, "microvm");
   assert.equal(committed.cutoverCommitted, true);
   assert.deepEqual(committed.phaseHistory, [
     "requested",
@@ -371,7 +436,9 @@ test("durable backend migration traverses every phase, refuses unavailable targe
       migrationId: "mig-crash",
       projectId: "proj-1",
       sourceBackend: "native",
-      targetBackend: "firecracker",
+      sourceIsolationMode: "process",
+      targetBackend: "native",
+      targetIsolationMode: "microvm",
       stopAfterPhase: "restoring_target",
     },
     happyHooks,
@@ -390,18 +457,13 @@ test("durable backend migration traverses every phase, refuses unavailable targe
   assert.equal(recovered.phase, "rolled_back");
   assert.equal(reconcileRollback, true);
 
-  // Unavailable target (KVM absent) refuses with explanation and never falls back to native
+  // Unavailable target isolation mode (KVM absent) refuses with explanation and never falls back to process
   const noKvmStore = createMemorySystemStore();
   const noKvmManager = createDeploymentBackendManager({
     store: noKvmStore,
-    backends: [
-      ...createEnforcingDeploymentBackends({
-        host: createFakeHost({ platform: "linux", existingPaths: [] }),
-      }).filter((b) => b.id !== "firecracker"),
-      createFirecrackerDeploymentBackend({
-        host: createFakeHost({ platform: "linux", existingPaths: [] }),
-      }),
-    ],
+    backends: createBuiltinDeploymentBackends({
+      host: createFakeHost({ platform: "linux", existingPaths: [] }),
+    }),
   });
   const noKvmController = createBackendMigrationController({ store: noKvmStore, backends: noKvmManager });
   await assert.rejects(
@@ -411,7 +473,9 @@ test("durable backend migration traverses every phase, refuses unavailable targe
           migrationId: "mig-no-kvm",
           projectId: "proj-2",
           sourceBackend: "native",
-          targetBackend: "firecracker",
+          sourceIsolationMode: "process",
+          targetBackend: "native",
+          targetIsolationMode: "microvm",
         },
         happyHooks,
       ),
@@ -466,7 +530,7 @@ test("native Linux host verification proves real unshare, hardened systemd-run c
     assert.ok((verification.isolatedUid ?? 0) >= 1_000);
 
     const realProbes = createNodeBackendHostProbes();
-    const fcDetection = await detectFirecrackerBackend(realProbes);
+    const fcDetection = await detectFirecrackerMicroVm(realProbes);
     if (!fcDetection.details?.kvmAvailable) {
       assert.equal(fcDetection.state, "unavailable");
       assert.match(fcDetection.error ?? "", /\/dev\/kvm/i);
@@ -474,4 +538,116 @@ test("native Linux host verification proves real unshare, hardened systemd-run c
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("Native Projects keep their locked mode across policy changes, restarts and host capability loss", async () => {
+  const calls = [];
+  const driver = (name) => ({
+    name,
+    runtimeKinds: ["native"],
+    capabilities: () => ({ statelessRuntimeReplicas: false }),
+    async prepare(project) { calls.push(`${name}:prepare:${project.id}`); },
+    async status(id) { calls.push(`${name}:status:${id}`); return { status: "stopped" }; },
+    async close() {},
+  });
+  let qualified = true;
+  let hardenedReady = true;
+  const nativeOptions = {
+    host: createFakeHost({ platform: "linux", existingPaths: ["/dev/kvm", "/sys/fs/cgroup/cgroup.controllers", "/run/systemd/system"] }),
+    nativeProjectRuntime: driver("process"),
+    nativeMicroVmProjectRuntime: driver("microvm"),
+    nativeHardenedProjectRuntime: driver("hardened-os"),
+    nativeHardenedQualification: {
+      supports: recipe => recipe.name === "acme/app",
+      probe: async () => ({ ready: hardenedReady }),
+    },
+    nativeMicroVmQualification: {
+      supports: recipe => recipe.name === "acme/app",
+      probe: async () => ({ ready: qualified }),
+    },
+  };
+  const backends = createBuiltinDeploymentBackends(nativeOptions);
+  const claimEntered = Promise.withResolvers();
+  const allowClaim = Promise.withResolvers();
+  const data = createMemorySystemStore();
+  const store = {
+    ...data,
+    async setIfAbsent(namespace, key, value) {
+      if (namespace === "projects" && key === "vm") {
+        claimEntered.resolve();
+        await allowClaim.promise;
+      }
+      return data.setIfAbsent(namespace, key, value);
+    },
+  };
+  const permit = Semaphore.makeUnsafe(1);
+  const manager = createDeploymentBackendManager({ store, backends, policyMutationPermit: permit });
+  const runtime = createDeploymentBackendProjectRuntime({ store, backends });
+  const projects = await createProjectManager({
+    store,
+    projectRecipes: [{
+      service: { name: "acme/app", kind: "app", version: "1.0.0", project: { runtimeKinds: ["native"] } },
+      specifier: "acme/app", status: "installed", source: "official",
+    }],
+    autoReconcile: false,
+    backendPolicyPermit: permit,
+    resolveRuntimeIsolationMode: (id, recipe, version, owner) => manager.resolveProjectIsolationMode(id, recipe, version, owner),
+    runtime,
+  });
+  await store.set("projects", "legacy", { runtimeKind: "native" });
+  await runtime.status("legacy");
+  assert.equal((await manager.list()).find(({ id }) => id === "native").isolationMode, "microvm");
+
+  const created = projects.create({ name: "vm", recipeName: "acme/app", start: false });
+  await Promise.race([claimEntered.promise, created]);
+  let policyChanged = false;
+  const switched = manager.setIsolation("native", "process").then(policy => { policyChanged = true; return policy; });
+  await setImmediate();
+  const policyDuringClaim = policyChanged;
+  allowClaim.resolve();
+  const [vm, policy] = await Promise.all([created, switched]);
+  assert.equal(policyDuringClaim, false);
+  assert.equal(vm.isolationMode, "microvm");
+  assert.equal(policy.isolationModes.native, "process");
+  assert.equal((await projects.create({ name: "explicit-process", recipeName: "acme/app", start: false })).isolationMode, "process");
+  assert.equal((await manager.setIsolation("native", "auto")).isolationModes, undefined);
+  const recipe = { name: "acme/app" };
+  assert.equal(await manager.resolveProjectIsolationMode("native", { ...recipe, isolation: {
+    resources: { cpuMillicores: { limit: 500, enforcement: "required" } },
+  } }), "hardened-os");
+  qualified = false;
+  assert.equal((await projects.create({ name: "linux", recipeName: "acme/app", start: false })).isolationMode, "hardened-os");
+  assert.equal((await manager.list()).find(({ id }) => id === "native").isolationMode, "hardened-os");
+  assert.equal(await manager.resolveProjectIsolationMode("native", { name: "acme/other" }), "process");
+  assert.equal(await manager.resolveProjectIsolationMode("native", recipe, "1.0.0"), "process");
+  assert.equal((await projects.create({ name: "owned", recipeName: "acme/app", start: false, ownerProjectId: "linux" })).isolationMode, "process");
+  hardenedReady = false;
+  assert.equal((await projects.create({ name: "after-loss", recipeName: "acme/app", start: false })).isolationMode, "process");
+  await runtime.status("vm");
+  await runtime.status("linux");
+  await runtime.status("legacy");
+  assert.deepEqual(calls, ["process:status:legacy", "microvm:prepare:vm", "process:prepare:explicit-process", "hardened-os:prepare:linux",
+    "process:prepare:owned", "process:prepare:after-loss", "microvm:status:vm", "hardened-os:status:linux", "process:status:legacy"]);
+
+  const afterRestart = createDeploymentBackendProjectRuntime({ store, backends });
+  await afterRestart.status("vm");
+  assert.equal(calls.at(-1), "microvm:status:vm");
+  const withoutMicroVm = createDeploymentBackendProjectRuntime({
+    store, backends: createBuiltinDeploymentBackends({ ...nativeOptions, nativeMicroVmProjectRuntime: undefined }),
+  });
+  await assert.rejects(withoutMicroVm.status("vm"), /No Project driver is registered/);
+  await store.set("projects", "invalid", { runtimeKind: "native", isolationMode: "constructor" });
+  await assert.rejects(runtime.status("invalid"), /No Project driver is registered/);
+  assert.equal(calls.at(-1), "microvm:status:vm");
+  await projects.close();
+
+  const legacyStore = createMemorySystemStore();
+  await legacyStore.set("deployment-backends", "policy", {
+    defaultBackend: "native", enabledBackends: ["native"], isolationModes: { native: "microvm" },
+  });
+  await legacyStore.set("projects", "under-legacy-policy", { runtimeKind: "native" });
+  const legacyManager = createDeploymentBackendManager({ store: legacyStore, backends });
+  await legacyManager.initializeProjectAssignments();
+  await legacyManager.setIsolation("native", "process");
+  assert.equal((await legacyStore.get("projects", "under-legacy-policy")).value.isolationMode, "microvm");
 });

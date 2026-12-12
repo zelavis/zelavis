@@ -136,7 +136,7 @@ export const inspectZelavisInstallationProgram = Effect.fn("Installation.inspect
     const keyPath = `${paths.configDirectory}/master.key`;
     const present = yield* integration(() => host.exists(keyPath));
     if (!present) {
-      return { status: "warning", detail: `${keyPath}: absent (will be created on install/start, or provided by ZELAVIS_MASTER_SECRET).` };
+      return { status: "warning", detail: `${keyPath}: absent. Upgraded installations can use service-account custody, and ZELAVIS_MASTER_SECRET can supply an explicit key.` };
     }
     const permissions = yield* integration(() => host.dataOwner(keyPath, receipt?.mode === "system" ? scope.account : undefined));
     const badOwner = permissions?.expectedUid !== undefined && permissions.uid !== permissions.expectedUid;

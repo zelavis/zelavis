@@ -8,7 +8,7 @@ import { InvalidBackup } from "../db/errors.js";
 import { systemStoreComponent } from "../platform/platform-backups.js";
 import { join, resolve } from "node:path";
 import { attachMasterSecretProvider, loadPlatformMasterSecret, type MasterSecretProvider } from "../platform/master-secret.js";
-import { createNodeMasterSecretProvider } from "./storage/_node-master-secret.js";
+import { installedLegacyMasterSecretReader, selectNodeMasterSecretProvider } from "./storage/_node-master-secret.js";
 import { createZelavisEdgePreviews } from "../edge/previews.js";
 import { createAuthoritativeDnsTxtResolver } from "./network/_node-authoritative-dns.js";
 export { namecheapRegistrar, createNamecheapRegistrar } from "./providers/_registrar-namecheap.js";
@@ -32,6 +32,7 @@ import { createAgentProcessClient } from "./agent/_agent-ipc.js";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { Cause, Effect, Exit, Option, Scope } from "effect";
 import { integration, IntegrationFailure, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
+import { isRecord, isString, objectFields, parseJson } from "../core/json-validation.js";
 import type { AppShardPlacementNode } from "../platform/app-data-placement.js";
 import { createNodeEnrollmentAuthority } from "../platform/node-enrollment.js";
 import { publishAgentTrust, publishEnrollmentEndpoint } from "../platform/node-routes.js";
@@ -68,10 +69,13 @@ import {
   createLocalFrontendDirectoryResolver,
   createLocalServiceSources,
   createLocalRuntimeServiceImporter,
+  resolveBundledServiceDirectory,
 } from "./services/local-services.js";
 import type { LocalRuntimeServiceOptions } from "./services/local-service-options.js";
 import { createLocalRuntimeServicePackageInstaller } from "./services/package-installer.js";
 import { createBuiltinDeploymentBackends } from "../backends/index.js";
+import { createFirecrackerProjectRuntime, FIRECRACKER_PROJECT_OPERATION } from "./firecracker/_firecracker-project-runtime.js";
+import { createHardenedProjectRuntime, HARDENED_PROJECT_OPERATION } from "./projects/_hardened-project-runtime.js";
 import { createNodeBackendHostProbes } from "./runtime/_node-backend-host.js";
 export { createNodeBackendHostProbes } from "./runtime/_node-backend-host.js";
 export {
@@ -339,10 +343,11 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
         stores.add(systemStore);
         attachMasterSecretProvider(
           systemStore,
-          options.masterSecretProvider ?? createNodeMasterSecretProvider({
+          options.masterSecretProvider ?? (yield* selectNodeMasterSecretProvider(systemStore, {
             dataDirectory,
             ...(options.installation?.configDirectory ? { configDirectory: options.installation.configDirectory } : {}),
-          }),
+          })),
+          yield* installedLegacyMasterSecretReader(options.installation?.prefix),
         );
       }
 
@@ -633,8 +638,62 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
           agent: operationAgent,
           signer: platformAuthority.signer,
           store: systemStore,
+          allowsOperation: (id) => id !== FIRECRACKER_PROJECT_OPERATION && id !== HARDENED_PROJECT_OPERATION,
         });
       }
+
+      // These privileged operations are only reachable from Project lifecycle
+      // code. The installed manifest is deliberately absent from the public
+      // host-operation catalogue and accepts no caller-supplied paths.
+      const firecrackerAgent = hostAgentClient && platformAuthority && systemStore &&
+        options.installation?.instance === "default"
+        ? hostAgentClient : undefined;
+      const firecrackerOperations = firecrackerAgent ? createHostOperationBroker({
+        agent: firecrackerAgent,
+        signer: platformAuthority!.signer,
+        store: systemStore!,
+        allowsOperation: (id) => id === FIRECRACKER_PROJECT_OPERATION,
+        rateLimit: false,
+      }) : undefined;
+      const firecrackerInvoker = firecrackerAgent && firecrackerOperations ? createAgentHostOperationInvoker({
+        broker: { submit: (input, principal) => firecrackerOperations.submit({ ...input, deadlineMs: 120_000 }, principal) },
+        agent: firecrackerAgent,
+        principal: { id: "system:platform:firecracker", type: "system", permissions: ["server.backends.manage"] },
+        timeoutMs: 120_000,
+      }) : undefined;
+      const bundledApp = firecrackerInvoker && resolveBundledServiceDirectory("@zelavis/app");
+      const bundledAppVersion = bundledApp
+        ? yield* integration(() => readFile(join(bundledApp, "package.json"), "utf8")).pipe(Effect.map((body) =>
+          parseJson(body, objectFields<{ version: string }>({ version: isString })).version))
+        : undefined;
+      const firecracker = projectsEnabled && !isProjectRuntime ? createFirecrackerProjectRuntime({ execute: firecrackerInvoker?.execute, bundledAppVersion,
+        projectsDirectory: projectOptions?.directory ? resolve(projectOptions.directory) : join(dataDirectory, "projects"),
+      }) : undefined;
+      const firecrackerQualification = firecracker && (projectOptions?.remoteDispatch || projectLeases || appShards
+        ? { ...firecracker.qualification, probe: () => Promise.resolve({ ready: false, error: "New Firecracker Projects require a single-node installation with local App data." }) }
+        : firecracker.qualification);
+      const hardenedAgent = firecrackerAgent;
+      const hardenedOperations = hardenedAgent ? createHostOperationBroker({
+        agent: hardenedAgent, signer: platformAuthority!.signer, store: systemStore!, rateLimit: false,
+        allowsOperation: id => id === HARDENED_PROJECT_OPERATION,
+      }) : undefined;
+      const hardenedInvoker = hardenedAgent && hardenedOperations ? createAgentHostOperationInvoker({
+        broker: { submit: (input, principal) => hardenedOperations.submit({ ...input, deadlineMs: 60_000 }, principal) },
+        agent: hardenedAgent,
+        principal: { id: "system:platform:hardened-linux", type: "system", permissions: ["server.backends.manage"] },
+        timeoutMs: 60_000,
+      }) : undefined;
+      const hardened = projectsEnabled && !isProjectRuntime && hardenedInvoker ? createHardenedProjectRuntime({
+        execute: hardenedInvoker.execute,
+        supportsLocalProjects: !projectOptions?.remoteDispatch && !projectLeases && !appShards,
+        retainedProxyPort: id => present(Effect.gen(function* () {
+          const project = (yield* integration(() => systemStore!.get("projects", id)))?.value;
+          if (!isRecord(project) || project.isolationMode !== "hardened-os" || !isRecord(project.runtime) ||
+              project.runtime.status !== "running" || !isString(project.runtime.url)) return undefined;
+          const port = Number(/^http:\/\/127\.0\.0\.1:([0-9]{4,5})$/u.exec(project.runtime.url)?.[1]);
+          return port >= 1024 && port <= 65535 ? port : undefined;
+        })),
+      }) : undefined;
 
       let edgeManager: ZelavisEdgeManager | undefined;
       let edgeRoutes: ZelavisEdgeRouteStore | undefined;
@@ -748,11 +807,25 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
           systemStore,
           publicSiteFetch: fetchNodeSite,
           projectRuntime: projectsEnabled ? projectRuntime : undefined,
+          ...(firecracker?.migration ? { firecrackerMigration: {
+            ...firecracker.migration,
+            candidate: (project) => projectOptions?.remoteDispatch || projectLeases || appShards
+              ? present(new IntegrationFailure(new Error("Firecracker migration requires local placement and local App data.")))
+              : firecracker.migration!.candidate(project),
+            cleanupSource: (project) => projectRuntime!.destroy(project.id),
+          } } : {}),
           deploymentBackends: isProjectRuntime
             ? undefined
             : createBuiltinDeploymentBackends({
                 host: createNodeBackendHostProbes(),
                 nativeProjectRuntime: projectsEnabled ? projectRuntime : undefined,
+                nativeHardenedProjectRuntime: hardened?.driver,
+                nativeHardenedQualification: hardened ? {
+                  probe: hardened.probe,
+                  supports: (recipe) => recipe.name === "@zelavis/app" && recipe.version === bundledAppVersion && !recipe.managed && !recipe.install,
+                } : undefined,
+                nativeMicroVmProjectRuntime: firecracker?.driver,
+                nativeMicroVmQualification: firecrackerQualification,
               }),
           ...(hostOperations ? { hostOperations } : {}),
           ...(cloudCapacity ? { cloudCapacity } : {}),

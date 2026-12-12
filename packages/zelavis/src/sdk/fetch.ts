@@ -152,6 +152,8 @@ import type {
   ZelavisProjectUpdatePolicy,
 } from "../project.js";
 export type { ZelavisProjectUpdatePolicy };
+import type { FirecrackerMigrationPolicy, FirecrackerMigrationState } from "../backends/firecracker/migration-policy.js";
+export type { FirecrackerMigrationPolicy, FirecrackerMigrationState };
 import type { ZelavisProjectIsolationIntent } from "../project-isolation.js";
 import type {
   ZelavisEdgeAdapterStatus,
@@ -1783,6 +1785,8 @@ export interface ZelavisProjectsClient {
   updatePolicy(projectId: string): Promise<ZelavisProjectUpdatePolicy>;
   /** Configures the Project's automatic recipe update policy (`manual` or `auto` with `channel` and optional UTC `window`). Needs `project.runtime.manage`. */
   setUpdatePolicy(projectId: string, policy: ZelavisProjectUpdatePolicy): Promise<ZelavisProjectUpdatePolicy>;
+  firecrackerMigration(projectId: string): Promise<{ available: boolean; migration?: FirecrackerMigrationState }>;
+  setFirecrackerMigration(projectId: string, policy: FirecrackerMigrationPolicy): Promise<FirecrackerMigrationState>;
   logs(projectId: string): Promise<readonly ZelavisProjectLogEntry[]>;
   remove(projectId: string): Promise<{ readonly deleted: boolean }>;
   recipes(): Promise<readonly ZelavisProjectRecipeSummary[]>;
@@ -3449,6 +3453,10 @@ function createProjectsClient(
         method: "PUT",
         body: policy,
       }).then((result) => result.policy),
+    firecrackerMigration: (projectId) => json(projectPath(projectId, "firecracker-migration")),
+    setFirecrackerMigration: (projectId, policy) => json<{ migration: FirecrackerMigrationState }>(
+      projectPath(projectId, "firecracker-migration"), { method: "PUT", body: policy },
+    ).then((result) => result.migration),
     logs: (projectId) =>
       present(Effect.gen(function* () {
     return ((yield* integrationValue(json<{ logs: readonly ZelavisProjectLogEntry[] }>(projectPath(projectId, "logs"))))).logs;

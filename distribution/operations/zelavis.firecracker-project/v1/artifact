@@ -1,0 +1,231 @@
+#!/bin/sh
+# Invoked by the root operation Agent. Every path and command is host-owned.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH LC_ALL=C
+umask 077
+
+profiles=/etc/zelavis/firecracker
+state=/var/lib/zelavis-firecracker
+die() { printf '%s\n' "$1" >&2; exit 1; }
+root_entry() {
+  [ -e "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u' "$1")" = 0 ] &&
+    test -z "$(find "$1" -maxdepth 0 -perm /022 -printf x)"
+}
+profile_ready() {
+  [ "$(id -u)" = 0 ] && [ "$(uname -s)" = Linux ] &&
+    root_entry /etc/zelavis && root_entry "$profiles" && root_entry "$profile" &&
+    [ -c /dev/kvm ] && ( : <>/dev/kvm ) &&
+    [ -f /sys/fs/cgroup/cgroup.controllers ] && systemctl show-environment >/dev/null 2>&1 || return 1
+  for file in firecracker jailer vmlinux rootfs.ext4 VERSION APP_VERSION SHA256SUMS; do
+    [ -f "$profile/$file" ] && root_entry "$profile/$file" || return 1
+  done
+  [ -x "$profile/firecracker" ] && [ -x "$profile/jailer" ] &&
+    command -v mke2fs >/dev/null && command -v fallocate >/dev/null &&
+    command -v setfacl >/dev/null && command -v flock >/dev/null && getent group zelavis >/dev/null
+}
+
+[ "$#" -ge 6 ] && [ "$1" = --action ] || die 'Invalid Firecracker operation arguments.'
+action=$2
+shift 2
+attempt=
+if [ "$1" = --attempt ] && [ "$#" = 6 ]; then
+  attempt=$2
+  printf '%s' "$attempt" | grep -Eq '^[0-9a-f]{32}$' || die 'Invalid Firecracker migration attempt.'
+  shift 2
+fi
+[ "$#" = 4 ] && [ "$1" = --project ] && [ "$3" = --release ] || die 'Invalid Firecracker operation arguments.'
+project=$2
+release=$4
+case "$action:$attempt" in
+  discard:) die 'Discard requires a migration attempt.' ;;
+  start:*|discard:*|probe:|check:|stop:|destroy:) ;;
+  *) die 'Invalid Firecracker operation.' ;;
+esac
+exact_version() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$'; }
+exact_version "$release" || die 'Invalid Firecracker guest release.'
+[ "${#release}" -le 64 ] || die 'Invalid Firecracker guest release.'
+profile=$profiles/$release
+case "$project" in ''|*[!a-z0-9-]*|-*|*-|*--*) die 'Invalid Firecracker Project identifier.' ;; esac
+[ "${#project}" -le 256 ] || die 'Invalid Firecracker Project identifier.'
+
+if [ "$action" = probe ]; then
+  if profile_ready && [ "$(cat "$profile/VERSION")" = "$release" ] &&
+    app_version=$(cat "$profile/APP_VERSION") && [ "${#app_version}" -le 64 ] && exact_version "$app_version"; then
+    printf '{"ready":true,"version":"%s","appVersion":"%s"}\n' "$release" "$app_version"
+  else
+    printf '{"ready":false}\n'
+  fi
+  exit 0
+fi
+
+[ "$(id -u)" = 0 ] || die 'Firecracker lifecycle requires the root host Agent.'
+jail=p-$(printf '%s' "$project" | sha256sum | cut -c1-24)
+unit=zelavis-firecracker-${jail}.service
+ensure_stopped() {
+  loaded=$(systemctl list-units --all --full --plain --no-legend "$unit") || die 'Cannot determine Firecracker unit ownership.'
+  [ -z "$loaded" ] || systemctl stop "$unit" || die 'Firecracker did not stop.'
+}
+require_inactive() {
+  active=$(systemctl list-units --all --full --plain --no-legend --state=active,activating,reloading,deactivating "$unit") ||
+    die 'Cannot determine whether Firecracker is stopped.'
+  [ -z "$active" ] || die 'A Firecracker unit without a matching migration reservation is still active.'
+}
+
+if [ "$action" = start ]; then
+  profile_ready || die 'Firecracker host profile is unavailable.'
+  [ "$(cat "$profile/VERSION")" = "$release" ] || die 'Firecracker guest release profile differs.'
+  if [ ! -e "$state" ]; then install -d -o root -g zelavis -m 0750 "$state"; fi
+elif [ ! -e "$state" ]; then
+  if [ "$action" = discard ]; then require_inactive
+  elif [ "$action" != check ]; then ensure_stopped
+  fi
+  printf '{}\n'
+  exit 0
+fi
+root_entry "$state" || die 'Invalid Firecracker state directory.'
+exec 9>"$state/lock"
+flock -w 20 9 || die 'Another Firecracker host operation is still running.'
+base=$state/jails
+home=$base/firecracker/$jail
+root=$home/root
+identity=$state/$jail.identity
+release_lock=$state/$jail.release
+reservation=$state/$jail.migration
+
+case "$action" in
+  stop|destroy|discard)
+    if [ "$action" = discard ]; then
+      if [ ! -e "$reservation" ]; then require_inactive; printf '{}\n'; exit 0; fi
+      root_entry "$reservation" && [ "$(cat "$reservation")" = "$attempt" ] || die 'Firecracker disk belongs to another migration.'
+    fi
+    ensure_stopped
+    if [ "$action" = discard ] || { [ "$action" = destroy ] && [ -f "$identity" ] && [ "$(cat "$identity")" = "$project" ]; }; then
+      rm -rf --one-file-system -- "$home"
+      rm -f -- "$identity"
+      rm -f -- "$release_lock"
+      rm -f -- "$state/$jail.uid"
+      rm -f -- "$reservation"
+    fi
+    printf '{}\n'
+    exit 0
+    ;;
+  start|check) ;;
+  *) die 'Invalid Firecracker operation.' ;;
+esac
+
+if [ -n "$attempt" ]; then
+  if [ -e "$reservation" ]; then
+    root_entry "$reservation" && [ "$(cat "$reservation")" = "$attempt" ] || die 'Firecracker disk belongs to another migration.'
+  elif [ -e "$identity" ] || [ -e "$home" ]; then
+    die 'A Firecracker disk already exists for this Project.'
+  else
+    printf '%s' "$attempt" > "$reservation.pending"
+    mv -T -- "$reservation.pending" "$reservation"
+    sync -f "$state"
+  fi
+fi
+
+if [ -e "$identity" ]; then
+  root_entry "$identity" && [ "$(cat "$identity")" = "$project" ] || die 'Firecracker jail identity differs from Project.'
+else
+  [ ! -e "$home" ] || die 'An unowned Firecracker jail exists.'
+fi
+if [ -e "$release_lock" ]; then
+  root_entry "$release_lock" && [ "$(cat "$release_lock")" = "$release" ] || die 'Firecracker disk is locked to another guest release.'
+fi
+if [ "$action" = check ]; then printf '{}\n'; exit 0; fi
+printf '%s' "$project" > "$identity.pending"
+mv -T -- "$identity.pending" "$identity"
+printf '%s' "$release" > "$release_lock.pending"
+mv -T -- "$release_lock.pending" "$release_lock"
+if systemctl is-active --quiet "$unit" && [ -S "$root/sock/guest.sock" ]; then
+  chown --no-dereference root:root "$root"
+  chmod 0711 "$root"
+  printf '{}\n'
+  exit 0
+fi
+ensure_stopped
+
+# The host administrator reserves this range for Firecracker. Refuse collisions.
+uid=$((50000 + 0x$(printf '%s' "$jail" | cut -c3-6) % 12000))
+if getent passwd "$uid" >/dev/null || getent group "$uid" >/dev/null; then
+  die 'Allocated Firecracker UID or GID belongs to a host account.'
+fi
+for reservation in "$state"/p-*.uid; do
+  [ -f "$reservation" ] || continue
+  if [ "$reservation" != "$state/$jail.uid" ] && [ "$(cat "$reservation")" = "$uid" ]; then
+    die 'Firecracker UID/GID is already reserved for another Project.'
+  fi
+done
+printf '%s' "$uid" > "$state/$jail.uid"
+
+# Verify exactly the files used for boot and execution. The root-owned profile
+# is independent of the writable disks and can be verified without mounting them.
+(cd "$profile" && sha256sum --strict --status -c SHA256SUMS) || die 'Firecracker profile digest verification failed.'
+for file in firecracker jailer vmlinux rootfs.ext4 VERSION APP_VERSION; do
+  awk -v file="$file" '$2 == file || $2 == "*" file { matches++ } END { exit (matches == 1 ? 0 : 1) }' "$profile/SHA256SUMS" || die 'Firecracker profile is missing a unique digest.'
+done
+for folder in "$base" "$base/firecracker" "$home"; do
+  if [ ! -e "$folder" ]; then install -d -o root -g root -m 0711 "$folder"; fi
+  root_entry "$folder" || die 'Firecracker jail has an unsafe parent.'
+done
+# Jailer makes its chroot writable by its UID while setting it up. The chroot
+# path itself lives under a root-owned parent. Reclaim it before inspecting or
+# recreating any of its children, and never follow a child symlink as root.
+if [ ! -e "$root" ]; then install -d -o root -g root -m 0711 "$root"; fi
+[ -d "$root" ] && [ ! -L "$root" ] || die 'Invalid Firecracker chroot.'
+chown --no-dereference root:root "$root"
+chmod 0711 "$root"
+rm -rf --one-file-system -- "$root/sock" "$root/dev" "$root/run"
+rm -f -- "$root/firecracker" "$root/firecracker.pid" "$root/vm.json" "$root/vmlinux.pending" "$root/rootfs.ext4.pending"
+if [ ! -e "$root/data.ext4" ]; then
+  rm -f -- "$root/.data.ext4.pending"
+  fallocate -l 1G "$root/.data.ext4.pending"
+  mke2fs -q -t ext4 -F -L zelavis-data "$root/.data.ext4.pending"
+  chown "$uid:$uid" "$root/.data.ext4.pending"
+  mv -T -- "$root/.data.ext4.pending" "$root/data.ext4"
+fi
+[ -f "$root/data.ext4" ] && test ! -L "$root/data.ext4" && [ "$(stat -c '%u:%g:%h' "$root/data.ext4")" = "$uid:$uid:1" ] || die 'Invalid Firecracker data disk.'
+install -d -o "$uid" -g "$uid" -m 0700 "$root/sock"
+setfacl -m g:zelavis:rx,d:g:zelavis:rw "$root/sock"
+install -m 0444 -- "$profile/vmlinux" "$root/vmlinux.pending"
+cp --reflink=auto -- "$profile/rootfs.ext4" "$root/rootfs.ext4.pending"
+chmod 0444 "$root/rootfs.ext4.pending"
+mv -T -- "$root/vmlinux.pending" "$root/vmlinux"
+mv -T -- "$root/rootfs.ext4.pending" "$root/rootfs.ext4"
+cat > "$root/vm.json" <<'JSON'
+{
+  "boot-source": {"kernel_image_path":"/vmlinux","boot_args":"root=/dev/vda ro pci=off reboot=k panic=1 quiet"},
+  "drives": [
+    {"drive_id":"rootfs","path_on_host":"/rootfs.ext4","is_root_device":true,"is_read_only":true},
+    {"drive_id":"data","path_on_host":"/data.ext4","is_root_device":false,"is_read_only":false,"cache_type":"Writeback"}
+  ],
+  "machine-config":{"vcpu_count":1,"mem_size_mib":512,"smt":false},
+  "vsock":{"guest_cid":3,"uds_path":"/sock/guest.sock"}
+}
+JSON
+chmod 0444 "$root/vm.json"
+# Keep the jailed VMM in its own systemd unit. No API socket, host NIC, or
+# guest filesystem is exposed to the host. Firecracker enables seccomp by default.
+systemd-run --quiet --collect --unit "$unit" --service-type=exec \
+  --property=KillMode=control-group --property=TimeoutStopSec=15s \
+  --property=MemoryMax=768M --property=CPUQuota=100% --property=TasksMax=32 \
+  --property=PrivateNetwork=yes --property=NoNewPrivileges=yes --property=UMask=0007 \
+  --property=StandardOutput=null --property=StandardError=journal \
+  -- "$profile/jailer" --id "$jail" --exec-file "$profile/firecracker" \
+  --uid "$uid" --gid "$uid" --cgroup-version 2 --parent-cgroup "system.slice/$unit" \
+  --resource-limit no-file=128 --chroot-base-dir "$base" \
+  -- --no-api --config-file /vm.json
+for wait in $(seq 1 50); do
+  if [ -S "$root/sock/guest.sock" ]; then
+    chown --no-dereference root:root "$root"
+    chmod 0711 "$root"
+    printf '{}\n'
+    exit 0
+  fi
+  systemctl is-active --quiet "$unit" || break
+  sleep 0.1
+done
+ensure_stopped
+die 'Firecracker did not open its private vsock listener.'

@@ -3,6 +3,7 @@ import {
   objectFields, optional, arrayOf, literal, isString, isFiniteNumber, isBoolean, isTimestamp,
 } from "../../core/json-validation.js";
 import type { ZelavisProjectDescriptor, ZelavisProjectInstallLock, ZelavisProjectRecipeLock, ZelavisProjectRecord } from "../../project.js";
+import { isProjectIsolationMode } from "../../project-isolation.js";
 import type {
   ZelavisProjectIsolationIntent, ZelavisResourceLimitIntent, ZelavisProjectResourceIntent,
 } from "../../project-isolation.js";
@@ -28,7 +29,7 @@ function runtimeReleaseRecordDigest(value: unknown): value is string {
 /** Frozen host files carry a descriptor, not live registry/runtime state. */
 export const projectDescriptorRecord = objectFields<ZelavisProjectDescriptor>({
   id: isString, name: isString, kind: isString, recipe, runtimeKind: isString,
-  engineVersion: optional(isString), ownerProjectId: optional(isString),
+  engineVersion: optional(isString), ownerProjectId: optional(isString), isolationMode: optional(isProjectIsolationMode),
 });
 
 const capabilities = objectFields<ZelavisProjectDriverCapabilities>({ movable: isBoolean, liveMigration: isBoolean,
@@ -43,7 +44,7 @@ type PreparedProject = ZelavisProjectDescriptor & Pick<ZelavisProjectRecord, "cr
 };
 export const preparedProjectRecord = objectFields<PreparedProject>({
   id: isString, name: isString, kind: isString, recipe, runtimeKind: isString,
-  engineVersion: optional(isString), ownerProjectId: optional(isString),
+  engineVersion: optional(isString), ownerProjectId: optional(isString), isolationMode: optional(isProjectIsolationMode),
   createdAt: isTimestamp, updatedAt: isTimestamp, desiredState: literal("running", "stopped"),
   runtime: objectFields<PreparedProject["runtime"]>({ driver: isString, capabilities }),
 });
@@ -51,6 +52,7 @@ export const preparedProjectRecord = objectFields<PreparedProject>({
 export function projectForRemoteStart(prepared: PreparedProject): ZelavisProjectRecord {
   return { id: prepared.id, name: prepared.name, kind: prepared.kind,
     recipe: prepared.recipe, runtimeKind: prepared.runtimeKind,
+    ...(prepared.isolationMode ? { isolationMode: prepared.isolationMode } : {}),
     engineVersion: prepared.engineVersion, ownerProjectId: prepared.ownerProjectId,
     createdAt: prepared.createdAt, updatedAt: prepared.updatedAt, desiredState: prepared.desiredState,
     capabilities: prepared.runtime.capabilities,

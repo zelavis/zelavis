@@ -103,7 +103,16 @@ test("clone input validation, data masking strategies, and backup outbox scrubbi
 
 test("cloneNativeProjectData performs verified backup/restore, masks fields, copies media, pauses workloads, and excludes auth/secrets", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "zelavis-native-clone-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let targetDb;
+  let targetStore;
+  t.after(async () => {
+    try {
+      await targetDb?.close();
+      await targetStore?.close?.();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   const sourceRoot = join(root, "source", ".zelavis");
   const targetRoot = join(root, "target", ".zelavis");
@@ -170,8 +179,7 @@ test("cloneNativeProjectData performs verified backup/restore, masks fields, cop
   assert.equal(summary.sessionsExcluded, true);
 
   // Verify target database contents & auth exclusion.
-  const targetDb = await openNodeDatabase({ directory: join(targetRoot, "data", "primary", "shards"), crossTenantRefresh: false });
-  t.after(() => targetDb.close());
+  targetDb = await openNodeDatabase({ directory: join(targetRoot, "data", "primary", "shards"), crossTenantRefresh: false });
   const targetPartitions = await targetDb.api.partitions();
   assert.ok(targetPartitions.includes("acme"));
   assert.ok(!targetPartitions.includes("service:zelavis-auth"), "production auth sessions must never be copied");
@@ -184,8 +192,7 @@ test("cloneNativeProjectData performs verified backup/restore, masks fields, cop
   assert.equal(readFileSync(join(targetRoot, "files", "uploads", "logo.txt"), "utf8"), "brand-logo-bytes");
 
   // Verify target System Store: workloads paused & secret stripped, secrets/runs excluded, safe settings preserved.
-  const targetStore = createLocalSqliteSystemStore({ filename: join(targetRoot, "runtime", "zelavis.sqlite") });
-  t.after(() => targetStore.close?.());
+  targetStore = createLocalSqliteSystemStore({ filename: join(targetRoot, "runtime", "zelavis.sqlite") });
   const targetNamespaces = (await targetStore.namespaces()).map((n) => n.namespace);
   assert.ok(targetNamespaces.includes("zelavis.workloads.definitions"));
   assert.ok(targetNamespaces.includes("zelavis.dashboard.settings"));

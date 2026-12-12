@@ -142,6 +142,7 @@ function forwardBoundProject(options: PublicDomainForwarderOptions, projectId: s
   return Effect.gen(function* () {
     const projects = options.projects?.();
     if (!projects) return siteNotFound;
+    projects.observeMigrationTraffic?.(projectId);
     // The view follows ingress admission so it can see the placement that won the handover.
     const selected = yield* Effect.result(Effect.gen(function* () {
       yield* integration(() => projects.ingressReady?.(projectId));

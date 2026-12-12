@@ -29,7 +29,7 @@ test("Edge, core and the SDK load no provider driver", () => {
 import { registerHooks } from "node:module";
 const seen = [];
 registerHooks({ load(url, context, next) { seen.push(url); return next(url, context); } });
-process.on("exit", () => { process.stderr.write("\\nLOADED " + JSON.stringify(seen) + "\\n"); });
+process.once("beforeExit", () => { process.stderr.write("\\nLOADED " + JSON.stringify(seen) + "\\n"); });
 `;
   const entries = ["edge/index.js", "edge/dns-provider.js", "edge/registrar-provider.js", "core/index.js", "sdk/fetch.js", "backends/index.js", "platform/cloud-engine.js"]
     .map(path => new URL(`../dist/${path}`, import.meta.url).href);
@@ -51,7 +51,7 @@ test("a composed Platform with enrollment and no connection never loads capacity
 import { registerHooks } from "node:module";
 const seen = [];
 registerHooks({ load(url, context, next) { seen.push(url); return next(url, context); } });
-process.on("exit", () => process.stderr.write("\\nLOADED " + JSON.stringify(seen.filter(url => url.includes("/dist/adapters/"))) + "\\n"));
+process.once("beforeExit", () => process.stderr.write("\\nLOADED " + JSON.stringify(seen.filter(url => url.includes("/dist/adapters/"))) + "\\n"));
 `;
   const runtime = new URL("./_runtime.mjs", import.meta.url).href;
   const engine = new URL("../dist/platform/cloud-engine.js", import.meta.url).href;

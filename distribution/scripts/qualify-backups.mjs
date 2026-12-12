@@ -90,6 +90,11 @@ if (role === 'primary') {
   const summary = JSON.parse(await readFile(join(copy, 'app/recipe.json'), 'utf8'));
   assert.deepEqual(summary.directories.map((entry) => [entry.name, entry.captured]), [['site', 'files/site'], ['db', 'recipe']]);
   console.log('PASS: the restored copy is the site: its files, its upload and a finished dump of its database.');
+
+  await client.projects.stop('shop');
+  await client.projects.restoreBackup('shop', { schedule: 'offsite', runId: run.runId });
+  assert.equal((await client.projects.get('shop')).runtime.status, 'stopped');
+  console.log('PASS: restoring a stopped Project used its temporary Fabric placement and left the Project stopped.');
   await writeFile(handoff, JSON.stringify({ schedule: 'offsite', runId: run.runId, recoveryKey: schedule.recoveryKey }), { mode: 0o600 });
 } else if (role === 'elsewhere') {
   const { schedule, runId, recoveryKey } = JSON.parse(await readFile('/input/handoff.json', 'utf8'));

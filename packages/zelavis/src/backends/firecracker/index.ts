@@ -2,10 +2,9 @@ import { Effect } from "effect";
 import { integrationValue, present, type IntegrationFailure } from "../../core/runtime/effect-boundary.js";
 import type { ZelavisBackendHostProbes } from "../host.js";
 import type {
-  ZelavisDeploymentBackendAdapter,
+  ZelavisDeploymentBackendCapabilities,
   ZelavisDeploymentBackendDetection,
 } from "../registry.js";
-import type { ZelavisProjectRuntimeDriver } from "../../project.js";
 import type { IsolationPolicyValidationResult } from "../isolation.js";
 
 export interface FirecrackerJailerSpec {
@@ -140,11 +139,13 @@ export function validateFirecrackerMicroVmSpec(
 }
 
 /**
- * Read-only detection for Firecracker microVM isolation.
- * Refuses with a plain-language explanation whenever Linux, /dev/kvm,
- * firecracker, or jailer is missing, and never silently falls back to native.
+ * Read-only detection for Firecracker microVM isolation (an optional isolation
+ * mode of the Native backend when Linux KVM, Firecracker, and jailer are
+ * available on the host). Refuses with a plain-language explanation whenever
+ * Linux, /dev/kvm, firecracker, or jailer is missing, and never silently falls
+ * back to standard process isolation.
  */
-export function detectFirecrackerBackend(
+export function detectFirecrackerMicroVm(
   host: ZelavisBackendHostProbes,
 ): Promise<ZelavisDeploymentBackendDetection> {
   return present(Effect.gen(function* (): Effect.fn.Return<ZelavisDeploymentBackendDetection, IntegrationFailure> {
@@ -161,7 +162,7 @@ export function detectFirecrackerBackend(
           firecrackerInstalled: false,
           jailerInstalled: false,
         },
-        error: `Firecracker microVM isolation requires Linux with KVM (/dev/kvm); this host is "${host.platform}". Zelavis will not fall back to native execution.`,
+        error: `Firecracker microVM isolation requires Linux with KVM (/dev/kvm); this host is "${host.platform}". Zelavis will not fall back to standard process isolation.`,
       };
     }
 
@@ -187,7 +188,7 @@ export function detectFirecrackerBackend(
         healthy: false,
         checkedAt,
         details,
-        error: "KVM virtualization (/dev/kvm) is unavailable on this host; Firecracker microVM isolation cannot run and Zelavis will not fall back to native execution.",
+        error: "KVM virtualization (/dev/kvm) is unavailable on this host; Firecracker microVM isolation cannot run and Zelavis will not fall back to standard process isolation.",
       };
     }
     if (!firecrackerInstalled) {
@@ -225,33 +226,22 @@ export function detectFirecrackerBackend(
   }));
 }
 
-/** Firecracker / microVM backend adapter (supports optional Docker-in-microVM workloads). */
-export function createFirecrackerDeploymentBackend(options: {
-  readonly host: ZelavisBackendHostProbes;
-  readonly projectRuntime?: ZelavisProjectRuntimeDriver;
-}): ZelavisDeploymentBackendAdapter {
-  return Object.freeze({
-    id: "firecracker",
-    title: "Firecracker microVM",
-    ...(options.projectRuntime ? { projectRuntime: options.projectRuntime } : {}),
-    capabilities: Object.freeze({
-      isolationBoundary: "microvm" as const,
-      filesystemIsolation: "available" as const,
-      processIsolation: "available" as const,
-      networkIsolation: "available" as const,
-      resourceControls: Object.freeze({
-        cpu: "available" as const,
-        memory: "available" as const,
-        pids: "available" as const,
-        disk: "available" as const,
-      }),
-      exec: "available" as const,
-      persistentStorage: "available" as const,
-      snapshots: "available" as const,
-      images: "available" as const,
-      description:
-        "Hardware-virtualized microVM isolation using Firecracker, jailer confinement, seccomp level 2, protected API sockets, and host-operation TAP/netns networking. Explicitly refused without fallback when /dev/kvm or jailer is unavailable.",
-    }),
-    detect: () => detectFirecrackerBackend(options.host),
-  });
-}
+/** Capabilities advertised when Native runs Projects inside Firecracker microVMs. */
+export const FIRECRACKER_MICROVM_CAPABILITIES: ZelavisDeploymentBackendCapabilities = Object.freeze({
+  isolationBoundary: "microvm" as const,
+  filesystemIsolation: "available" as const,
+  processIsolation: "available" as const,
+  networkIsolation: "available" as const,
+  resourceControls: Object.freeze({
+    cpu: "unavailable" as const,
+    memory: "unavailable" as const,
+    pids: "unavailable" as const,
+    disk: "unavailable" as const,
+  }),
+  exec: "unavailable" as const,
+  persistentStorage: "available" as const,
+  snapshots: "unavailable" as const,
+  images: "unavailable" as const,
+  description:
+    "Hardware-virtualized Firecracker guest with jailer confinement, default seccomp filters, and private vsock transport.",
+});

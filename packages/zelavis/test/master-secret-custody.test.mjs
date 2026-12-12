@@ -23,6 +23,7 @@ import { Effect } from "effect";
 import {
   createFileMasterSecretProvider,
   createNodeMasterSecretProvider,
+  selectNodeMasterSecretProvider,
 } from "../dist/adapters/storage/_node-master-secret.js";
 import { runMasterSecretCommand } from "../dist/cli/master-secret.js";
 import { planZelavisReleaseInstall } from "../dist/core/runtime/installation-plan.js";
@@ -198,6 +199,63 @@ test("one-time seamless handover moves legacy in-store master secret to OS custo
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("master-secret custody preserves an existing key while an older installed engine can roll back", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "zelavis-master-rollback-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = createMemorySystemStore();
+  const provider = createFileMasterSecretProvider(join(dir, "master.key"));
+  const legacySecret = "c".repeat(64);
+  await store.set("platform", "master-secret", legacySecret);
+
+  attachMasterSecretProvider(store, provider, true);
+  assert.equal(await loadPlatformMasterSecret(store), legacySecret);
+  assert.equal(await provider.read(), legacySecret);
+  assert.equal((await store.get("platform", "master-secret")).value, legacySecret);
+  assert.equal(await loadPlatformMasterSecret(store), legacySecret);
+  const rotated = "d".repeat(64);
+  await rotatePlatformMasterSecret({ store, newSecret: rotated });
+  assert.equal((await store.get("platform", "master-secret")).value, rotated);
+
+  attachMasterSecretProvider(store, provider);
+  assert.equal(await loadPlatformMasterSecret(store), rotated);
+  assert.equal(await store.get("platform", "master-secret"), undefined);
+});
+
+test("an upgraded service keeps matching custody after restart with an installation config directory", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "zelavis-master-upgrade-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = createMemorySystemStore();
+  const options = {
+    dataDirectory: "/var/lib/zelavis-test-upgrade",
+    env: { XDG_CONFIG_HOME: join(dir, "service") },
+    platform: "linux",
+  };
+  const installed = { ...options, configDirectory: join(dir, "etc") };
+  const select = (options) => Effect.runPromise(selectNodeMasterSecretProvider(store, options));
+  const original = "a".repeat(64);
+  const other = "b".repeat(64);
+  const serviceAccount = createNodeMasterSecretProvider(options);
+  const configured = createNodeMasterSecretProvider(installed);
+
+  assert.equal((await select(installed)).location, configured.location);
+  await store.set("platform", "master-secret", original);
+  assert.equal((await select(installed)).location, serviceAccount.location);
+  assert.equal(await loadPlatformMasterSecret(store, await select(options)), original);
+  assert.equal((await select(installed)).location, serviceAccount.location);
+  assert.equal(await loadPlatformMasterSecret(store, await select(installed)), original);
+
+  await configured.write(other);
+  assert.equal(await loadPlatformMasterSecret(store, await select(installed)), original);
+  const explicit = await select({ ...installed, env: { ...installed.env, ZELAVIS_MASTER_SECRET: other } });
+  assert.equal(explicit.kind, "env");
+  await assert.rejects(loadPlatformMasterSecret(store, explicit), { code: "MISMATCH" });
+
+  await serviceAccount.write(other);
+  await assert.rejects(loadPlatformMasterSecret(store, await select(installed)), { code: "MISMATCH" });
+  await configured.write(original);
+  assert.equal((await select(installed)).location, configured.location);
 });
 
 test("CLI recovery export, restore, and status round-trip with mismatch protection", async () => {

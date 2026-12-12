@@ -1,0 +1,15 @@
+{
+  "id": "zelavis.hardened-project",
+  "version": "v1",
+  "interpreter": "/bin/sh",
+  "authorization": { "scope": "system", "permission": "server.backends.manage" },
+  "arguments": {
+    "action": { "required": true, "pattern": "^(probe|start|stop|destroy)$", "maxLength": 7 },
+    "cpu": { "required": true, "pattern": "^[1-9][0-9]{0,3}$", "maxLength": 4 },
+    "memory": { "required": true, "pattern": "^[1-9][0-9]{0,2}$", "maxLength": 3 },
+    "pids": { "required": true, "pattern": "^[1-9][0-9]?$", "maxLength": 2 },
+    "project": { "required": true, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 256 },
+    "release": { "required": true, "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9.-]+)?(\\+[A-Za-z0-9.-]+)?$", "maxLength": 64 }
+  },
+  "result": { "format": "json", "maxBytes": 1024 }
+}

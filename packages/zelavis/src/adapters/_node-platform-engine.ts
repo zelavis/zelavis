@@ -15,6 +15,7 @@ import { requestNodeRuntimeControl, NODE_RUNTIME_PREVIEW_ID, NODE_RUNTIME_PREVIE
 import type { NodeRuntimeEngine } from "./_node-runtime-worker.js";
 import { ensureProductionEdge } from "../edge/production.js";
 import { classifyProjectPublicAuthIngress, hasCanonicalSitePath } from "../platform/project-public-auth.js";
+import { projectRuntimeForBackend } from "../backends/registry.js";
 
 export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configuration: Readonly<Record<string, unknown>>): Effect.fn.Return<NodeRuntimeEngine, TaggedFailure> {
   const options = yield* evaluate(() => {
@@ -110,7 +111,15 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
           }
           return { ...resolved, resources: { ...resources,
             ...(resources?.projectRuntime ? { projectRuntime: wrap(resources.projectRuntime) } : {}),
-            ...(resources?.deploymentBackends ? { deploymentBackends: resources.deploymentBackends.map(backend => ({ ...backend, ...(backend.projectRuntime ? { projectRuntime: wrap(backend.projectRuntime) } : {}) })) } : {}),
+            ...(resources?.deploymentBackends ? { deploymentBackends: resources.deploymentBackends.map(backend => ({
+              ...backend,
+              ...(backend.projectRuntime ? { projectRuntime: wrap(backend.projectRuntime) } : {}),
+              ...(backend.isolationProjectRuntimes ? {
+                isolationProjectRuntimes: Object.fromEntries(
+                  Object.entries(backend.isolationProjectRuntimes).map(([mode, driver]) => [mode, driver ? wrap(driver) : undefined]),
+                ),
+              } : {}),
+            })) } : {}),
             ...(previews ? { edgePreviews: previews } : {}),
             // A registry change reaches traffic through a fresh engine of this release.
             ...(options.custody ? { engineReload: () => present(requestNodeRuntimeControl(options.custody!.endpoint, { action: "reload" }, options.custody!.token).pipe(
@@ -146,13 +155,15 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
           initialProbe = false;
           if (configuration.handover !== true) return;
         }
-        if (!options.custody || !resources?.systemStore || !resources.projectRuntime) return;
+        if (!options.custody || !resources?.systemStore) return;
         const records = yield* integration(() => resources!.systemStore!.list("projects"));
         const current = records.map(record => record.value as unknown as ZelavisProjectRecord).filter(project => project.runtime?.status === "running");
         const projects = new Map([...incomingContinuity, ...current].map(project => [project.id, project]));
         yield* Effect.forEach([...projects.values()], project => Effect.gen(function* () {
-          const driver = project.runtimeKind === "native" ? resources!.projectRuntime
-            : resources!.deploymentBackends?.find(backend => backend.id === project.runtimeKind)?.projectRuntime;
+          const backend = resources!.deploymentBackends?.find(backend => backend.id === project.runtimeKind);
+          const driver = backend
+            ? projectRuntimeForBackend(backend, project.isolationMode)
+            : project.runtimeKind === "native" ? resources!.projectRuntime : undefined;
           if (!driver) return yield* evaluate(() => { throw new Error(`Project ${project.id} has no driver for its locked backend ${project.runtimeKind}.`); });
           yield* evaluate(() => {
             if (!driver.capabilities(project).survivesControlPlaneRestart) throw new Error(`Project ${project.id} has no qualified Agent custody for a Platform handover.`);

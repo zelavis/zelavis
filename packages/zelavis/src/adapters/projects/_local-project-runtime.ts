@@ -420,6 +420,14 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
             const ready = effectOperations(yield* forProjectId(id)).ingressReady;
             if (ready) yield* ready(id);
         }),
+        quiesceIngress: Effect.fn("LocalProjects.quiesceIngress")(function* (id) {
+            const quiesce = effectOperations(yield* forProjectId(id)).quiesceIngress;
+            if (!quiesce) throw new ZelavisProjectRuntimeError("The source Project cannot drain ingress.");
+            yield* quiesce(id);
+        }),
+        resumeIngress: Effect.fn("LocalProjects.resumeIngress")(function* (id) {
+            yield* (effectOperations(yield* forProjectId(id)).resumeIngress?.(id) ?? Effect.void);
+        }),
         prefetchUpdate: Effect.fn("LocalProjects.prefetchUpdate")(function* (_previous, candidate) {
             const { name, version, install } = candidate.recipe;
             if (!install || version === undefined) return;
@@ -651,7 +659,7 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
             }
             return yield* owner.cloneData(input);
         }),
-        restoreBackup: Effect.fn("LocalProjects.restoreBackup")(function* (id, input) {
+        restoreBackup: Effect.fn("LocalProjects.restoreBackup")(function* (id, input, placement) {
             const selected = yield* forProjectId(id);
             if (!recipeDefinitions.get(id)?.definition.managed || selected === node || selected === serverFrontend) {
                 return yield* Effect.fail(new ZelavisProjectRuntimeError(`Project "${id}" is not a managed app.`));
@@ -667,6 +675,7 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
                         projectDirectory: join(directory, id),
                         from: join(into, "app"),
                         agent: recipeAgent,
+                        placement,
                     }).pipe(
                         Effect.mapError((error) => {
                             const cause = unwrapFailure(error);
@@ -690,6 +699,11 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
         gatewayTarget: Effect.fn("LocalProjects.gatewayTarget")(function* (project, placement) {
             yield* forProjectId(project.id);
             return managedIntegration(project) ? (yield* integrationRuntime.start(project, placement)).url : project.runtime.url;
+        }),
+        servingGatewayTarget: Effect.fn("LocalProjects.servingGatewayTarget")(function* (project) {
+            if (!managedIntegration(project)) return undefined;
+            const snapshot = yield* integrationRuntime.status(project.id);
+            return snapshot.status === "running" ? snapshot.url : undefined;
         }),
         signGatewayAuthority: Effect.fn("LocalProjects.step")(function* (id, claims) {
             const selected = driverOfProject.get(id) ?? (yield* forProjectId(id));

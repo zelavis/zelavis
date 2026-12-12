@@ -790,13 +790,15 @@ child map into the Zelavis Cloud scheduler.
 
 Deployment backend adapters are centralized under
 `packages/zelavis/src/backends/<backend-id>`. The shared registry/policy
-contract lives alongside them; built-in native, Docker, and future Podman,
-Incus, nspawn, or microVM implementations must not be scattered through the
-Platform service or hidden as special cases inside the Node adapter. Backend
-adapters declare capability and backend-specific operations. Signed authority,
-durable leases, audit state, reconciliation, and privileged execution belong to
-the shared Zelavis Agent subsystem, not to separate ad-hoc queues or general
-command runners in each backend.
+contract lives alongside them; built-in `native` (with its optional isolation
+modes: standard `process`, Linux `hardened-os`, and KVM Firecracker `microvm`),
+`docker`, and future Podman, Incus, or nspawn implementations must not be
+scattered through the Platform service or hidden as special cases inside the
+Node adapter. Backend adapters declare capability, host-detected isolation
+options, and backend-specific operations. Signed authority, durable leases,
+audit state, reconciliation, and privileged execution belong to the shared
+Zelavis Agent subsystem, not to separate ad-hoc queues or general command
+runners in each backend.
 
 Keep concrete host filesystem, process, socket, native-library, command and
 virtualization implementations behind runtime/Agent bindings in
@@ -806,16 +808,35 @@ runtimes only where APIs are supported, or inject explicit host operations.
 Runtime-neutral policy and domain logic remain in backends/core/App/Platform;
 browser SDK imports must never reach host implementations.
 
-Firecracker is a conditional Linux/KVM execution dependency, not a universal
-Zelavis development dependency. Windows/macOS trusted native development and
-Linux Firecracker execution can be supported by the same runtime adapter through
-distinct backend implementations; each path needs platform qualification. If
-Firecracker is adopted, the intended flow is automatic, idempotent dependency
-provisioning through the authorized Agent/runtime adapter and profile-aware
-selection on qualified Linux hosts. Verify usable KVM, permissions, compatible
-verified artifacts/guest images and confinement rather than checking OS alone.
-Do not override explicit isolation/backend intent or silently downgrade required
-microVM execution. This provisioning flow remains planned until implemented.
+Native Hardened Linux runs the local bundled App in a root Agent-managed
+systemd sandbox. Use the Project's immutable engine, a reserved per-Project
+identity, private namespaces and seccomp. The root Agent owns both Unix
+sockets and keeps the lifecycle socket off the Project Gateway. Only
+creation policy or an explicit migration may change a Project's isolation
+mode. Keep the disk resource capability unavailable until a quota is enforced.
+
+Firecracker microVM is an optional isolation mode of the `native` backend
+(`isolationMode: "microvm"`), not a separate top-level deployment backend and not
+a universal Zelavis development dependency. Windows/macOS trusted native
+development and Linux KVM microVM execution share the `native` backend contract
+with distinct isolation modes; each path needs platform qualification. On Linux
+hosts, Native detects the host prerequisites and checks the root-owned guest
+profile through the dedicated host-operation Agent. The default system instance
+can run its bundled Zelavis App in a guest with Jailer, a Project-private ext4
+disk and private vsock transport. Guest profile preparation is an administrator
+operation and the installation does not fetch a guest image automatically.
+Automatic policy chooses microVM first for new supported Projects, then
+Hardened Linux on a qualified host, and otherwise uses standard process mode.
+Existing Projects dispatch by their own locked isolation mode and an unavailable
+mode refuses execution. The only supported placement for this driver is local.
+The opt-in Firecracker migration job handles one compatible local bundled App at
+a time. It holds the Project lifecycle permit, drains and stops the source, and
+verifies a private guest from the stopped source's data. The Project record's
+mode update commits the migration. Before commit, recovery must confirm the
+provisional guest is gone before restoring the source. After commit, the source
+is stale and may only be removed through Project deletion.
+Changes to boot assets, disk placement or guest networking require Linux KVM
+qualification before release.
 
 Recipe isolation intent (`zelavis.project.isolation`) is locked with the recipe
 version and compared with the assigned backend's advertised capabilities. A

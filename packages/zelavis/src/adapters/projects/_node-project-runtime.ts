@@ -963,6 +963,20 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
             state.snapshot = stoppedSnapshot(state);
             return state.snapshot;
         }),
+        quiesceIngress: Effect.fn("NodeProjects.quiesceIngress")(function* (id) {
+            const control = processes.get(id)?.control;
+            if (!control || (yield* control.request({ action: "status" })).migrationIngress !== true) {
+                return yield* new IntegrationFailure(new Error("The running Project host does not support migration ingress drain."));
+            }
+            const reply = yield* control.request({ action: "quiesce-ingress" }, { timeoutMs: 25_000 });
+            if (reply.type !== "ingress-quiesced") return yield* new IntegrationFailure(new Error("The source Project did not confirm ingress drain."));
+        }),
+        resumeIngress: Effect.fn("NodeProjects.resumeIngress")(function* (id) {
+            const control = processes.get(id)?.control;
+            if (!control || (yield* control.request({ action: "status" })).migrationIngress !== true) return;
+            const reply = yield* control.request({ action: "resume-ingress" });
+            if (reply.type !== "ingress-resumed") return yield* new IntegrationFailure(new Error("The source Project did not confirm ingress recovery."));
+        }),
         status: Effect.fn("NodeProjects.status")(function* (projectId: Parameters<NonNullable<ZelavisProjectRuntimeDriver["status"]>>[0]) {
             return processes.get(projectId)?.snapshot ?? { status: "stopped" };
         }),

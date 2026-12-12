@@ -13,6 +13,7 @@ import { planRecipeRuntimeCommands } from "../../core/recipe/runtimes.js";
 import { evaluate, integration, unwrapFailure, type EffectOperations } from "../../core/runtime/effect-boundary.js";
 import { objectFields, optional, recordOf, arrayOf, isString, isFiniteNumber, isBoolean, isUnknown, parseJson } from "../../core/json-validation.js";
 import type { ZelavisAgentProcessRunner } from "../../core/agent/process-command.js";
+import type { AgentPlacementIdentity } from "../../core/agent/placement-lease.js";
 import { createLocalAgentProcessRunner } from "../agent/_agent-process-runner.js";
 import { loopbackPortAccepts } from "../network/_loopback-probe.js";
 import { ZelavisProjectRuntimeError } from "../../project.js";
@@ -347,6 +348,7 @@ export const restoreRecipeBackup = (input: {
   readonly from: string;
   readonly user?: string;
   readonly agent?: ZelavisAgentProcessRunner;
+  readonly placement?: AgentPlacementIdentity;
 }): Effect.Effect<{ readonly recipe: string; readonly restored: ReadonlyArray<string> }, ZelavisProjectRuntimeError> =>
   Effect.gen(function* () {
     const projectDirectory = resolve(input.projectDirectory);
@@ -502,7 +504,7 @@ export const restoreRecipeBackup = (input: {
                 : Effect.fail(new RecipeError({ operation: "restore", message: "A secret name is not valid." }));
             const host = makeAgentPlanHost({
               runner, workloadId: id, cwd: () => root, commands: () => state.commands, ports: state.ports,
-              placement: () => undefined as never,
+              placement: () => input.placement,
               baseEnvironment: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, LANG: "C.UTF-8" },
               resolveSecret: secretOf,
               onOutput: () => {},

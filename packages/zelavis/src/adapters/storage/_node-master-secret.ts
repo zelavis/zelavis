@@ -1,17 +1,33 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { Effect } from "effect";
 import { evaluate, integration, IntegrationFailure, present } from "../../core/runtime/effect-boundary.js";
-import type { MasterSecretProvider } from "../../platform/master-secret.js";
+import { inspectPlatformMasterSecret, type MasterSecretProvider } from "../../platform/master-secret.js";
+import type { ZelavisSystemStore } from "../../system-store.js";
+import { describeInstallation } from "../../cli/installation.js";
+import { compareVersions, isExactVersion } from "../../updates.js";
 
 const exec = promisify(execFile);
 const KEYCHAIN_SERVICE = "com.zelavis.master-secret";
 const KEY_FILE_MODE = 0o600;
 const KEY_DIR_MODE = 0o700;
+
+/** Before alpha.48, installed engines can read only the original System Store key. */
+export const installedLegacyMasterSecretReader = Effect.fn("NodeMasterSecret.legacyRollback")(function* (prefix?: string) {
+  const installed = describeInstallation(fileURLToPath(new URL("../../cli.js", import.meta.url)));
+  const root = prefix ?? (installed.kind === "packaged" ? installed.root : undefined);
+  if (!root) return false;
+  return yield* integration(() => readdir(join(root, "releases"), { withFileTypes: true })).pipe(
+    Effect.map(entries => entries.some(entry => entry.isDirectory() && isExactVersion(entry.name) &&
+      compareVersions(entry.name, "2.0.0-alpha.48") < 0)),
+    Effect.orElseSucceed(() => true),
+  );
+});
 
 export interface NodeMasterSecretProviderOptions {
   readonly dataDirectory: string;
@@ -289,3 +305,27 @@ export function createNodeMasterSecretProvider(
 
   return fileProvider;
 }
+
+/** Older persistent hosts hand over without the installation's config directory. */
+export const selectNodeMasterSecretProvider = Effect.fn("NodeMasterSecret.selectCustody")(function* (
+  store: ZelavisSystemStore,
+  options: NodeMasterSecretProviderOptions,
+) {
+  const configured = createNodeMasterSecretProvider(options);
+  if (!options.configDirectory || configured.kind === "env") return configured;
+
+  const recorded = yield* integration(() => inspectPlatformMasterSecret(store));
+  const expected = recorded.expectedFingerprint ?? recorded.fingerprint;
+  if (expected === undefined) return configured;
+
+  const primary = yield* integration(() => inspectPlatformMasterSecret(undefined, configured));
+  if (primary.fingerprint === expected) return configured;
+
+  const serviceAccount = createNodeMasterSecretProvider({ ...options, configDirectory: undefined });
+  const previous = yield* integration(() => inspectPlatformMasterSecret(undefined, serviceAccount));
+  if (previous.fingerprint === expected) return serviceAccount;
+
+  // An old system install has no provisioned key and its config directory is root-owned.
+  if (recorded.expectedFingerprint === undefined && !primary.present && !previous.present) return serviceAccount;
+  return configured;
+});

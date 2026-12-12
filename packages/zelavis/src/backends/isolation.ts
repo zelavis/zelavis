@@ -465,6 +465,8 @@ export function validateOciContainerPolicy(
 
 export interface ZelavisIsolationProfileComparison {
   readonly id: "native" | "hardened-native" | "docker" | "firecracker";
+  readonly backend: "native" | "docker";
+  readonly isolationMode?: "process" | "hardened-os" | "microvm";
   readonly title: string;
   readonly enforcing: boolean;
   readonly suitableForUntrustedTenants: boolean;
@@ -487,6 +489,8 @@ export function compareIsolationProfiles(): readonly ZelavisIsolationProfileComp
   return Object.freeze([
     Object.freeze({
       id: "native",
+      backend: "native",
+      isolationMode: "process",
       title: "Native (Trusted Process)",
       enforcing: false,
       suitableForUntrustedTenants: false,
@@ -502,7 +506,9 @@ export function compareIsolationProfiles(): readonly ZelavisIsolationProfileComp
     }),
     Object.freeze({
       id: "hardened-native",
-      title: "Hardened Native (UID/GID + Namespaces + cgroup v2 + seccomp)",
+      backend: "native",
+      isolationMode: "hardened-os",
+      title: "Native · Hardened Linux (UID/GID + Namespaces + cgroup v2 + seccomp)",
       enforcing: true,
       suitableForUntrustedTenants: true,
       isolationBoundary: "process",
@@ -521,6 +527,7 @@ export function compareIsolationProfiles(): readonly ZelavisIsolationProfileComp
     }),
     Object.freeze({
       id: "docker",
+      backend: "docker",
       title: "Docker / OCI (Enforcing Container)",
       enforcing: true,
       suitableForUntrustedTenants: true,
@@ -537,7 +544,9 @@ export function compareIsolationProfiles(): readonly ZelavisIsolationProfileComp
     }),
     Object.freeze({
       id: "firecracker",
-      title: "Firecracker microVM (and optional Docker-in-microVM)",
+      backend: "native",
+      isolationMode: "microvm",
+      title: "Native · Firecracker microVM (and optional Docker-in-microVM)",
       enforcing: true,
       suitableForUntrustedTenants: true,
       isolationBoundary: "microvm",
@@ -550,7 +559,7 @@ export function compareIsolationProfiles(): readonly ZelavisIsolationProfileComp
       measuredBaseline: Object.freeze({
         environment: "Requires bare-metal or nested-KVM Linux host; explicitly refused without fallback when /dev/kvm is absent",
       }),
-      securitySummary: "Hardware-virtualized guest kernel boundary inside Firecracker jailer + seccomp level 2 + private API socket + host-operation TAP/netns. Strongest boundary for mutually untrusted multi-tenant code (including Docker-in-microVM).",
+      securitySummary: "Hardware-virtualized guest kernel boundary inside Firecracker jailer + seccomp level 2 + private API socket + host-operation TAP/netns. Strongest Native isolation mode for mutually untrusted multi-tenant code (including Docker-in-microVM).",
     }),
   ]);
 }

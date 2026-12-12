@@ -12,6 +12,11 @@ export type ZelavisIsolationEnforcement = "required" | "advisory";
 /** Boundary strength, weakest first. */
 export type ZelavisIsolationBoundary = "process" | "os-container" | "microvm";
 
+/** A persisted mode must be an exact backend-defined slug. */
+export function isProjectIsolationMode(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 64 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value);
+}
+
 export type ZelavisIsolationDimension =
   | "filesystem"
   | "process"

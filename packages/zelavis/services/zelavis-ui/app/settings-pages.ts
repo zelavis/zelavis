@@ -3,6 +3,7 @@ import { ApiError, array, label, object, request, type Config } from "./api.ts";
 import { button, empty, field, link, node } from "./dom.ts";
 import { emailSettingsCards } from "./email-settings.ts";
 import { card, dataRow, flashNotice, page, resourceNotice, rowsCard, setFlash } from "./page-kit.ts";
+import { nodeHostingPreview } from "./node-hosting-preview.ts";
 import type { ScreenContext } from "./screens.ts";
 import { dropdown } from "./dropdown.ts";
 
@@ -79,6 +80,7 @@ export const auditCard = Effect.fn("ui.assistantAudit")(function*(context: Scree
 export const settingsScreen = Effect.fn("ui.settingsScreen")(function*(context: ScreenContext) {
   if (context.path === "/settings/appearance") return yield* appearanceScreen(context);
   if (context.path === "/settings/email") return page(...(yield* emailSettingsCards(context)));
+  if (context.path === "/settings/app-runtimes") return nodeHostingPreview();
   const api = context.config.api.basePath;
   const settings = object(yield* request(`${api}/runtime/settings`));
   const raw = object(yield* request(`${api}/runtime/config`));

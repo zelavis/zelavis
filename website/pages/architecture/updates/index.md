@@ -47,6 +47,14 @@ selection: it reads its operation manifests when it starts,
 so a release's new or changed host operations exist only for an Agent started after the
 selection, and it holds no Project and no traffic.
 
+When a runtime adopts OS custody for an existing master key, it keeps the
+original System Store record while an installed release still needs that record
+for rollback. Once those older releases are gone, startup removes the record.
+Fresh installations write their key directly to OS custody.
+When an older persistent Host hands over without a configuration directory, the
+engine can use the service account's OS custody. On restart the installed Host
+can find that key by matching it to the System Store fingerprint.
+
 A failed preparation or drain leaves the previous engine serving. A failed
 activation or inventory commit fences the candidate before restoring the old
 engine at a fresh generation. A rollback which cannot prove exclusive ownership

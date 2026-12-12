@@ -447,6 +447,10 @@ zelavis bootstrap --email admin@example.com --password-stdin < my-password.txt
 
 ## Completely uninstall a packaged installation
 
+Delete Hardened Linux and Firecracker Projects through their normal Project lifecycle
+before uninstalling. This stops their dedicated systemd services and removes their
+data, sockets, and reserved identities while the root operation Agent is available.
+
 To return a host to a clean state where the Zelavis installer can be run again
 from scratch, inspect the scope first with a dry run:
 

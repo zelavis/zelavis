@@ -1,0 +1,13 @@
+{
+  "id": "zelavis.firecracker-project",
+  "version": "v1",
+  "interpreter": "/bin/sh",
+  "authorization": { "scope": "system", "permission": "server.backends.manage" },
+  "arguments": {
+    "action": { "required": true, "pattern": "^(probe|check|start|stop|destroy|discard)$", "maxLength": 7 },
+    "attempt": { "pattern": "^[a-f0-9]{32}$", "maxLength": 32 },
+    "project": { "required": true, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 256 },
+    "release": { "required": true, "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9.-]+)?(\\+[A-Za-z0-9.-]+)?$", "maxLength": 64 }
+  },
+  "result": { "format": "json", "maxBytes": 1024 }
+}

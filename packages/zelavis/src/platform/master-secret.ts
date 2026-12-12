@@ -73,6 +73,7 @@ export class MasterSecretCustodyError extends Error {
 }
 
 const providers = new WeakMap<ZelavisSystemStore, MasterSecretProvider>();
+const legacyRollbackReaders = new WeakSet<ZelavisSystemStore>();
 const permits = new WeakMap<ZelavisSystemStore, Semaphore.Semaphore>();
 
 function storePermit(store: ZelavisSystemStore): Semaphore.Semaphore {
@@ -84,8 +85,10 @@ function storePermit(store: ZelavisSystemStore): Semaphore.Semaphore {
 }
 
 /** Binds an OS-native master-secret provider to a System Store so all callers share one custody source. */
-export function attachMasterSecretProvider(store: ZelavisSystemStore, provider: MasterSecretProvider): void {
+export function attachMasterSecretProvider(store: ZelavisSystemStore, provider: MasterSecretProvider, preserveLegacyForRollback = false): void {
   providers.set(store, provider);
+  if (preserveLegacyForRollback) legacyRollbackReaders.add(store);
+  else legacyRollbackReaders.delete(store);
 }
 
 /** Returns the external master-secret provider attached to a System Store, if any. */
@@ -136,7 +139,8 @@ function normalizeSecretValue(value: string, location: string): string {
  *   startup fails explicitly instead of silently generating a new key.
  * - If an older installation still has `platform/master-secret` in the System
  *   Store and no fingerprint yet, the secret is moved once into OS custody,
- *   its fingerprint is stamped, and the plaintext store entry is deleted.
+ *   its fingerprint is stamped, and the plaintext store entry is deleted
+ *   once no installed rollback engine still requires it.
  * - Without an external provider (e.g. in-memory tests), falls back to the
  *   System Store entry.
  */
@@ -196,7 +200,13 @@ export function loadPlatformMasterSecret(
           { location: activeProvider.location, expectedFingerprint, actualFingerprint },
         ));
       }
-      if (legacySecret !== undefined) {
+      if (legacySecret !== undefined && legacyRollbackReaders.has(store) && legacySecret !== externalSecret) {
+        return yield* new IntegrationFailure(new MasterSecretCustodyError(
+          "MISMATCH", "The legacy rollback key disagrees with the verified external master secret.",
+          { location: activeProvider.location, expectedFingerprint },
+        ));
+      }
+      if (legacySecret !== undefined && !legacyRollbackReaders.has(store)) {
         yield* integrationValue(store.delete(NAMESPACE, LEGACY_KEY));
       }
       return externalSecret;
@@ -215,10 +225,14 @@ export function loadPlatformMasterSecret(
           ));
         }
       } else {
-        yield* integration(() => activeProvider.writeIfAbsent(legacySecret));
+        const selected = yield* integration(() => activeProvider.writeIfAbsent(legacySecret));
+        if (selected !== legacySecret) return yield* new IntegrationFailure(new MasterSecretCustodyError(
+          "MISMATCH", "The external custody provider established a different master secret during migration.",
+          { location: activeProvider.location, expectedFingerprint: legacyFingerprint },
+        ));
       }
       yield* integrationValue(store.setIfAbsent(NAMESPACE, FINGERPRINT_KEY, legacyFingerprint));
-      yield* integrationValue(store.delete(NAMESPACE, LEGACY_KEY));
+      if (!legacyRollbackReaders.has(store)) yield* integrationValue(store.delete(NAMESPACE, LEGACY_KEY));
       return legacySecret;
     }
 
@@ -775,6 +789,9 @@ export function rotatePlatformMasterSecret(
       if (activeProvider) {
         yield* integration(() => activeProvider.write(oldSecret)).pipe(Effect.orElseSucceed(() => undefined));
         yield* integrationValue(store.set(NAMESPACE, FINGERPRINT_KEY, previousFingerprint)).pipe(Effect.orElseSucceed(() => undefined));
+        if (legRec !== undefined && legacyRollbackReaders.has(store)) {
+          yield* integrationValue(store.set(NAMESPACE, LEGACY_KEY, oldSecret)).pipe(Effect.orElseSucceed(() => undefined));
+        }
       } else {
         yield* integrationValue(store.set(NAMESPACE, LEGACY_KEY, oldSecret)).pipe(Effect.orElseSucceed(() => undefined));
       }
@@ -801,7 +818,8 @@ export function rotatePlatformMasterSecret(
         }
         yield* integrationValue(store.set(NAMESPACE, FINGERPRINT_KEY, newFingerprint));
         if (legRec !== undefined) {
-          yield* integrationValue(store.delete(NAMESPACE, LEGACY_KEY));
+          if (legacyRollbackReaders.has(store)) yield* integrationValue(store.set(NAMESPACE, LEGACY_KEY, nextSecret));
+          else yield* integrationValue(store.delete(NAMESPACE, LEGACY_KEY));
         }
       } else {
         yield* integrationValue(store.set(NAMESPACE, LEGACY_KEY, nextSecret));

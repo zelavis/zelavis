@@ -1,0 +1,8 @@
+[Unit]
+Description=Zelavis Firecracker Project data disk
+
+[Mount]
+What=/dev/vdb
+Where=/var/lib/zelavis/guest
+Type=ext4
+Options=nodev,nosuid

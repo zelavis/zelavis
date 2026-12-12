@@ -407,7 +407,7 @@ test("privileged project control routes declare explicit access requirements", a
       permissions: ["server.agents.view"],
     });
   }
-  for (const action of ["detect", "enable", "disable", "default"]) {
+  for (const action of ["detect", "enable", "disable", "default", "isolation"]) {
     assert.deepEqual(routes.get(`runtime.deployment-backends.${action}`)?.access, {
       permissions: ["server.backends.manage"],
     });
@@ -1440,6 +1440,7 @@ test("zelavis keeps the Platform server control plane when optional mounted serv
       "runtime.deployment-backends.enable",
       "runtime.deployment-backends.disable",
       "runtime.deployment-backends.default",
+      "runtime.deployment-backends.isolation",
       "runtime.access",
       "runtime.project-recipes.list",
       "runtime.assistant.audit.list",
@@ -1498,6 +1499,8 @@ test("zelavis keeps the Platform server control plane when optional mounted serv
       "runtime.projects.upgrade",
       "runtime.projects.updatePolicy.read",
       "runtime.projects.updatePolicy.set",
+      "runtime.projects.firecrackerMigration.get",
+      "runtime.projects.firecrackerMigration.set",
       "runtime.projects.logs",
       "runtime.projects.auth.registration.settings.get",
       "runtime.projects.auth.registration.settings.set",

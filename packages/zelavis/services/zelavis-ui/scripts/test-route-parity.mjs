@@ -193,6 +193,30 @@ const qualify = Effect.scoped(Effect.gen(function*() {
         yield* io(() => active.waitFor());
         assert.equal(yield* io(() => active.getAttribute("href")), "/zelavis" + entry.path);
       }
+      if (entry.path === "/marketplace") {
+        assert.equal(yield* io(() => page.getByRole("link", { name: "Preview Node.js settings" }).count()), 0);
+      }
+      if (entry.path === "/settings/app-runtimes") {
+        yield* io(() => page.getByText("Node.js app hosting is not implemented.", { exact: false }).waitFor());
+        for (const name of ["Node.js version", "Application start command", "Environment variables"]) {
+          assert.equal(yield* io(() => page.getByLabel(name, { exact: true }).isDisabled()), true, `${name} is preview-only`);
+        }
+        for (const name of ["Save settings", "Install dependencies"]) {
+          assert.equal(yield* io(() => page.getByRole("button", { name, exact: true }).isDisabled()), true, `${name} is preview-only`);
+        }
+        yield* io(() => page.reload({ waitUntil: "networkidle" }));
+        yield* io(() => page.getByText("Node.js app hosting is not implemented.", { exact: false }).waitFor());
+      }
+      if (entry.path === "/server/runtimes") {
+        const native = page.locator("section.k-card").filter({ has: page.getByRole("heading", { name: "Zelavis Native", exact: true }) });
+        const mode = name => native.locator(".k-row").filter({ has: page.getByText(name, { exact: true }) });
+        yield* io(() => mode("Standard process").getByText("Default", { exact: true }).waitFor());
+        for (const name of ["Hardened Linux sandbox", "Firecracker microVM"]) {
+          yield* io(() => mode(name).getByText(/^(planned|unavailable|degraded)$/).waitFor());
+          assert.equal(yield* io(() => mode(name).getByRole("button", { name: "Use", exact: true }).count()), 0);
+        }
+        assert.equal(yield* io(() => page.getByRole("heading", { name: "Firecracker microVM", exact: true }).count()), 0);
+      }
       yield* assertRetainedQueryTabs(`${viewport.width}: ${entry.example}`);
       yield* assertOneActive(`${viewport.width}: ${entry.example}`);
       assert.equal(errors.length, 0, `${entry.file}: ${errors.join("\n")}`);
@@ -256,9 +280,18 @@ const qualify = Effect.scoped(Effect.gen(function*() {
     assert.deepEqual(yield* links("Server"), platformServerLabels, "Project Server has the exact same 12 submenu items as Platform Server");
     yield* visit("/settings?sidebarView=menu");
     const platformSettingsLabels = yield* links("Settings");
-    assert.deepEqual(platformSettingsLabels, ["Overview", "Email", "Appearance"], "Platform Settings exposes Overview, Email, and Appearance");
+    assert.deepEqual(platformSettingsLabels, ["Overview", "Email", "Appearance", "App runtimes"], "Platform Settings exposes the App runtimes slide item");
+    yield* io(() => nav("Settings").getByRole("link", { name: "App runtimes", exact: true }).click());
+    yield* io(() => page.waitForURL(url => url.pathname === "/zelavis/settings/app-runtimes" && url.searchParams.get("sidebar") === "settings"));
+    yield* io(() => page.getByText("Node.js app hosting is not implemented.", { exact: false }).waitFor());
+    yield* io(() => page.reload({ waitUntil: "networkidle" }));
+    yield* io(() => page.getByText("Node.js app hosting is not implemented.", { exact: false }).waitFor());
+    const activeSettings = (yield* io(sidebarState)).find(slide => slide.label === "Settings navigation");
+    assert.deepEqual(activeSettings?.active.map(item => item.text), ["App runtimes"], "Reload restores the active App runtimes menu item");
+    yield* io(() => page.getByRole("link", { name: "Back to Settings" }).click());
+    yield* io(() => page.waitForURL(url => url.pathname === "/zelavis/settings"));
     yield* visit(`${projectPath}/settings?sidebarView=menu`);
-    assert.deepEqual(yield* links("Settings"), platformSettingsLabels, "Project Settings has the exact same 3 submenu items as Platform Settings");
+    assert.deepEqual(yield* links("Settings"), ["Overview", "Email", "Appearance"], "Project Settings does not expose Platform app runtime settings");
     yield* visit(`${projectPath}/backend?sidebarView=menu`);
     const back = page.locator("swiper-slide.navigation-panel[aria-hidden=false]").getByRole("button", { name: /^Back to / });
     yield* io(() => back.click());

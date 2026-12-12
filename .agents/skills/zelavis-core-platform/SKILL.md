@@ -86,6 +86,17 @@ Each of these cost a real bug or a long detour.
 - **Root artifacts stay root-owned**: archive extraction must not keep the archive's UIDs.
 - **ID-only backend lifecycle dispatch refuses a missing or malformed stored assignment**; only
   the Project manager's explicit stored-record repair may fill one in.
+- **An isolation default is creation policy.** Existing Projects dispatch by the persisted mode.
+  The local Firecracker driver uses a root-owned guest profile, Agent custody and private vsock;
+  qualify changes to the host and guest boundary with Linux KVM before release.
+- **Hardened Linux runs under the root host-operation Agent.** Keep the engine
+  immutable, the systemd management socket private, and the Project's data
+  separate from other Projects. Qualify namespace, seccomp and cgroup settings
+  on a real Linux systemd host.
+- **Firecracker migration commits in the Project record.** The opt-in job holds the
+  lifecycle permit through source drain, guest verification, and the mode write.
+  Recovery proves the provisional guest is gone before restoring the source.
+  A committed guest carries the live data, and the cold source stays until deletion.
 - **The services database refuses startup after an interrupted restore** until the operator
   finishes it with `zelavis services-database restore`.
 - **Logical schema transfer** (`schemas.export|import|types`) uses bounded v1 bundles,

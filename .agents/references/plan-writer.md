@@ -1,6 +1,6 @@
 <!-- plan-writer supplement
-verified-at: 0e4548dbcc
-verified-on: 2026-11-16
+verified-at: dd30bb6489
+verified-on: 2026-12-09
 sources:
   - AGENTS.md
   - .agents/skills/zelavis-plan/SKILL.md
@@ -122,14 +122,14 @@ Workspaces: `packages/**`, `zelavis-services/**`, `examples/*` and `website`
   The SDK lives in `packages/zelavis/src/sdk`.
 - CLI command and flags, `--json` output, and how each failure tag maps to HTTP status, SDK error
   and CLI exit code.
-- Dashboard: a Fuzor screen or `fuzor-island` in `packages/zelavis/services/zelavis-ui/app`. No
+- Dashboard: a Fuzor screen or `fz-island` in `packages/zelavis/services/zelavis-ui/app`. No
   React except the Glide grid. State goes in the URL (`?sidebar=` and query keys), menus declare
   a `surface`, and pages call public endpoints (`AGENTS.md § UI Package Rules`).
 - Dashboard caller authority comes from authenticated `runtime/access`; public `runtime/config`
   carries only runtime configuration (`AGENTS.md § UI Package Rules`).
-- Dashboard shell and views: `index.html` owns the frame and startup never replaces it.
-  Locally rendered URL-backed views use Fuzor's `data-fuzor-view-query` / `data-fuzor-view-value`
-  / `data-fuzor-view-values`, recognized by `router.isViewNavigation`, with no per-page query
+- Dashboard shell and views: `document.html` owns the frame and startup never replaces it.
+  Locally rendered URL-backed views use Fuzor's `data-fz-view-query` / `data-fz-view-value`
+  / `data-fz-view-values`, recognized by `router.isViewNavigation`, with no per-page query
   exceptions (`AGENTS.md § UI Package Rules`).
 
 ## 6. Tests
@@ -183,7 +183,9 @@ Run everything from the repository root, never from a package (`AGENTS.md § Ver
 
 ## 8. Docs and notes
 
-- Update `website/src/content/docs/` and package READMEs when public API or architecture changes.
+- Public docs currently live under `website/pages/`; update them and package READMEs when public
+  API or architecture changes. `AGENTS.md` still refers to `website/src/content/docs/` in its
+  documentation expectations, so check the live site layout before following that stale path.
 - Update `AGENTS.md` and `.agents/` together when durable guidance changes.
 - Open follow-ups and limits become added items in the plan's `## Progress`
   (`AGENTS.md § Repo Structure`).

@@ -4,11 +4,13 @@ import type {
 } from "../system-store.js";
 import type {
   ZelavisProjectDescriptor,
+  ZelavisProjectRecipeLock,
   ZelavisProjectRuntimeDriver,
   ZelavisProjectRuntimeKind,
 } from "../project.js";
 import { ZelavisProjectRuntimeError } from "../project.js";
-import { Effect } from "effect";
+import { assessProjectIsolation, isProjectIsolationMode } from "../project-isolation.js";
+import { Effect, Semaphore } from "effect";
 import { effectOperations, evaluate, presentOperations, present, integration, integrationValue, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 
 export type ZelavisDeploymentBackendFeatureState =
@@ -35,6 +37,19 @@ export interface ZelavisDeploymentBackendCapabilities {
   readonly description: string;
 }
 
+export interface ZelavisBackendIsolationOption {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly boundary: "process" | "os-container" | "microvm";
+  readonly state: "ready" | "degraded" | "unavailable";
+  readonly available: boolean;
+  readonly executable: boolean;
+  readonly capabilities: ZelavisDeploymentBackendCapabilities;
+  readonly version?: string;
+  readonly error?: string;
+}
+
 export interface ZelavisDeploymentBackendDetection {
   readonly state: "ready" | "degraded" | "unavailable";
   readonly installed: boolean;
@@ -44,6 +59,7 @@ export interface ZelavisDeploymentBackendDetection {
   readonly rootless?: boolean;
   readonly checkedAt: string;
   readonly details?: Readonly<Record<string, string | number | boolean>>;
+  readonly isolationModes?: readonly ZelavisBackendIsolationOption[];
   readonly error?: string;
 }
 
@@ -51,8 +67,23 @@ export interface ZelavisDeploymentBackendAdapter {
   readonly id: string;
   readonly title: string;
   readonly capabilities: ZelavisDeploymentBackendCapabilities;
+  /** Default isolation mode when this backend supports multiple host-dependent isolation tiers. */
+  readonly defaultIsolationMode?: string;
+  /** Strongest first. Applied only to new Projects with a compatible recipe and host. */
+  readonly automaticIsolation?: readonly {
+    readonly mode: string;
+    supports(recipe: Readonly<ZelavisProjectRecipeLock>, ownerProjectId?: string): boolean;
+  }[];
+  /** Optional capabilities lookup for backends whose boundary changes with the active isolation mode. */
+  readonly capabilitiesForIsolationMode?: (
+    mode: string,
+  ) => ZelavisDeploymentBackendCapabilities | undefined;
   /** Project execution implementation owned by this backend, when operational. */
   readonly projectRuntime?: ZelavisProjectRuntimeDriver;
+  /** Optional isolation-mode-specific Project execution implementations (for example, Native microVM). */
+  readonly isolationProjectRuntimes?: Readonly<
+    Record<string, ZelavisProjectRuntimeDriver | undefined>
+  >;
   detect(): Promise<ZelavisDeploymentBackendDetection>;
 }
 
@@ -64,12 +95,16 @@ export interface ZelavisDeploymentBackendSnapshot {
   /** A Project runtime driver is registered for this backend. */
   readonly executable: boolean;
   readonly capabilities: ZelavisDeploymentBackendCapabilities;
+  readonly isolationMode?: string;
+  readonly automaticIsolation?: boolean;
+  readonly isolationModes?: readonly ZelavisBackendIsolationOption[];
   readonly detection: ZelavisDeploymentBackendDetection;
 }
 
 export interface ZelavisDeploymentBackendPolicy {
   readonly defaultBackend: string;
   readonly enabledBackends: readonly string[];
+  readonly isolationModes?: Readonly<Record<string, string>>;
   readonly updatedAt: string;
 }
 
@@ -77,9 +112,16 @@ export interface ZelavisDeploymentBackendManager {
   list(options?: { refresh?: boolean }): Promise<readonly ZelavisDeploymentBackendSnapshot[]>;
   detect(id?: string): Promise<readonly ZelavisDeploymentBackendSnapshot[]>;
   getPolicy(): Promise<ZelavisDeploymentBackendPolicy>;
+  /** Locks Projects created under a legacy, installation-wide mode before serving. */
+  initializeProjectAssignments(): Promise<void>;
   enable(id: string): Promise<ZelavisDeploymentBackendPolicy>;
   disable(id: string): Promise<ZelavisDeploymentBackendPolicy>;
   setDefault(id: string): Promise<ZelavisDeploymentBackendPolicy>;
+  setIsolation(id: string, mode: string): Promise<ZelavisDeploymentBackendPolicy>;
+  /** Resolves a creation default from the qualified host, operator policy and recipe. */
+  resolveProjectIsolationMode(id: string, recipe: Readonly<ZelavisProjectRecipeLock>, engineVersion?: string, ownerProjectId?: string): Promise<string | undefined>;
+  /** Capabilities of the exact mode on a Project, with legacy records using the base mode. */
+  projectCapabilities(id: string, mode?: string): ZelavisDeploymentBackendCapabilities | undefined;
 }
 
 export class ZelavisDeploymentBackendValidationError extends Error {
@@ -110,6 +152,16 @@ function normalizeBackendId(value: string): string {
     );
   }
   return id;
+}
+
+function normalizeIsolationMode(value: string): string {
+  const mode = value.trim().toLowerCase();
+  if (!BACKEND_ID_PATTERN.test(mode) || mode.length > 64) {
+    throw new ZelavisDeploymentBackendValidationError(
+      "Isolation mode must be a lowercase slug of at most 64 characters.",
+    );
+  }
+  return mode;
 }
 
 function toStoreValue(value: unknown): ZelavisSystemStoreValue {
@@ -154,10 +206,23 @@ function normalizeDetection(
   return JSON.parse(JSON.stringify(detection)) as ZelavisDeploymentBackendDetection;
 }
 
+/** Resolves the selected mode exactly. Only the declared default may use the base driver. */
+export function projectRuntimeForBackend(
+  backend: ZelavisDeploymentBackendAdapter,
+  mode = backend.defaultIsolationMode,
+): ZelavisProjectRuntimeDriver | undefined {
+  const runtimes = backend.isolationProjectRuntimes;
+  if (mode && runtimes && Object.hasOwn(runtimes, mode)) return runtimes[mode];
+  if (mode === backend.defaultIsolationMode) return backend.projectRuntime;
+  return undefined;
+}
+
 export function createDeploymentBackendManager(options: {
   store: ZelavisSystemStore;
   backends: readonly ZelavisDeploymentBackendAdapter[];
   assignedProjectCount?: (backendId: string) => Promise<number>;
+  /** Shared with the Project manager between its final policy check and assignment write. */
+  policyMutationPermit?: Semaphore.Semaphore;
 }): ZelavisDeploymentBackendManager {
   const definitions = new Map<string, ZelavisDeploymentBackendAdapter>();
   for (const definition of options.backends) {
@@ -174,28 +239,45 @@ export function createDeploymentBackendManager(options: {
       'A deployment backend definition for "native" is required.',
     );
   }
-  let policyMutationQueue: Promise<void> = Promise.resolve();
+  const policyMutationPermit = options.policyMutationPermit ?? Semaphore.makeUnsafe(1);
 
-  function serializePolicyMutation<T>(operation: () => Promise<T>): Promise<T> {
-    const result = policyMutationQueue.then(operation, operation);
-    policyMutationQueue = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
+  function serializePolicyMutation<T, E>(operation: Effect.Effect<T, E>): Promise<T> {
+    return present(policyMutationPermit.withPermit(operation));
+  }
+
+  function resolveIsolationModesMap(
+    value: unknown,
+  ): Readonly<Record<string, string>> | undefined {
+    if (value === undefined) return undefined;
+    if (!isRecord(value)) {
+      throw new ZelavisDeploymentBackendValidationError(
+        "Stored deployment backend policy has invalid isolationModes.",
+      );
+    }
+    const result: Record<string, string> = Object.create(null);
+    for (const [rawBackendId, rawMode] of Object.entries(value)) {
+      const backendId = normalizeBackendId(rawBackendId);
+      if (!definitions.has(backendId) || typeof rawMode !== "string") {
+        throw new ZelavisDeploymentBackendValidationError(
+          "Stored deployment backend policy has invalid isolationModes.",
+        );
+      }
+      result[backendId] = normalizeIsolationMode(rawMode);
+    }
+    return Object.keys(result).length > 0 ? Object.freeze(result) : undefined;
   }
 
   function readPolicy(): Promise<ZelavisDeploymentBackendPolicy> {
     return present(Effect.gen(function* (): Effect.fn.Return<ZelavisDeploymentBackendPolicy, IntegrationFailure> {
-    const stored = (yield* integrationValue(options.store.get(STORE_NAMESPACE, POLICY_KEY)));
+    let stored = yield* integration(() => options.store.get(STORE_NAMESPACE, POLICY_KEY));
     if (!stored) {
-      const policy: ZelavisDeploymentBackendPolicy = {
+      const defaults: ZelavisDeploymentBackendPolicy = {
         defaultBackend: NATIVE_BACKEND,
         enabledBackends: [NATIVE_BACKEND],
         updatedAt: new Date().toISOString(),
       };
-      (yield* integrationValue(options.store.set(STORE_NAMESPACE, POLICY_KEY, toStoreValue(policy))));
-      return policy;
+      const initial = yield* integration(() => options.store.setIfAbsent(STORE_NAMESPACE, POLICY_KEY, toStoreValue({ ...defaults, pinnedProjectIsolation: true })));
+      stored = initial.record;
     }
     if (!isRecord(stored.value)) {
       throw new ZelavisDeploymentBackendValidationError(
@@ -221,30 +303,36 @@ export function createDeploymentBackendManager(options: {
         "Stored deployment backend policy is invalid.",
       );
     }
-    return {
+    const isolationModes = resolveIsolationModesMap(stored.value.isolationModes);
+    const policy: ZelavisDeploymentBackendPolicy = {
       defaultBackend,
       enabledBackends,
+      ...(isolationModes ? { isolationModes } : {}),
       updatedAt:
         typeof stored.value.updatedAt === "string"
           ? stored.value.updatedAt
           : stored.updatedAt,
     };
+    return policy;
   }));
   }
 
   function writePolicy(input: {
     defaultBackend: string;
     enabledBackends: readonly string[];
+    isolationModes?: Readonly<Record<string, string>>;
   }): Promise<ZelavisDeploymentBackendPolicy> {
     return present(Effect.gen(function* (): Effect.fn.Return<ZelavisDeploymentBackendPolicy, IntegrationFailure> {
+    const isolationModes = resolveIsolationModesMap(input.isolationModes);
     const policy: ZelavisDeploymentBackendPolicy = {
       defaultBackend: normalizeBackendId(input.defaultBackend),
       enabledBackends: Object.freeze([
         ...new Set(input.enabledBackends.map(normalizeBackendId)),
       ]),
+      ...(isolationModes ? { isolationModes } : {}),
       updatedAt: new Date().toISOString(),
     };
-    (yield* integrationValue(options.store.set(STORE_NAMESPACE, POLICY_KEY, toStoreValue(policy))));
+    (yield* integrationValue(options.store.set(STORE_NAMESPACE, POLICY_KEY, toStoreValue({ ...policy, pinnedProjectIsolation: true }))));
     return policy;
   }));
   }
@@ -287,21 +375,37 @@ export function createDeploymentBackendManager(options: {
           STORE_NAMESPACE,
           `${DETECTION_PREFIX}${definition.id}`,
         )));
-    const detection = readDetection(detectionRecord?.value) ??
-      (yield* integrationValue(detectDefinition(definition)));
+    const cached = readDetection(detectionRecord?.value);
+    const automatic = definition.automaticIsolation ?? [];
+    const cachedModes = cached?.isolationModes;
+    const detection = cached && (!definition.defaultIsolationMode || (cachedModes && automatic.every(({ mode }) =>
+      cachedModes.find(option => option.id === mode)?.executable === Boolean(projectRuntimeForBackend(definition, mode)))))
+      ? cached
+      : yield* integrationValue(detectDefinition(definition));
+    const isolationMode = storedIsolationMode(policy, definition.id) ??
+      automatic.find(({ mode }) => isReadyMode(detection, definition, mode))?.mode ?? definition.defaultIsolationMode;
+    const capabilities =
+      (isolationMode ? definition.capabilitiesForIsolationMode?.(isolationMode) : undefined) ??
+      definition.capabilities;
     return {
       id: definition.id,
       title: definition.title,
       enabled: policy.enabledBackends.includes(definition.id),
       isDefault: policy.defaultBackend === definition.id,
-      executable: Boolean(definition.projectRuntime),
-      capabilities: definition.capabilities,
+      executable: Boolean(projectRuntimeForBackend(definition, isolationMode)),
+      capabilities,
+      ...(isolationMode ? { isolationMode } : {}),
+      ...(automatic.length ? { automaticIsolation: true } : {}),
+      ...(detection.isolationModes ? { isolationModes: detection.isolationModes.map((mode) => ({
+        ...mode,
+        executable: Boolean(projectRuntimeForBackend(definition, mode.id)),
+      })) } : {}),
       detection,
     };
   }));
   }
 
-  function requireReadyExecutable(id: string) {
+  function requireReadyExecutable(id: string, policy: ZelavisDeploymentBackendPolicy) {
     return present(Effect.gen(function* () {
     const definition = definitions.get(normalizeBackendId(id));
     if (!definition) {
@@ -315,9 +419,16 @@ export function createDeploymentBackendManager(options: {
         `Deployment backend "${definition.id}" is not healthy on this server.`,
       );
     }
-    if (!definition.projectRuntime) {
+    const mode = storedIsolationMode(policy, definition.id);
+    if (!projectRuntimeForBackend(definition, mode)) {
       throw new ZelavisDeploymentBackendConflictError(
         `Deployment backend "${definition.id}" has no registered Project runtime driver.`,
+      );
+    }
+    const selected = detection.isolationModes?.find((option) => option.id === mode);
+    if (mode && selected?.available !== true) {
+      throw new ZelavisDeploymentBackendConflictError(
+        selected?.error ?? `Isolation mode "${mode}" for deployment backend "${definition.id}" is unavailable.`,
       );
     }
     return definition;
@@ -357,18 +468,41 @@ export function createDeploymentBackendManager(options: {
       }));
     },
     getPolicy: readPolicy,
+    initializeProjectAssignments() {
+      return serializePolicyMutation(Effect.gen(function* () {
+        const policy = yield* integration(() => readPolicy());
+        const record = yield* integration(() => options.store.get(STORE_NAMESPACE, POLICY_KEY));
+        if (isRecord(record?.value) && record.value.pinnedProjectIsolation === true) return;
+        const selections = Object.entries(policy.isolationModes ?? {}).filter(([id, mode]) => mode !== definitions.get(id)?.defaultIsolationMode);
+        if (selections.length) {
+          const legacy = new Map(selections);
+          const projects = yield* integration(() => options.store.list("projects"));
+          for (const project of projects) {
+            if (!isRecord(project.value) || project.value.isolationMode !== undefined) continue;
+            const backend = project.value.runtimeKind ?? NATIVE_BACKEND;
+            const mode = typeof backend === "string" ? legacy.get(backend) : undefined;
+            if (!mode) continue;
+            const updated = yield* integration(() => options.store.compareAndSet("projects", project.key, project.updatedAt,
+              toStoreValue({ ...project.value as object, isolationMode: mode }), project.value));
+            if (!updated) throw new ZelavisDeploymentBackendConflictError(`Project "${project.key}" changed while locking its previous isolation mode.`);
+          }
+        }
+        yield* integration(() => writePolicy(policy));
+      }));
+    },
     enable(id) {
-      return serializePolicyMutation(() => present(Effect.gen(function* () {
-        const definition = (yield* integrationValue(requireReadyExecutable(id)));
+      return serializePolicyMutation(Effect.gen(function* () {
         const policy = (yield* integrationValue(readPolicy()));
+        const definition = yield* integrationValue(requireReadyExecutable(id, policy));
         return (yield* integrationValue(writePolicy({
           defaultBackend: policy.defaultBackend,
           enabledBackends: [...policy.enabledBackends, definition.id],
+          isolationModes: policy.isolationModes,
         })));
-      })));
+      }));
     },
     disable(id) {
-      return serializePolicyMutation(() => present(Effect.gen(function* () {
+      return serializePolicyMutation(Effect.gen(function* () {
         const backendId = normalizeBackendId(id);
         if (backendId === NATIVE_BACKEND) {
           throw new ZelavisDeploymentBackendConflictError(
@@ -390,13 +524,14 @@ export function createDeploymentBackendManager(options: {
         return (yield* integrationValue(writePolicy({
           defaultBackend: policy.defaultBackend,
           enabledBackends: policy.enabledBackends.filter((value) => value !== backendId),
+          isolationModes: policy.isolationModes,
         })));
-      })));
+      }));
     },
     setDefault(id) {
-      return serializePolicyMutation(() => present(Effect.gen(function* () {
-        const definition = (yield* integrationValue(requireReadyExecutable(id)));
+      return serializePolicyMutation(Effect.gen(function* () {
         const policy = (yield* integrationValue(readPolicy()));
+        const definition = yield* integrationValue(requireReadyExecutable(id, policy));
         if (!policy.enabledBackends.includes(definition.id)) {
           throw new ZelavisDeploymentBackendConflictError(
             `Deployment backend "${definition.id}" must be enabled before it can become the default.`,
@@ -405,10 +540,105 @@ export function createDeploymentBackendManager(options: {
         return (yield* integrationValue(writePolicy({
           defaultBackend: definition.id,
           enabledBackends: policy.enabledBackends,
+          isolationModes: policy.isolationModes,
         })));
-      })));
+      }));
+    },
+    setIsolation(id, mode) {
+      return serializePolicyMutation(Effect.gen(function* () {
+        const backendId = normalizeBackendId(id);
+        const isolationMode = normalizeIsolationMode(mode);
+        const definition = definitions.get(backendId);
+        if (!definition) {
+          throw new ZelavisDeploymentBackendValidationError(
+            `Deployment backend "${id}" is not registered.`,
+          );
+        }
+        const policy = yield* integrationValue(readPolicy());
+        if (isolationMode === "auto" && definition.automaticIsolation?.length) {
+          const isolationModes = { ...policy.isolationModes };
+          if (!Object.hasOwn(isolationModes, definition.id)) return policy;
+          delete isolationModes[definition.id];
+          return yield* integrationValue(writePolicy({ ...policy, isolationModes }));
+        }
+        const detection = yield* integrationValue(detectDefinition(definition));
+        const modes = detection.isolationModes;
+        if (!modes || modes.length === 0) {
+          throw new ZelavisDeploymentBackendConflictError(
+            `Deployment backend "${definition.id}" does not expose configurable isolation modes.`,
+          );
+        }
+        const selected = modes.find((option) => option.id === isolationMode);
+        if (!selected) {
+          throw new ZelavisDeploymentBackendValidationError(
+            `Isolation mode "${mode}" is not supported by deployment backend "${definition.id}".`,
+          );
+        }
+        if (selected.state !== "ready" || !selected.available) {
+          throw new ZelavisDeploymentBackendConflictError(
+            selected.error ??
+              `Isolation mode "${selected.id}" for deployment backend "${definition.id}" is not available on this host.`,
+          );
+        }
+        if (!projectRuntimeForBackend(definition, selected.id)) {
+          throw new ZelavisDeploymentBackendConflictError(
+            `Isolation mode "${selected.id}" for deployment backend "${definition.id}" has no registered Project runtime driver.`,
+          );
+        }
+        const currentMode = storedIsolationMode(policy, definition.id);
+        if (currentMode === selected.id) return policy;
+        return yield* integrationValue(writePolicy({
+          defaultBackend: policy.defaultBackend,
+          enabledBackends: policy.enabledBackends,
+          isolationModes: {
+            ...policy.isolationModes,
+            [definition.id]: selected.id,
+          },
+        }));
+      }));
+    },
+    resolveProjectIsolationMode(id, recipe, engineVersion, ownerProjectId) {
+      return present(Effect.gen(function* () {
+        const definition = definitions.get(normalizeBackendId(id));
+        if (!definition) return undefined;
+        const policy = yield* integration(() => readPolicy());
+        const explicit = storedIsolationMode(policy, definition.id);
+        if (explicit) return explicit;
+        const candidates = engineVersion === undefined ? definition.automaticIsolation?.filter(({ mode, supports }) =>
+          supports(recipe, ownerProjectId) && (!recipe.isolation || assessProjectIsolation(recipe.isolation, definition.id,
+            definition.capabilitiesForIsolationMode?.(mode) ?? definition.capabilities).satisfied)) : undefined;
+        if (candidates?.length) {
+          const detection = yield* integration(() => detectDefinition(definition));
+          const selected = candidates.find(({ mode }) => isReadyMode(detection, definition, mode));
+          if (selected) return selected.mode;
+        }
+        return definition.defaultIsolationMode;
+      }));
+    },
+    projectCapabilities(id, mode) {
+      let backendId: string;
+      try {
+        backendId = normalizeBackendId(id);
+      } catch {
+        return undefined;
+      }
+      const definition = definitions.get(backendId);
+      if (!definition) return undefined;
+      if (!projectRuntimeForBackend(definition, mode)) return undefined;
+      const selected = mode ?? definition.defaultIsolationMode;
+      return (selected ? definition.capabilitiesForIsolationMode?.(selected) : undefined) ?? definition.capabilities;
     },
   };
+}
+
+function isReadyMode(detection: ZelavisDeploymentBackendDetection, backend: ZelavisDeploymentBackendAdapter, mode: string): boolean {
+  const option = detection.isolationModes?.find((candidate) => candidate.id === mode);
+  return option?.state === "ready" && option.available && Boolean(projectRuntimeForBackend(backend, mode));
+}
+
+function storedIsolationMode(policy: ZelavisDeploymentBackendPolicy | undefined, id: string): string | undefined {
+  const modes = policy?.isolationModes;
+  return modes && Object.hasOwn(modes, id) ? modes[id] : undefined;
 }
 
 /**
@@ -438,12 +668,15 @@ export const PROJECT_DRIVER_MEMBER_ROUTING = {
   prepareUpdate: "descriptor",
   prefetchUpdate: "descriptor",
   gatewayTarget: "descriptor",
+  servingGatewayTarget: "descriptor",
   versions: "wrapper",
   resolveVersion: "descriptor",
   applyUpdate: "project-id",
   recoverUpdate: "project-id",
   settleUpdate: "project-id",
   ingressReady: "project-id",
+  quiesceIngress: "project-id",
+  resumeIngress: "project-id",
   setupValues: "project-id",
   prepare: "descriptor",
   start: "descriptor",
@@ -478,29 +711,40 @@ export function createDeploymentBackendProjectRuntime(options: {
   store: ZelavisSystemStore;
   backends: readonly ZelavisDeploymentBackendAdapter[];
 }): ZelavisProjectRuntimeDriver | undefined {
-  const runtimes = new Map<ZelavisProjectRuntimeKind, ZelavisProjectRuntimeDriver>();
+  const registered = new Map<ZelavisProjectRuntimeKind, ZelavisDeploymentBackendAdapter>();
+  const allDrivers: ZelavisProjectRuntimeDriver[] = [];
+  const admit = (id: string, driver: ZelavisProjectRuntimeDriver) => {
+    if (driver.runtimeKinds && !driver.runtimeKinds.includes(id)) {
+      throw new ZelavisDeploymentBackendValidationError(
+        `Project driver "${driver.name}" does not advertise backend "${id}".`,
+      );
+    }
+    allDrivers.push(driver);
+  };
   for (const backend of options.backends) {
     const id = normalizeBackendId(backend.id);
-    if (!backend.projectRuntime) continue;
-    if (runtimes.has(id)) {
+    const modes = backend.isolationProjectRuntimes;
+    const modeList = modes ? Object.values(modes).filter((driver): driver is ZelavisProjectRuntimeDriver => Boolean(driver)) : [];
+    if (!backend.projectRuntime && modeList.length === 0) continue;
+    if (registered.has(id)) {
       throw new ZelavisDeploymentBackendValidationError(
         `Duplicate Project runtime for deployment backend "${id}".`,
       );
     }
-    if (
-      backend.projectRuntime.runtimeKinds &&
-      !backend.projectRuntime.runtimeKinds.includes(id)
-    ) {
-      throw new ZelavisDeploymentBackendValidationError(
-        `Project driver "${backend.projectRuntime.name}" does not advertise backend "${id}".`,
-      );
-    }
-    runtimes.set(id, backend.projectRuntime);
+    registered.set(id, backend);
+    if (backend.projectRuntime) admit(id, backend.projectRuntime);
+    for (const driver of modeList) admit(id, driver);
   }
-  if (runtimes.size === 0) return undefined;
+  if (registered.size === 0) return undefined;
+
+  const runtimeFor = (backendId: string, mode?: string): ZelavisProjectRuntimeDriver | undefined => {
+    const backend = registered.get(backendId);
+    return backend && projectRuntimeForBackend(backend, mode);
+  };
+  const runtimes = { get: runtimeFor, has: (id: string) => registered.has(id), keys: () => registered.keys() };
 
   const forDescriptor = (project: Readonly<ZelavisProjectDescriptor>) => {
-    const runtime = runtimes.get(normalizeBackendId(project.runtimeKind));
+    const runtime = runtimes.get(normalizeBackendId(project.runtimeKind), project.isolationMode);
     if (!runtime) {
       throw new ZelavisProjectRuntimeError(
         `No Project driver is registered for deployment backend "${project.runtimeKind}".`,
@@ -524,7 +768,11 @@ export function createDeploymentBackendProjectRuntime(options: {
     const runtimeKind = value.runtimeKind;
     const backendId = yield* evaluate(() => normalizeBackendId(runtimeKind)).pipe(Effect.mapError(() =>
       new ZelavisProjectRuntimeError(`Project "${projectId}" has an invalid stored deployment backend assignment.`)));
-    const runtime = runtimes.get(backendId);
+    const mode = value.isolationMode;
+    if (mode !== undefined && !isProjectIsolationMode(mode)) {
+      return yield* Effect.fail(new ZelavisProjectRuntimeError(`Project "${projectId}" has an invalid stored isolation mode.`));
+    }
+    const runtime = runtimes.get(backendId, mode);
     if (!runtime) {
       return yield* Effect.fail(new ZelavisProjectRuntimeError(
         `No Project driver is registered for deployment backend "${runtimeKind}".`,
@@ -532,7 +780,7 @@ export function createDeploymentBackendProjectRuntime(options: {
     }
     return runtime;
   });
-  const uniqueRuntimes = [...new Set(runtimes.values())];
+  const uniqueRuntimes = [...new Set(allDrivers)];
 
   const programs = {
     versions: Effect.fn("BackendProjects.versions")(function* (project?: Readonly<ZelavisProjectDescriptor>) {
@@ -548,7 +796,12 @@ export function createDeploymentBackendProjectRuntime(options: {
       return yield* effectOperations(yield* evaluate(() => forDescriptor(project))).prepare(project, recipe);
     }),
     cloneData: Effect.fn("BackendProjects.cloneData")(function* (input: Parameters<NonNullable<ZelavisProjectRuntimeDriver["cloneData"]>>[0]) {
-      const clone = effectOperations(yield* evaluate(() => forDescriptor(input.source))).cloneData;
+      const source = yield* evaluate(() => forDescriptor(input.source));
+      const target = yield* evaluate(() => forDescriptor(input.target));
+      if (source !== target && (input.source.isolationMode === "microvm" || input.target.isolationMode === "microvm")) {
+        return yield* Effect.fail(new ZelavisProjectRuntimeError("Cloning across Firecracker isolation requires an explicit data transfer."));
+      }
+      const clone = effectOperations(source).cloneData;
       if (!clone) {
         return {
           verifiedBackup: true,
@@ -600,6 +853,14 @@ export function createDeploymentBackendProjectRuntime(options: {
       const ready = effectOperations(yield* forProjectId(id)).ingressReady;
       if (ready) yield* ready(id);
     }),
+    quiesceIngress: Effect.fn("BackendProjects.quiesceIngress")(function* (id: string) {
+      const quiesce = effectOperations(yield* forProjectId(id)).quiesceIngress;
+      if (!quiesce) return yield* Effect.fail(new ZelavisProjectRuntimeError("The Project backend cannot drain ingress."));
+      yield* quiesce(id);
+    }),
+    resumeIngress: Effect.fn("BackendProjects.resumeIngress")(function* (id: string) {
+      yield* (effectOperations(yield* forProjectId(id)).resumeIngress?.(id) ?? Effect.void);
+    }),
     settleUpdate: Effect.fn("BackendProjects.settleUpdate")(function* (id: string, update: Parameters<NonNullable<ZelavisProjectRuntimeDriver["settleUpdate"]>>[1], selection: "previous" | "target", placement?: Parameters<NonNullable<ZelavisProjectRuntimeDriver["settleUpdate"]>>[3]) {
       const settle = effectOperations(yield* forProjectId(id)).settleUpdate;
       if (!settle) return yield* Effect.fail(new ZelavisProjectRuntimeError("This backend cannot settle a Project update."));
@@ -635,6 +896,10 @@ export function createDeploymentBackendProjectRuntime(options: {
       const runtime = effectOperations(yield* evaluate(() => forDescriptor(project)));
       return runtime.gatewayTarget ? yield* runtime.gatewayTarget(project, placement) : project.runtime.url;
     }),
+    servingGatewayTarget: Effect.fn("BackendProjects.servingGatewayTarget")(function* (project: Parameters<NonNullable<ZelavisProjectRuntimeDriver["servingGatewayTarget"]>>[0]) {
+      const readTarget = effectOperations(yield* evaluate(() => forDescriptor(project))).servingGatewayTarget;
+      return readTarget ? yield* readTarget(project) : undefined;
+    }),
     migrateData: Effect.fn("BackendProjects.migrateData")(function* (project: Parameters<NonNullable<ZelavisProjectRuntimeDriver["migrateData"]>>[0], placement: Parameters<NonNullable<ZelavisProjectRuntimeDriver["migrateData"]>>[1]) {
       const migrate = effectOperations(yield* evaluate(() => forDescriptor(project))).migrateData;
       return migrate ? yield* migrate(project, placement) : undefined;
@@ -651,10 +916,10 @@ export function createDeploymentBackendProjectRuntime(options: {
       const remove = effectOperations(yield* forProjectId(id)).removeRetainedData;
       if (remove) yield* remove(id, name);
     }),
-    restoreBackup: Effect.fn("BackendProjects.restoreBackup")(function* (id: string, input: Parameters<NonNullable<ZelavisProjectRuntimeDriver["restoreBackup"]>>[1]) {
+    restoreBackup: Effect.fn("BackendProjects.restoreBackup")(function* (...[id, input, placement]: Parameters<NonNullable<ZelavisProjectRuntimeDriver["restoreBackup"]>>) {
       const restore = effectOperations(yield* forProjectId(id)).restoreBackup;
       if (!restore) return yield* Effect.fail(new ZelavisProjectRuntimeError("This backend cannot restore a managed app's backup."));
-      return yield* restore(id, input);
+      return yield* restore(id, input, placement);
     }),
     commitUpgrade: Effect.fn("BackendProjects.commitUpgrade")(function* (id: string) {
       const commit = effectOperations(yield* forProjectId(id)).commitUpgrade;

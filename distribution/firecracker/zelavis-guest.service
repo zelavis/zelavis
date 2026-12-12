@@ -1,0 +1,19 @@
+[Unit]
+Description=Zelavis Project inside Firecracker
+RequiresMountsFor=/var/lib/zelavis/guest
+Requires=zelavis-vsock@1024.service zelavis-vsock@1025.service
+
+[Service]
+User=zelavis-guest
+Group=zelavis-guest
+Environment=HOME=/var/lib/zelavis/guest
+Environment=TMPDIR=/run/zelavis-guest
+RuntimeDirectory=zelavis-guest
+ExecStartPre=+/usr/bin/install -d -o zelavis-guest -g zelavis-guest -m 0700 /var/lib/zelavis/guest
+ExecStart=/opt/zelavis-guest/bin/node /opt/zelavis-guest/node_modules/zelavis/dist/adapters/firecracker/_guest.js
+Restart=on-failure
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

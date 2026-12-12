@@ -249,6 +249,7 @@ function projectCard(context: ScreenContext, project: Record<string, unknown>, r
     facts([
       ["Recipe", `${label(recipe.title, label(recipe.name))}${recipe.version ? ` ${label(recipe.version)}` : ""}`],
       ["Runtime", `${label(project.runtimeKind, "native")} · ${label(runtime.driver)}`],
+      ...(typeof project.isolationMode === "string" ? [["Isolation", project.isolationMode] as const] : []),
       ["Site", site ?? (preview.status === "unavailable" ? "Preview unavailable" : "Not published")],
       ...(standbyFact(project) ? [standbyFact(project)!] : []),
       ["Updated", dateText(project.updatedAt)]])

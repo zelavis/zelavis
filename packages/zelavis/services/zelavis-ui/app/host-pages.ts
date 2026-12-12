@@ -163,9 +163,14 @@ type BackendAction = "detect" | "enable" | "disable" | "default";
 export const runtimesScreen = Effect.fn("ui.runtimesScreen")(function*(context: ScreenContext) {
   const api = `${context.config.api.basePath}/runtime/deployment-backends`;
   const data = object(yield* request(api));
-  const defaultBackend = label(object(data.policy).defaultBackend);
+  const policy = object(data.policy);
+  const defaultBackend = label(policy.defaultBackend);
+  const preferredModes = object(policy.isolationModes);
   const act = (id: string, action: BackendAction) => context.run(
     action === "detect" ? request(`${api}/detect`, "POST", { id }) : request(`${api}/${encodeURIComponent(id)}/${action}`, "POST", {}),
+    () => context.refresh());
+  const setIsolation = (id: string, mode: string) => context.run(
+    request(`${api}/${encodeURIComponent(id)}/isolation`, "POST", { mode }),
     () => context.refresh());
   const cards = array(data.backends).map(object).map(backend => {
     const id = label(backend.id, "");
@@ -175,24 +180,50 @@ export const runtimesScreen = Effect.fn("ui.runtimesScreen")(function*(context: 
     const isDefault = backend.isDefault === true;
     const executable = backend.executable === true;
     const state = label(detection.state, "unknown");
+    const activeModeId = typeof backend.isolationMode === "string" ? backend.isolationMode : undefined;
+    const isolationModes = array(backend.isolationModes).map(object);
+    const activeMode = isolationModes.find(option => option.id === activeModeId);
     const actions = [button("Detect", () => act(id, "detect"))];
+    if (backend.automaticIsolation === true && typeof preferredModes[id] === "string") {
+      actions.push(button("Use automatic isolation", () => setIsolation(id, "auto")));
+    }
     if (!enabled && executable && state === "ready") actions.push(button("Enable", () => act(id, "enable"), { class: "primary" }));
     if (enabled && !isDefault) actions.push(button("Make default", () => act(id, "default")));
     if (enabled && !isDefault && id !== "native") actions.push(button("Disable", () => act(id, "disable"), { class: "danger" }));
+    const modeRows = isolationModes.map(option => {
+      const modeId = label(option.id, "");
+      const modeState = label(option.state, "unknown");
+      const modeAvailable = option.available === true;
+      const modeExecutable = option.executable === true;
+      const modeActive = modeId === activeModeId;
+      const detailParts = [
+        label(option.description, ""),
+        typeof option.version === "string" ? `v${option.version}` : "",
+        typeof option.error === "string" ? option.error : modeAvailable && !modeExecutable ? "Host capable; Project driver not registered yet." : "",
+      ].filter(Boolean);
+      const trailing = modeActive
+        ? badge(modeAvailable && modeExecutable ? "Default" : "Selected · unavailable")
+        : modeAvailable && modeExecutable
+          ? button("Use", () => setIsolation(id, modeId))
+          : badge(modeAvailable && !modeExecutable ? "planned" : modeState);
+      return dataRow(label(option.title, modeId), detailParts.join(" · "), trailing);
+    });
     return card(undefined,
       node("div", { class: "toolbar" }, node("div", {}, node("h2", {}, label(backend.title)), node("p", {}, label(capabilities.description, ""))), badge(state)),
       facts([
         ["Policy", isDefault ? "Enabled · Default" : enabled ? "Enabled" : "Disabled"],
         ["Project driver", executable ? "Registered" : "Not registered"],
         ["Isolation boundary", label(capabilities.isolationBoundary, "").replace("-", " ")],
+        ...(activeModeId ? [["Isolation for new Projects", label(activeMode?.title, activeModeId)] as const] : []),
         ...(typeof detection.version === "string" ? [["Version", detection.version] as const] : [])]),
       ...(typeof detection.error === "string" ? [node("p", { class: "danger" }, detection.error)] : []),
+      ...(modeRows.length ? [node("div", { class: "stack" }, node("h3", {}, "Isolation options"), ...modeRows)] : []),
       node("div", { class: "actions" }, ...actions));
   });
   return page(
     rowsCard("Deployment policy", dataRow("Default for new Projects", "Changing this policy never migrates an existing Project. Every Project keeps its stored backend assignment.", defaultBackend)),
     columns(2, ...cards),
-    resourceNotice("Detection is read-only", "This phase does not install Docker, access its control socket, migrate Projects, or claim that the current native process driver provides a hardened Linux jail. Those require the privileged Agent and native-isolation implementation described in the architecture plan."));
+    resourceNotice("Automatic isolation", "For compatible new Projects, Zelavis tries Firecracker first, then Hardened Linux, then standard process execution. Existing Projects keep their stored mode."));
 });
 
 export const domainsScreen = Effect.fn("ui.domainsScreen")(function*(context: ScreenContext) {

@@ -138,6 +138,7 @@ test("every deployment backend and Agent operation asks the route for exactly th
     [["POST", "/runtime/deployment-backends/docker/enable", {}], (c) => c.deploymentBackends.enable("docker"), runBackendsCommand, ["enable", "docker"]],
     [["POST", "/runtime/deployment-backends/docker/disable", {}], (c) => c.deploymentBackends.disable("docker"), runBackendsCommand, ["disable", "docker"]],
     [["POST", "/runtime/deployment-backends/native/default", {}], (c) => c.deploymentBackends.setDefault("native"), runBackendsCommand, ["default", "native"]],
+    [["POST", "/runtime/deployment-backends/native/isolation", { mode: "microvm" }], (c) => c.deploymentBackends.setIsolation("native", "microvm"), runBackendsCommand, ["isolation", "native", "microvm"]],
     [["GET", "/runtime/agent"], (c) => c.agent.status(), runAgentStatusCommand, ["status"]],
     [["GET", "/runtime/agent/operations"], (c) => c.agent.operations(), runAgentStatusCommand, ["operations"]],
     [["GET", "/runtime/agent/operations/op-1"], (c) => c.agent.operation("op-1"), runAgentStatusCommand, ["operation", "op-1"]],

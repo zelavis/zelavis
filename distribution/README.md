@@ -466,9 +466,83 @@ zelavis doctor --user --json   # user mode
 Doctor inspects PATH, receipt/current/private Node, data owner, services, ports
 and Agent cgroup v2/delegation. It changes no files or configuration, acquires no
 locks, downloads nothing and never reads the bootstrap environment. Errors
-return exit status 1; warnings include unqualified Agent containment. A feature
-probe is not a real-server conformance result. KVM is not checked without a
-configured Firecracker backend.
+return exit status 1; warnings include unqualified Agent containment.
+
+## Native Hardened Linux Projects
+
+The default single-node Linux installation can launch the bundled Zelavis App
+in a systemd sandbox. It needs systemd 257 or newer with seccomp support and
+the cgroup v2 CPU, memory and PID controllers. The root operation Agent starts
+the sandbox from the Project's immutable installed Zelavis engine. Reserve UIDs
+and GIDs 47000–49999 for its Project accounts. Keep engine
+releases referenced by Projects, and delete Projects through the Platform
+before uninstalling so systemd sockets and Project data are removed.
+
+Select `hardened-os` for new Projects with
+`zelavis backends isolation native hardened-os`. Apps have a private network
+namespace and reach the Platform Gateway through systemd-owned Unix sockets.
+They use the host kernel, and their persistent disks have no per-Project quota.
+
+## Firecracker guest profiles
+
+The default system installation can run new bundled Zelavis Apps in Firecracker
+guests on Linux with KVM and cgroup v2. This driver uses local storage and placement.
+The host needs a working systemd system manager, `flock`, `mke2fs`, `fallocate`,
+`setfacl` and the installer-created `zelavis` group. Reserve UIDs and GIDs 50000–61999
+for the VMMs. The driver refuses a collision with an existing account or Project.
+
+On a Linux host prepared according to the [Firecracker production guidance](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md),
+place an approved, matching `firecracker` and `jailer`, guest `vmlinux`, and the
+guest `rootfs.ext4` under `/etc/zelavis/firecracker/<zelavis-version>/`. Use a KVM
+guest kernel with the virtio block, MMIO, vsock and ext4 support built in. Make the
+profile and its files root-owned and non-writable by other users. Write the exact
+Zelavis version to `VERSION` and the image's bundled `@zelavis/app` version to
+`APP_VERSION`. Record and verify the source digests as part of
+preparation, then create the profile's `SHA256SUMS` with these exact entries.
+
+```sh
+sha256sum firecracker jailer vmlinux rootfs.ext4 VERSION APP_VERSION > SHA256SUMS
+```
+
+To assemble the root image, use a minimal systemd Linux root filesystem for the
+host architecture. Include `socat` with AF_VSOCK support and a `zelavis-guest`
+system user and group. Install the exact Zelavis npm dependency tree with install
+scripts disabled at `/opt/zelavis-guest/node_modules`, and its pinned Linux Node
+at `/opt/zelavis-guest/bin/node`. Add the three unit templates from `distribution/firecracker/`
+to `/etc/systemd/system` inside the image. Enable `zelavis-guest.service` for
+`multi-user.target` and create `/var/lib/zelavis/guest` as its data mountpoint.
+The unpartitioned ext4 root disk boots read-only. Systemd uses `/run` and `/tmp`
+as tmpfs. For example, from a trusted staged tree `guest-root` with the units enabled:
+
+```sh
+truncate -s 2G rootfs.ext4
+mke2fs -q -t ext4 -F -d guest-root rootfs.ext4
+```
+
+The host Agent verifies the profile before starting the jailed VMM. It creates
+one 1 GiB data disk per Project under `/var/lib/zelavis-firecracker` and never
+mounts it on the host. Keep each profile referenced by a Project's guest engine
+lock, and back up the data disk while the Project is stopped. The guest uses
+loopback and vsock for ingress and management.
+
+Existing process-mode bundled Apps can opt into a scheduled Firecracker migration.
+Use a profile containing the migration-capable guest service and an App engine
+version that matches the Project's lock. Restart an older process-mode App under
+the updated Project host before enrolling it so it can confirm ingress drain.
+Qualify migration on disposable Linux KVM before enabling it for tenant Projects.
+Exercise an opted-in Project with stored data and a sealed credential, then
+repeat with a failed guest verification and confirm the source serves its data
+after rollback.
+
+Delete Firecracker Projects through their normal lifecycle before uninstalling
+the Platform. That stops the VMM and removes its disk, as well as a migrated
+Project's retained source directory. The guest profiles and the separate
+Firecracker storage directory are outside the installer inventory.
+
+Use **Detect** under Server → Deployment backends to refresh the check. On a
+disposable KVM host, qualify the profile by creating an App, writing data through
+its Gateway, stopping it, starting it again, confirming the data, and deleting
+the throwaway Project. Hardware detection alone does not run that lifecycle.
 
 ## Complete native uninstall
 

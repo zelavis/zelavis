@@ -55,13 +55,21 @@ function fakeAgent() {
 
 const user = (id, extra = {}) => ({ id, type: "user", ...extra });
 
-async function brokerWith() {
+async function brokerWith(options = {}) {
   const platform = await createAuthorityKey({ keyId: "platform-unit" });
   const store = createMemorySystemStore();
   const { agent, submitted } = fakeAgent();
-  const broker = createHostOperationBroker({ agent, store, signer: { keyId: "platform-unit", privateKey: platform.privateKey } });
+  const broker = createHostOperationBroker({ agent, store, signer: { keyId: "platform-unit", privateKey: platform.privateKey }, ...options });
   return { broker, store, submitted, platform };
 }
+
+test("the public broker never submits operations reserved for an internal lifecycle", async () => {
+  const { broker, submitted } = await brokerWith({ allowsOperation: id => id !== "native.host-report" });
+  const administrator = user("root", { permissions: ["*"] });
+  assert.deepEqual((await broker.catalog(administrator)).map(entry => entry.operation), ["native.site-reload"]);
+  await assert.rejects(broker.submit({ operation: "native.host-report" }, administrator), ZelavisHostOperationNotFoundError);
+  assert.deepEqual(submitted, []);
+});
 
 test("authority is issued only for the permission and scope the installed manifest names", async () => {
   const { broker, store, submitted, platform } = await brokerWith();

@@ -12,6 +12,14 @@ const platform = process.env.ZELAVIS_QUALIFICATION_PLATFORM ?? "/opt/zelavis/cur
 const phase = process.argv[2] ?? "create";
 const baseUrl = "http://127.0.0.1:3000";
 const { createZelavisClient } = await import(pathToFileURL(`${platform}/dist/sdk/fetch.js`).href);
+async function installedAdapter(directory, module) {
+  const grouped = `${platform}/dist/adapters/${directory}/${module}`;
+  const path = await access(grouped).then(() => grouped, (error) => {
+    if (error.code !== "ENOENT") throw error;
+    return `${platform}/dist/adapters/${module}`;
+  });
+  return import(pathToFileURL(path).href);
+}
 if (phase === "claim") {
   assert.equal(process.getuid(), 0);
   const environment = await readFile("/etc/zelavis/zelavis.env", "utf8");
@@ -28,8 +36,8 @@ if (phase === "claim") {
     // No live System Store is edited, and this is not a released recipe version.
     assert.notEqual(execFileSync("sh", ["-c", "systemctl is-active zelavis.service 2>/dev/null || true"], { encoding: "utf8" }).trim(), "active");
     const { writeFile } = await import("node:fs/promises");
-    const { createLocalSqliteSystemStore } = await import(pathToFileURL(`${platform}/dist/adapters/storage/_sqlite-system-store.js`).href);
-    const { digestArtifactDirectory } = await import(pathToFileURL(`${platform}/dist/adapters/recipes/_recipe-artifact.js`).href);
+    const { createLocalSqliteSystemStore } = await installedAdapter("storage", "_sqlite-system-store.js");
+    const { digestArtifactDirectory } = await installedAdapter("recipes", "_recipe-artifact.js");
     const id = "qualification-wordpress";
     const directory = `/var/lib/zelavis/projects/${id}`;
     const frozen = `${directory}/.zelavis/recipe/package`;
@@ -83,7 +91,7 @@ export function register() {
     assert.equal(normal, original, "cancelled APT must not leave a global deny policy");
     console.log("PASS: cancelled package operation preserves normal host service policy.");
   } else {
-    const { createAgentProcessClient } = await import(pathToFileURL(`${platform}/dist/adapters/agent/_agent-ipc.js`).href);
+    const { createAgentProcessClient } = await installedAdapter("agent", "_agent-ipc.js");
     const rootAgent = await createAgentProcessClient({ directory: "/opt/zelavis/host-agent/agent" });
     await assert.rejects(rootAgent.start({ workloadId: "forbidden", executable: "/bin/touch", args: ["/root/forbidden-project-command"] }), /host operations only/);
     await rootAgent.close();

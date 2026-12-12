@@ -176,7 +176,7 @@ Usage:
   zelavis terminal <status|list|install|open|attach|close> [session-id] [--url <url>] [--token <token>] [--json]
   zelavis debug <processes|updates|project <id>> [--url <url>] [--token <token>] [--json]
   zelavis logs [--ref <reference>] [--level <level>] [--source <name>] [--limit <n>] [--after <sequence>] [--follow] [--url <url>] [--token <token>] [--json]
-  zelavis projects <list|recipes|get|create|start|stop|restart|upgrade|logs|remove|tenants|create-tenant|export-tenant|restore-tenant> [id|name] [--recipe <name>] [--id <id>] [--no-start] [--tenant <id>] [--output <file>] [--file <backup.json>] [--into empty|purge|merge] [--url <url>] [--token <token>] [--json]
+  zelavis projects <list|recipes|get|create|start|stop|restart|upgrade|logs|remove|tenants|create-tenant|export-tenant|restore-tenant|firecracker-migration|set-firecracker-migration> [id|name] [--recipe <name>] [--id <id>] [--no-start] [--tenant <id>] [--output <file>] [--file <backup.json>] [--into empty|purge|merge] [--url <url>] [--token <token>] [--json]
   zelavis auth <group> <action> [id...] [--data JSON] [--url <url>] [--token <token>] [--json]   (groups: username-password, email-password, username-passkey, passkeys, oauth, mfa, emails, session, sessions, keys, methods, registration, bootstrap, admin; zelavis auth --help lists the actions)
   zelavis auth <invitations|invite|resend-invitation|revoke-invitation|accept-invitation> [id] [--data JSON] [--json]
   zelavis auth service-accounts <list|create|rotate|revoke> [account-id] [--name <name>] [--permission <permission>] [--project <id>] [--expires-days <days>] [--url <url>] [--token <token>] [--json]

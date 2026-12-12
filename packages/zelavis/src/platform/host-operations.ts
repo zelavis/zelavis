@@ -169,6 +169,7 @@ export function createHostOperationBroker(options: {
   readonly signer: ZelavisPlatformAuthoritySigner;
   readonly store: ZelavisSystemStore;
   readonly now?: () => number;
+  readonly allowsOperation?: (id: string) => boolean;
   /** `false` disables limiting (tests, trusted automation hosts). */
   readonly rateLimit?: ZelavisHostOperationRateLimit | false;
 }): ZelavisHostOperationBroker {
@@ -215,7 +216,7 @@ export function createHostOperationBroker(options: {
       operations: catalog.operations.filter(
         (manifest): manifest is ZelavisHostOperationManifest & {
           authorization: NonNullable<ZelavisHostOperationManifest["authorization"]>;
-        } => manifest.authorization !== undefined,
+        } => manifest.authorization !== undefined && (options.allowsOperation?.(manifest.id) ?? true),
       ),
     };
   }));

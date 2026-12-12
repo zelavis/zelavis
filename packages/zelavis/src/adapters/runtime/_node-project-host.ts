@@ -77,7 +77,12 @@ export const createNodeProjectHost = Effect.fn("ProjectHost.create")(function* (
     failure: supervisor.failure,
     snapshot: () => ({ release: supervisor.snapshot().release, generation: supervisor.snapshot().generation,
       requiresRecovery: supervisor.snapshot().requiresRecovery, cleanupFailures: supervisor.snapshot().cleanupFailures,
-      admission: supervisor.admission.snapshot() }),
+      admission: supervisor.admission.snapshot(), migrationIngress: true }),
+    quiesceIngress: commands.withPermit(supervisor.admission.pause.pipe(
+      Effect.andThen(supervisor.admission.drain(20_000)),
+      Effect.onError(() => supervisor.admission.resume),
+    )),
+    resumeIngress: commands.withPermit(supervisor.admission.resume),
     replace: (selected: RuntimeRelease, commit?: (selected: RuntimeRelease, generation: number) => Effect.Effect<void, TaggedFailure>) => commands.withPermit(
       Effect.acquireUseRelease(Effect.sync(() => { commitSelection = commit; }), () => supervisor.replace(selected),
         () => Effect.sync(() => { commitSelection = undefined; })),

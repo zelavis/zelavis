@@ -82,6 +82,14 @@ const run = Scope.use(Effect.gen(function* () {
     },
     command: Effect.fn("ProjectHost.command")(function* (input) {
       if (input.action === "status") return { type: "status", ...host.snapshot() };
+      if (input.action === "quiesce-ingress") {
+        yield* host.quiesceIngress;
+        return { type: "ingress-quiesced" };
+      }
+      if (input.action === "resume-ingress") {
+        yield* host.resumeIngress;
+        return { type: "ingress-resumed" };
+      }
       if (input.action === "rotate-key") {
         yield* host.rotateParentSecret(String(input.secret ?? ""));
         return { type: "key-rotated", url: `http://127.0.0.1:${port}` };

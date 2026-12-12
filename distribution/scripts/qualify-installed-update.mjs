@@ -313,10 +313,16 @@ await writeFile(qualificationSessionFile, cookie, { mode: 0o600 });
 ({ createZelavisClient } = await load(await realpath('/opt/zelavis/current'), 'sdk/fetch.js'));
 client = createZelavisClient(config);
 wpClient = projectClient(wp.id);
-assert.equal((await client.projects.get(wp.id)).recipe.version, wp.recipe.version, 'Parent update must preserve the managed recipe lock');
+const appAfterUpdate = await client.projects.get(id);
+assert.equal(appAfterUpdate.isolationMode ?? 'process', app.isolationMode ?? 'process');
+assert.equal(appAfterUpdate.runtime.status, 'running');
+const wordpressAfterUpdate = await client.projects.get(wp.id);
+assert.equal(wordpressAfterUpdate.recipe.version, wp.recipe.version, 'Parent update must preserve the managed recipe lock');
+assert.equal(wordpressAfterUpdate.isolationMode ?? 'process', wp.isolationMode ?? 'process');
 const catalogueAfter = await client.projects.get(catalogueApp.id);
 assert.equal(catalogueAfter.recipe.managed.adminTitle, 'WordPress Admin');
 assert.equal(catalogueAfter.recipe.version, catalogueApp.recipe.version);
+assert.equal(catalogueAfter.isolationMode ?? 'process', catalogueApp.isolationMode ?? 'process');
 assert.equal(catalogueAfter.runtime.url, catalogueApp.runtime.url);
 assert.equal(catalogueAfter.preview.port, catalogueApp.preview.port);
 assert.equal(await readFile('/var/lib/zelavis/projects/catalogue-wordpress/project.json', 'utf8'), catalogueAfterConversion, 'Forward updates and Open never rewrite the frozen host descriptor');
@@ -483,8 +489,20 @@ for (const version of [to, from]) {
   assert.equal((await descriptor(historical.id)).engine.runtime.version, version);
 }
 assert.equal((await client.projects.start(historical.id)).runtime.status, 'running');
+const native = (await client.deploymentBackends.list()).backends.find(backend => backend.id === 'native');
+const compatibleMode = ['microvm', 'hardened-os'].find(mode => native.isolationModes?.some(option =>
+  option.id === mode && option.available && option.executable && option.state === 'ready')) ?? 'process';
 const latest = await client.projects.create({ id: 'explicit-latest', name: 'Latest', start: false });
-assert.equal(latest.engineVersion, to); assert.equal((await descriptor(latest.id)).engine.runtime.version, to);
+assert.equal(latest.engineVersion, to);
+assert.equal(latest.isolationMode, compatibleMode);
+if (compatibleMode === 'process') {
+  assert.equal((await descriptor(latest.id)).engine.runtime.version, to);
+} else {
+  assert.equal((await client.projects.start(latest.id)).runtime.status, 'running');
+  assert.equal((await projectClient(latest.id).runtime.config()).capabilities.database.available, true);
+  await client.projects.remove(latest.id);
+}
+console.log(`PASS: the dashboard update preserved existing isolation locks; new compatible Native Projects use ${compatibleMode}.`);
 const freshManaged = await client.projects.create({ id: 'fresh-catalogue-wordpress', name: 'Fresh catalogue WordPress', recipeName: '@zelavis/wordpress', installHostPackages: true });
 assert.equal(freshManaged.recipe.managed.adminTitle, 'WordPress Admin');
 assert.equal((await projectClient(freshManaged.id).runtime.config()).capabilities.database.used, false);

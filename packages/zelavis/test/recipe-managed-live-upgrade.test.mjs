@@ -41,7 +41,7 @@ async function fixture(t, rejectTarget, sourceOptions, decorateAgent = agent => 
     recipeRuntimes: { trusted: () => true, packageDirectory: (name, version) => name === "@acme/live" ? sources[version ?? "1.0.0"] : undefined },
   });
   t.after(async () => { await runtime.close().catch(() => undefined); await agent.close(); });
-  const managerFor = (version) => createProjectManager({ store, projectRecipes: [entry(version)], runtime, autoReconcile: false,
+  const managerFor = (version, driver = runtime) => createProjectManager({ store, projectRecipes: [entry(version)], runtime: driver, autoReconcile: false,
     installHost: async () => ({ drivers: ["js"], requirements: ["node"] }) });
   return { projects, store, runtime, managerFor };
 }
@@ -104,6 +104,33 @@ test("a running managed Project upgrades its integration and its processes in on
   assert.equal(upgraded.recipe.artifact.digest, await digestArtifactDirectory(join(f.projects, "live", ".zelavis", "recipe", "package")));
   assert.equal(existsSync(join(f.projects, "live", ".zelavis", "upgrade")), false, "the workload's journal is gone");
   await manager.close();
+});
+
+test("the serving managed Gateway remains reachable while recipe preparation holds the lifecycle lock", { timeout: 90_000 }, async t => {
+  const f = await fixture(t, { on: false });
+  await (await f.managerFor("1.0.0")).create({ name: "Live", id: "live", recipeName: "@acme/live" });
+  const entered = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const manager = await f.managerFor("2.0.0", {
+    ...f.runtime,
+    async prepareUpdate(...args) {
+      entered.resolve();
+      await resume.promise;
+      return f.runtime.prepareUpdate(...args);
+    },
+  });
+  t.after(() => manager.close());
+  const serving = await manager.gatewayTarget("live");
+  assert.ok(serving);
+  const upgrade = manager.upgrade("live");
+  try {
+    await Promise.race([entered.promise, upgrade.then(() => assert.fail("recipe preparation was not paused"))]);
+    const target = await Promise.race([manager.gatewayTarget("live"), sleep(1_500).then(() => assert.fail("Gateway waited for the recipe lifecycle"))]);
+    assert.equal(target, serving);
+  } finally {
+    resume.resolve();
+    await upgrade;
+  }
 });
 
 test("when the registry refuses the commit, the processes, their configuration and the integration all return to the previous recipe", { timeout: 90_000 }, async (t) => {

@@ -46,6 +46,13 @@ test("GET /runtime/menu serves Platform's versioned, caller-filtered menu with l
   );
   // Platform never leaks Project-only sections onto its root slide
   assert.equal(ownerMenu.items.some((item) => item.title === "Content"), false);
+  const settings = ownerMenu.items.find((item) => item.title === "Settings");
+  assert.deepEqual(settings.items.map(({ title, path }) => [title, path]), [
+    ["Overview", "/settings"],
+    ["Email", "/settings/email"],
+    ["Appearance", "/settings/appearance"],
+    ["App runtimes", "/settings/app-runtimes"],
+  ]);
   // Platform Auth shares the exact same unified order as Project Auth: Overview -> Users -> Roles -> Permissions
   const auth = ownerMenu.items.find((item) => item.title === "Auth");
   assert.equal(auth.target, "native");

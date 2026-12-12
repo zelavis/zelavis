@@ -691,6 +691,7 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
               { id: "overview", title: "Overview", path: "/settings" },
               { id: "email", title: "Email", path: "/settings/email" },
               { id: "appearance", title: "Appearance", path: "/settings/appearance" },
+              { id: "app-runtimes", title: "App runtimes", path: "/settings/app-runtimes" },
             ],
           },
         });

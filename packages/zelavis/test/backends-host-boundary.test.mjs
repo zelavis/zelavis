@@ -81,14 +81,28 @@ test("native detection reads only the injected host probes", async () => {
       cgroupV2: true,
       systemd: false,
       userNamespaces: true,
+      kvmAvailable: false,
+      firecrackerInstalled: false,
+      jailerInstalled: false,
+      microvmState: "unavailable",
       isolationProfile: "legacy-process",
     },
+  );
+  assert.deepEqual(
+    detection.isolationModes?.map((mode) => [mode.id, mode.state, mode.available]),
+    [
+      ["process", "ready", true],
+      ["hardened-os", "ready", true],
+      ["microvm", "unavailable", false],
+    ],
   );
 
   const darwin = fakeHost({ platform: "darwin" });
   const other = await createNativeDeploymentBackend({ host: darwin.host }).detect();
   assert.equal(other.details.platform, "darwin");
   assert.equal(other.details.cgroupV2, false);
+  assert.equal(other.details.kvmAvailable, false);
+  assert.equal(other.isolationModes?.find((mode) => mode.id === "microvm")?.available, false);
   // Linux-only facts are not probed on another host.
   assert.deepEqual(darwin.calls, []);
 });

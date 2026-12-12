@@ -51,6 +51,7 @@ export const dashboardRoutes = [
   "/settings",
   "/settings/appearance",
   "/settings/email",
+  "/settings/app-runtimes",
   "/projects/:projectId",
   "/projects/:projectId/backend",
   "/projects/:projectId/extensions",

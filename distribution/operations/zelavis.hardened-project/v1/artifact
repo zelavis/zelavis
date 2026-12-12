@@ -1,0 +1,154 @@
+#!/bin/sh
+# The signed operation selects a Project, installed release and bounded ceilings.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH LC_ALL=C
+umask 077
+
+die() { printf '%s\n' "$1" >&2; exit 1; }
+root_entry() {
+  [ -e "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u' "$1")" = 0 ] &&
+    test -z "$(find "$1" -maxdepth 0 -perm /022 -printf x)"
+}
+[ "$#" = 12 ] && [ "$1" = --action ] && [ "$3" = --cpu ] && [ "$5" = --memory ] &&
+  [ "$7" = --pids ] && [ "$9" = --project ] && [ "${11}" = --release ] || die 'Invalid Hardened Linux operation arguments.'
+action=$2 cpu=$4 memory=$6 pids=$8 project=${10} release=${12}
+printf '%s' "$project" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$' && [ "${#project}" -le 256 ] || die 'Invalid Project identity.'
+printf '%s' "$release" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$' &&
+  [ "${#release}" -le 64 ] || die 'Invalid Project engine release.'
+for number in "$cpu" "$memory" "$pids"; do
+  printf '%s' "$number" | grep -Eq '^[1-9][0-9]{0,3}$' || die 'Invalid sandbox resource ceiling.'
+done
+[ "$cpu" -ge 5 ] && [ "$cpu" -le 1000 ] && [ "$memory" -ge 16 ] && [ "$memory" -le 768 ] &&
+  [ "$pids" -ge 4 ] && [ "$pids" -le 96 ] || die 'Sandbox resource ceiling exceeds the supported range.'
+
+engine=/opt/zelavis/releases/$release
+runner=platform/dist/adapters/firecracker/_guest.js
+ready() {
+  [ "$(id -u)" = 0 ] && [ "$(uname -s)" = Linux ] &&
+    [ "$(systemctl --version | awk 'NR==1 {print $2}')" -ge 257 ] &&
+    systemctl show-environment >/dev/null 2>&1 &&
+    [ -f /sys/fs/cgroup/cgroup.controllers ] && getent group zelavis >/dev/null || return 1
+  for controller in cpu memory pids; do
+    grep -qw "$controller" /sys/fs/cgroup/cgroup.controllers || return 1
+  done
+  systemctl --version | grep -q '+SECCOMP' && command -v useradd >/dev/null && command -v groupadd >/dev/null || return 1
+  for entry in /opt /opt/zelavis /opt/zelavis/releases "$engine" "$engine/runtime" "$engine/runtime/node" "$engine/runtime/node/bin" \
+      "$engine/runtime/node/bin/node" "$engine/platform" "$engine/platform/dist" "$engine/platform/dist/adapters" \
+      "$engine/platform/dist/adapters/firecracker" "$engine/$runner"; do
+    root_entry "$entry" || return 1
+  done
+  [ -x "$engine/runtime/node/bin/node" ] && [ -f "$engine/$runner" ] &&
+    unshare --mount --pid --fork --uts --ipc --net --propagation private /bin/true
+}
+case "$action" in
+  probe) if ready; then printf '{"ready":true}\n'; else printf '{"ready":false}\n'; fi; exit 0 ;;
+  start|stop|destroy) ;;
+  *) die 'Invalid Hardened Linux operation.' ;;
+esac
+[ "$(id -u)" = 0 ] || die 'Hardened Linux lifecycle requires the root host Agent.'
+
+key=$(printf '%s' "$project" | sha256sum | cut -c1-24)
+unit=zelavis-hardened-$key
+account=zvh-$key
+state=/var/lib/zelavis-hardened
+run=/run/zelavis-hardened
+identity=$state/$key.identity
+data=$state/$key.data
+sockets=$run/$key
+
+if [ "$action" = start ]; then
+  ready || die 'Hardened Linux requires systemd 257 or newer with seccomp, cgroup v2 controllers and an immutable engine release.'
+  mkdir -p -m 0700 "$state"
+  mkdir -p -m 0755 "$run"
+elif [ ! -e "$state" ]; then
+  printf '{}\n'; exit 0
+fi
+root_entry "$state" || die 'Invalid sandbox authority directory.'
+exec 9>"$state/lock"
+flock -w 20 9 || die 'Another Hardened Linux host operation is running.'
+if [ -e "$identity" ]; then
+  root_entry "$identity" && [ "$(sed -n '1p' "$identity")" = "$project" ] || die 'Sandbox identity differs from Project.'
+elif [ "$action" = start ]; then
+  [ ! -e "$data" ] && [ ! -L "$data" ] || die 'An unowned sandbox data directory exists.'
+  ! getent passwd "$account" >/dev/null && ! getent group "$account" >/dev/null || die 'Sandbox account name is already in use.'
+  index=$(( 0x$(printf '%s' "$key" | cut -c1-6) % 3000 ))
+  for offset in $(seq 0 2999); do
+    uid=$((47000 + (index + offset) % 3000))
+    if ! getent passwd "$uid" >/dev/null && ! getent group "$uid" >/dev/null &&
+      ! grep -Fxq "$uid" "$state"/*.identity 2>/dev/null; then break; fi
+    uid=
+  done
+  [ -n "$uid" ] || die 'No dedicated Hardened Linux UID/GID is available.'
+  printf '%s\n%s\n%s\n' "$project" "$release" "$uid" > "$identity.pending"
+  mv -T -- "$identity.pending" "$identity"
+  sync -f "$state"
+else
+  printf '{}\n'; exit 0
+fi
+stop_unit() {
+  for member in "$unit.socket" "$unit.service"; do
+    loaded=$(systemctl list-units --all --full --plain --no-legend "$member") || return 1
+    if [ -n "$loaded" ]; then systemctl stop "$member" || true; fi
+    active=$(systemctl list-units --all --full --plain --no-legend --state=active,activating,deactivating,reloading "$member") || return 1
+    [ -z "$active" ] || return 1
+  done
+}
+
+uid=$(sed -n '3p' "$identity")
+printf '%s' "$uid" | grep -Eq '^4[7-9][0-9]{3}$' || die 'Sandbox identity has an invalid account UID.'
+existing_group=$(getent group "$account" || true)
+existing_user=$(getent passwd "$account" || true)
+[ -z "$existing_group" ] || [ "$(printf '%s' "$existing_group" | cut -d: -f3)" = "$uid" ] ||
+  die 'Sandbox group no longer matches its allocation.'
+[ -z "$existing_user" ] || [ "$(printf '%s' "$existing_user" | cut -d: -f3-4)" = "$uid:$uid" ] ||
+  die 'Sandbox user no longer matches its allocation.'
+
+case "$action" in
+  stop|destroy)
+    stop_unit || die 'Hardened Linux Project failed to stop.'
+    if [ "$action" = destroy ]; then
+      rm -rf --one-file-system -- "$data"
+      [ -z "$existing_user" ] || userdel "$account"
+      if getent group "$account" >/dev/null; then groupdel "$account"; fi
+    fi
+    if [ -d "$sockets" ]; then rmdir "$sockets"; fi
+    if [ "$action" = destroy ]; then rm -- "$identity"; fi
+    printf '{}\n'; exit 0 ;;
+esac
+
+[ "$(sed -n '2p' "$identity")" = "$release" ] || die 'Sandbox data is locked to another engine release.'
+if [ -z "$existing_group" ]; then groupadd --system --gid "$uid" "$account"; fi
+if [ -z "$existing_user" ]; then
+  useradd --system --uid "$uid" --gid "$uid" --no-create-home --no-log-init --home-dir /nonexistent --shell /usr/sbin/nologin "$account"
+fi
+if [ ! -e "$data" ]; then install -d -o "$uid" -g "$uid" -m 0700 "$data"; fi
+[ -d "$data" ] && [ ! -L "$data" ] && [ "$(stat -c '%u:%g' "$data")" = "$uid:$uid" ] || die 'Invalid sandbox data directory ownership.'
+root_entry "$run" || die 'Invalid sandbox socket directory.'
+if [ ! -e "$sockets" ]; then install -d -o root -g zelavis -m 0750 "$sockets"; fi
+root_entry "$sockets" || die 'Invalid Project socket directory.'
+if ! systemctl is-active --quiet "$unit.socket"; then
+  stop_unit || die 'A stale sandbox service could not be retired.'
+  # Use private tmpfs mounts directly so the transient unit works on managers
+  # whose D-Bus PrivateTmp property accepts only a boolean.
+  systemd-run --quiet --collect --unit="$unit" \
+    "--socket-property=ListenStream=$sockets/control" "--socket-property=ListenStream=$sockets/ingress" \
+    --socket-property=SocketMode=0660 --socket-property=SocketGroup=zelavis --socket-property=RemoveOnStop=yes \
+    -p Type=exec "-pUser=$account" "-pGroup=$account" \
+    -p 'TemporaryFileSystem=/:ro /tmp:rw,nosuid,nodev,mode=1777 /var/tmp:rw,nosuid,nodev,mode=1777' \
+    -p PrivateNetwork=yes -p PrivateDevices=yes \
+    -p PrivatePIDs=yes -p PrivateIPC=yes -p ProtectHostname=yes -p ProtectProc=invisible -p ProcSubset=pid \
+    -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes -p ProtectControlGroups=yes \
+    -p NoNewPrivileges=yes -p 'CapabilityBoundingSet=' -p RestrictNamespaces=yes -p RestrictSUIDSGID=yes \
+    -p LockPersonality=yes -p SystemCallArchitectures=native -p SystemCallErrorNumber=EPERM \
+    -p 'SystemCallFilter=~@privileged @mount @raw-io @reboot @swap @module @debug @obsolete io_uring_setup' \
+    -p 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' \
+    -p "BindReadOnlyPaths=$engine /usr/bin:/bin /usr/bin /lib /usr/lib -/lib64 -/usr/lib64" \
+    -p "BindPaths=$data:/var/lib/$unit:norbind" \
+    -p "CPUQuota=$(($cpu / 10)).$(($cpu % 10))%" -p "MemoryMax=${memory}M" -p "TasksMax=$pids" \
+    -p KillMode=mixed -p TimeoutStopSec=15s -p OOMScoreAdjust=200 -p UMask=0077 -p LimitCORE=0 \
+    --setenv=HOME="/var/lib/$unit" --setenv=STATE_DIRECTORY="/var/lib/$unit" --setenv=TMPDIR=/tmp \
+    "$engine/runtime/node/bin/node" "$engine/$runner" --hardened
+fi
+systemctl start "$unit.service" || die 'Hardened Linux Project failed to launch.'
+printf '{}\n'

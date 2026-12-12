@@ -43,7 +43,9 @@ export interface BackendMigrationRecord {
   readonly migrationId: string;
   readonly projectId: string;
   readonly sourceBackend: string;
+  readonly sourceIsolationMode?: string;
   readonly targetBackend: string;
+  readonly targetIsolationMode?: string;
   readonly phase: BackendMigrationPhase;
   readonly phaseHistory: readonly BackendMigrationPhase[];
   readonly backup?: BackendMigrationBackupArtifact;
@@ -60,7 +62,9 @@ export interface BackendMigrationContext {
   readonly migrationId: string;
   readonly projectId: string;
   readonly sourceBackend: string;
+  readonly sourceIsolationMode?: string;
   readonly targetBackend: string;
+  readonly targetIsolationMode?: string;
 }
 
 export interface BackendMigrationHooks {
@@ -211,8 +215,13 @@ export function createBackendMigrationController(options: {
         migrationId: record.migrationId,
         projectId: record.projectId,
         sourceBackend: record.sourceBackend,
+        ...(record.sourceIsolationMode ? { sourceIsolationMode: record.sourceIsolationMode } : {}),
         targetBackend: record.targetBackend,
+        ...(record.targetIsolationMode ? { targetIsolationMode: record.targetIsolationMode } : {}),
       };
+      const targetLabel = record.targetIsolationMode
+        ? `${record.targetBackend} (${record.targetIsolationMode})`
+        : record.targetBackend;
       if (stopAfterPhase === record.phase) return record;
 
       if (record.phase === "requested") {
@@ -220,21 +229,38 @@ export function createBackendMigrationController(options: {
         const snapshots = yield* integration(() => options.backends.detect(record.targetBackend)).pipe(
           Effect.mapError((failure) => new ZelavisBackendMigrationError(
             "target-unavailable",
-            `Target backend "${record.targetBackend}" could not be detected: ${errorMessageOf(failure)}`,
+            `Target backend "${targetLabel}" could not be detected: ${errorMessageOf(failure)}`,
             { migrationId: record.migrationId, phase: "validating" },
           )),
         );
         const target = snapshots[0];
         if (!target || target.detection.state !== "ready") {
-          const reason = target?.detection.error ?? `Target backend "${record.targetBackend}" is unavailable on this host.`;
+          const reason = target?.detection.error ?? `Target backend "${targetLabel}" is unavailable on this host.`;
           yield* rollbackRecord(record, context, hooks, reason);
           return yield* Effect.fail(
             new ZelavisBackendMigrationError(
               "target-unavailable",
-              `Refusing migration to "${record.targetBackend}": ${reason}`,
+              `Refusing migration to "${targetLabel}": ${reason}`,
               { migrationId: record.migrationId, phase: "rolled_back" },
             ),
           );
+        }
+        if (record.targetIsolationMode) {
+          const modeOption = target.isolationModes?.find(
+            (option) => option.id === record.targetIsolationMode,
+          );
+          if (!modeOption || modeOption.state !== "ready" || !modeOption.available) {
+            const reason = modeOption?.error ??
+              `Isolation mode "${record.targetIsolationMode}" on backend "${record.targetBackend}" is unavailable on this host.`;
+            yield* rollbackRecord(record, context, hooks, reason);
+            return yield* Effect.fail(
+              new ZelavisBackendMigrationError(
+                "target-unavailable",
+                `Refusing migration to "${targetLabel}": ${reason}`,
+                { migrationId: record.migrationId, phase: "rolled_back" },
+              ),
+            );
+          }
         }
         if (hooks.validateTarget) {
           const check = yield* Effect.exit(integration(() => hooks.validateTarget!(context)));
@@ -366,7 +392,9 @@ export function createBackendMigrationController(options: {
         readonly migrationId?: string;
         readonly projectId: string;
         readonly sourceBackend: string;
+        readonly sourceIsolationMode?: string;
         readonly targetBackend: string;
+        readonly targetIsolationMode?: string;
         /** Test/drill hook: stops immediately after persisting this phase to simulate a crash. */
         readonly stopAfterPhase?: BackendMigrationPhase;
       },
@@ -375,13 +403,19 @@ export function createBackendMigrationController(options: {
       return present(Effect.gen(function* () {
         const sourceBackend = input.sourceBackend.trim().toLowerCase();
         const targetBackend = input.targetBackend.trim().toLowerCase();
+        const sourceIsolationMode = input.sourceIsolationMode?.trim().toLowerCase() || undefined;
+        const targetIsolationMode = input.targetIsolationMode?.trim().toLowerCase() || undefined;
         if (!input.projectId.trim()) {
           return yield* Effect.fail(new ZelavisBackendMigrationError("invalid-request", "projectId is required."));
         }
-        if (!sourceBackend || !targetBackend || sourceBackend === targetBackend) {
+        if (
+          !sourceBackend ||
+          !targetBackend ||
+          (sourceBackend === targetBackend && sourceIsolationMode === targetIsolationMode)
+        ) {
           return yield* Effect.fail(new ZelavisBackendMigrationError(
             "invalid-request",
-            "sourceBackend and targetBackend must be distinct non-empty backend ids.",
+            "sourceBackend/sourceIsolationMode and targetBackend/targetIsolationMode must define distinct targets.",
           ));
         }
         const migrationId = input.migrationId ?? `mig-${crypto.randomUUID()}`;
@@ -390,7 +424,9 @@ export function createBackendMigrationController(options: {
           migrationId,
           projectId: input.projectId.trim(),
           sourceBackend,
+          ...(sourceIsolationMode ? { sourceIsolationMode } : {}),
           targetBackend,
+          ...(targetIsolationMode ? { targetIsolationMode } : {}),
           phase: "requested",
           phaseHistory: ["requested"],
           targetPrepared: false,
@@ -431,7 +467,9 @@ export function createBackendMigrationController(options: {
           migrationId: current.migrationId,
           projectId: current.projectId,
           sourceBackend: current.sourceBackend,
+          ...(current.sourceIsolationMode ? { sourceIsolationMode: current.sourceIsolationMode } : {}),
           targetBackend: current.targetBackend,
+          ...(current.targetIsolationMode ? { targetIsolationMode: current.targetIsolationMode } : {}),
         };
         if (mode === "resume" && (current.phase === "ready_for_cutover" || current.phase === "cutting_over")) {
           return yield* runFromRecord(current, hooks);

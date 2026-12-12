@@ -69,7 +69,8 @@ import {
   type ZelavisPlatformFrontend,
   type ZelavisPlatformFrontendFactory,
 } from "./platform/frontend-host.js";
-import { Cause, Effect } from "effect";
+import { Cause, Effect, Semaphore } from "effect";
+import type { FirecrackerMigrationHost, FirecrackerMigrationPolicy } from "./backends/firecracker/migration-policy.js";
 import { Scope } from "effect";
 import {
   AcquisitionFailed,
@@ -777,6 +778,7 @@ export interface ZelavisServerOptions {
   projectRuntime?: ZelavisProjectRuntimeDriver;
   /** Host-provided deployment backend probes. Platform policy remains in the System Store. */
   deploymentBackends?: readonly ZelavisDeploymentBackendAdapter[];
+  firecrackerMigration?: FirecrackerMigrationHost;
   /** Read-only connection to a separately supervised Agent operation journal. */
   agentOperations?: ZelavisAgentOperationReader;
   /** Issues authority for host operations on a supervised Agent. */
@@ -958,6 +960,7 @@ export interface ZelavisPlatformResources {
   systemStore?: ZelavisSystemStore;
   projectRuntime?: ZelavisProjectRuntimeDriver;
   deploymentBackends?: readonly ZelavisDeploymentBackendAdapter[];
+  firecrackerMigration?: FirecrackerMigrationHost;
   agentOperations?: ZelavisAgentOperationReader;
   /** Issues authority for host operations on a supervised Agent. */
   hostOperations?: ZelavisHostOperationBroker;
@@ -5720,6 +5723,45 @@ function resolvePlatformEndpointGroup(
 })),
         })),
         {
+          id: "runtime.deployment-backends.isolation",
+          method: "POST" as const,
+          path: "/deployment-backends/:backendId/isolation",
+          access: { permissions: ["server.backends.manage"] },
+          spec: {
+            operationId: "setDeploymentBackendIsolation",
+            summary: "Choose the isolation policy for new Projects on a deployment backend",
+            tags: ["runtime"],
+            pathParams: {
+              backendId: {
+                type: "string" as const,
+                required: true,
+                description: "Deployment backend identifier",
+              },
+            },
+            responses: {
+              200: { description: "Backend isolation policy updated" },
+              400: { description: "Unknown backend or isolation mode" },
+              409: { description: "Requested isolation mode is unavailable on this host" },
+              503: { description: "Deployment backend management is unavailable" },
+            },
+          },
+          handler: ({ params, body }: { params: Record<string, string>; body: unknown }) => present(Effect.gen(function* () {
+            if (!deploymentBackends) {
+              return { status: 503, body: { error: "Deployment backend management is unavailable." } };
+            }
+            return yield* Effect.gen(function* () {
+              const backendId = params.backendId ?? "";
+              const input = readBodyObject(body);
+              const mode = typeof input.mode === "string" ? input.mode : "";
+              const policy = yield* integration(() => deploymentBackends.setIsolation(backendId, mode));
+              return { status: 200, body: { policy } };
+            }).pipe(Effect.catchCause((cause) => Effect.gen(function* () {
+              const error = unwrapFailure(Cause.squash(cause));
+              return deploymentBackendErrorResponse(error);
+            })));
+          })),
+        },
+        {
           id: "runtime.access",
           spec: {
             operationId: "getRuntimeAccess",
@@ -7092,6 +7134,37 @@ function resolvePlatformEndpointGroup(
           }).pipe(Effect.catch(error => Effect.succeed(projectErrorResponse(unwrapFailure(error)))))),
         },
         {
+          id: "runtime.projects.firecrackerMigration.get",
+          method: "GET",
+          path: "/projects/:projectId/firecracker-migration",
+          access: { permissions: ["project.view"], scope: { type: "project", projectIdParam: "projectId" } },
+          spec: { operationId: "getProjectFirecrackerMigration", summary: "Read the Project's automatic Firecracker migration status", tags: ["projects"], responses: { 200: { description: "Firecracker migration policy and status" } } },
+          handler: ({ params }: { params: Record<string, string> }) => present(Effect.gen(function* () {
+            if (!projects) return unavailableProjectsResponse();
+            return { status: 200, body: yield* integration(() => projects.firecrackerMigration(params.projectId ?? "")) };
+          }).pipe(Effect.catch(error => Effect.succeed(projectErrorResponse(unwrapFailure(error)))))),
+        },
+        {
+          id: "runtime.projects.firecrackerMigration.set",
+          method: "PUT",
+          path: "/projects/:projectId/firecracker-migration",
+          access: { permissions: ["project.runtime.manage"], scope: { type: "project", projectIdParam: "projectId" } },
+          spec: {
+            operationId: "setProjectFirecrackerMigration", summary: "Opt a Project into Firecracker migration during a UTC maintenance window", tags: ["projects"],
+            requestBody: { required: true, schema: { type: "object", required: ["enabled"], properties: {
+              enabled: { type: "boolean" }, window: { type: "object", required: ["startHourUtc", "endHourUtc"], properties: {
+                startHourUtc: { type: "integer", minimum: 0, maximum: 23 }, endHourUtc: { type: "integer", minimum: 0, maximum: 23 },
+              } },
+            } } },
+            responses: { 200: { description: "Saved Firecracker migration policy" }, 400: { description: "Invalid policy" }, 409: { description: "Migration unavailable" } },
+          },
+          handler: ({ body, params }: { body: unknown; params: Record<string, string> }) => present(Effect.gen(function* () {
+            if (!projects) return unavailableProjectsResponse();
+            const migration = yield* integration(() => projects.setFirecrackerMigration(params.projectId ?? "", body as FirecrackerMigrationPolicy));
+            return { status: 200, body: { migration } };
+          }).pipe(Effect.catch(error => Effect.succeed(projectErrorResponse(unwrapFailure(error)))))),
+        },
+        {
           id: "runtime.projects.logs",
           spec: {
             operationId: "getProjectLogs",
@@ -7944,11 +8017,13 @@ export function zelavis(
             : undefined);
         const edgeCertificates =
           options.edgeCertificates ?? options.subsystems?.edgeCertificates;
+        const backendPolicyPermit = Semaphore.makeUnsafe(1);
         const deploymentBackends =
           systemStore && options.deploymentBackends?.length
             ? createDeploymentBackendManager({
                 store: systemStore,
                 backends: options.deploymentBackends,
+                policyMutationPermit: backendPolicyPermit,
                 assignedProjectCount: (backendId) => {
                   return present(
                     Effect.gen(function* () {
@@ -7965,13 +8040,16 @@ export function zelavis(
                         const value = record.value as Readonly<
                           Record<string, unknown>
                         >;
-                        return value.runtimeKind === backendId;
+                        return (value.runtimeKind ?? "native") === backendId;
                       }).length;
                     }),
                   );
                 },
               })
             : undefined;
+        // Validate creation policy before serving. Existing Projects dispatch
+        // using their own recorded assignment.
+        if (deploymentBackends) yield* integration(() => deploymentBackends.initializeProjectAssignments());
         const projectRuntime =
           systemStore && options.deploymentBackends?.length
             ? (createDeploymentBackendProjectRuntime({
@@ -8065,6 +8143,7 @@ export function zelavis(
                   listedRecipeVersion: (name) => listedServiceVersions.get(name),
                   store: systemStore,
                   runtime: projectRuntime,
+                  firecrackerMigration: options.firecrackerMigration,
                   ...(options.edgePreviews
                     ? {
                         synchronizeIngress: (project) =>
@@ -8187,17 +8266,19 @@ export function zelavis(
                         // Only a backend that can execute Projects describes a
                         // Project's isolation; a detection-only adapter's capability
                         // literals prove nothing about how a Project would run.
-                        backendCapabilities: (runtimeKind: string) => {
-                          const backend = options.deploymentBackends?.find(
-                            (candidate) => candidate.id === runtimeKind,
-                          );
-                          return backend?.projectRuntime
-                            ? backend.capabilities
-                            : undefined;
-                        },
+                        backendCapabilities: (runtimeKind: string, mode?: string) =>
+                          deploymentBackends.projectCapabilities(runtimeKind, mode),
+                        resolveRuntimeIsolationMode: (runtimeKind, recipe, engineVersion, ownerProjectId) =>
+                          deploymentBackends.resolveProjectIsolationMode(runtimeKind, recipe, engineVersion, ownerProjectId),
+                        backendPolicyPermit,
                       }
                     : {}),
                   cleanupParticipants: [
+                    ...(options.firecrackerMigration?.cleanupSource ? [{
+                      id: "firecracker-migration-source",
+                      cleanup: (project: Readonly<ZelavisProjectRecord>) => project.firecrackerMigration?.status === "migrated"
+                        ? options.firecrackerMigration!.cleanupSource!(project) : Promise.resolve(),
+                    }] : []),
                     ...(options.edgePreviews
                       ? [
                           {
@@ -8486,6 +8567,7 @@ export function zelavis(
               // Held first while the Project's processes are swapped, then a view, so preview
               // traffic waits through a crossing and keeps flowing through a live update.
               yield* integration(() => projects?.ingressReady?.(projectId) ?? Promise.resolve());
+              projects?.observeMigrationTraffic?.(projectId);
               const project = yield* integration(() =>
                 projects?.view(projectId),
               );
@@ -8764,9 +8846,12 @@ export function zelavis(
                   return { matched: true, response };
                 }
               }
-              const result = yield* integration(() =>
-                composedDispatch(request, context),
-              );
+              const projectTraffic = /\/runtime\/projects\/([^/]+)\/(?:proxy|data|app|mcp)(?:\/|$)/.exec(pathname)?.[1];
+              if (projectTraffic) {
+                const id = safeDecodeSegment(projectTraffic);
+                if (id) projects?.observeMigrationTraffic?.(id);
+              }
+              const result = yield* integration(() => composedDispatch(request, context));
               recordObserved(result.response);
               apiUsage.record(result);
               yield* apiUsage.flush;
@@ -9086,6 +9171,7 @@ function mergeZelavisServerOptions(
     projectRuntime: override.projectRuntime ?? base.projectRuntime,
     deploymentBackends:
       override.deploymentBackends ?? base.deploymentBackends,
+    firecrackerMigration: override.firecrackerMigration ?? base.firecrackerMigration,
     agentOperations: override.agentOperations ?? base.agentOperations,
     hostOperations: override.hostOperations ?? base.hostOperations,
     cloudCapacity: override.cloudCapacity ?? base.cloudCapacity,
@@ -9239,6 +9325,7 @@ function applyPlatformResourceDefaults(
     projectRuntime: options.projectRuntime ?? resources.projectRuntime,
     deploymentBackends:
       options.deploymentBackends ?? resources.deploymentBackends,
+    firecrackerMigration: options.firecrackerMigration ?? resources.firecrackerMigration,
     agentOperations: options.agentOperations ?? resources.agentOperations,
     hostOperations: options.hostOperations ?? resources.hostOperations,
     cloudCapacity: options.cloudCapacity ?? resources.cloudCapacity,

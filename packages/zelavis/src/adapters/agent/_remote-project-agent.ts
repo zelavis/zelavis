@@ -23,6 +23,12 @@ import type { ZelavisProjectLogEntry, ZelavisProjectRuntimeSnapshot } from "../.
 import { isStandbyWorkload } from "../../core/agent/project-dispatch.js";
 import { setGatewayDispatchHeaders } from "../../platform/gateway-authority.js";
 
+function requireProcessProject(project: ReturnType<typeof projectForRemoteStart>): void {
+  if (project.isolationMode !== undefined && project.isolationMode !== "process") {
+    throw new Error(`This Agent cannot execute the Project's locked isolation mode "${project.isolationMode}".`);
+  }
+}
+
 /** A separately supervised Node Agent that runs prepared Projects on this Node. */
 export function createRemoteProjectAgent(options: {
   readonly dataDirectory: string;
@@ -127,6 +133,7 @@ export function createRemoteProjectAgent(options: {
       const prepared = parseJson(unwrapIntegrationResult(yield* Effect.result(integrationValue(readFile(join(projectsDirectory,
         claims.projectId, "project.json"), "utf8")))), preparedProjectRecord);
       const project = projectForRemoteStart(prepared);
+      requireProcessProject(project);
       if (project.id !== claims.projectId) throw new Error("Prepared Project identity differs from dispatch.");
       if (claims.lease === undefined) throw new Error("A standby start carries the lease environment it runs under.");
       // No placement: a standby holds none. The writer lease is its fence.
@@ -143,6 +150,7 @@ export function createRemoteProjectAgent(options: {
       const prepared = parseJson(unwrapIntegrationResult(yield* Effect.result(integrationValue(readFile(join(projectsDirectory,
         claims.projectId, "project.json"), "utf8")))), preparedProjectRecord);
       const project = projectForRemoteStart(prepared);
+      requireProcessProject(project);
       if (project.id !== claims.projectId) throw new Error("Prepared Project identity differs from dispatch.");
       unwrapIntegrationResult(yield* Effect.result(integrationValue(runtime.start(project, {
         projectId: claims.projectId, nodeId: claims.nodeId,

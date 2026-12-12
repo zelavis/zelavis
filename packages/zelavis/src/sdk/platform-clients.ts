@@ -236,7 +236,7 @@ export function createServicesClient(json: Json): ZelavisServicesClient {
   };
 }
 
-/** Where the Platform may run Projects: Docker, native and what else was detected, over `/runtime/deployment-backends`. Same contract as `zelavis backends`. */
+/** Where the Platform may run Projects: Native (with optional isolation modes) and Docker, over `/runtime/deployment-backends`. Same contract as `zelavis backends`. */
 export interface ZelavisDeploymentBackendsClient {
   list(): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy; readonly backends: readonly ZelavisDeploymentBackendSnapshot[] }>;
   /** Look again for what this host can run. */
@@ -245,17 +245,20 @@ export interface ZelavisDeploymentBackendsClient {
   disable(backendId: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }>;
   /** Make a backend the one new Projects start on. */
   setDefault(backendId: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }>;
+  /** Choose the mode for new Projects, or use `auto` to restore host-detected selection on Native. */
+  setIsolation(backendId: string, mode: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }>;
 }
 
 export function createDeploymentBackendsClient(json: Json): ZelavisDeploymentBackendsClient {
   const base = "/runtime/deployment-backends";
-  const act = (backendId: string, action: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }> => json<{ readonly policy: ZelavisDeploymentBackendPolicy }>(`${base}/${segment(backendId, "backend id")}/${action}`, { method: "POST", body: {} });
+  const act = (backendId: string, action: string, body: Record<string, unknown> = {}): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }> => json<{ readonly policy: ZelavisDeploymentBackendPolicy }>(`${base}/${segment(backendId, "backend id")}/${action}`, { method: "POST", body });
   return {
     list: () => json(base),
     detect: () => json(`${base}/detect`, { method: "POST", body: {} }),
     enable: (backendId) => act(backendId, "enable"),
     disable: (backendId) => act(backendId, "disable"),
     setDefault: (backendId) => act(backendId, "default"),
+    setIsolation: (backendId, mode) => act(backendId, "isolation", { mode }),
   };
 }
 
