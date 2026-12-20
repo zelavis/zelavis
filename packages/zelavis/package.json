@@ -189,6 +189,8 @@
     "test": "pnpm --filter @zelavis/ui build:plugin && pnpm run build && node --test test/*.test.mjs",
     "build:bootstrap": "tsc -p tsconfig.bootstrap.json",
     "bench": "node scripts/bench-engines.mjs",
+    "bench:cache": "node scripts/bench-cache.mjs",
+    "bench:cache:cluster": "node scripts/bench-cache-cluster.mjs",
     "bench:api": "node scripts/bench-api.mjs",
     "bench:cold": "node scripts/bench-cold.mjs",
     "bench:commits": "node scripts/bench-commits.mjs",
@@ -242,6 +244,7 @@
     "@effect/language-service": "^0.87.5",
     "@effect/tsgo": "^0.67.4",
     "@harperfast/rocksdb-js": "2.13.0",
+    "@redis/client": "6.3.0",
     "@types/node": "^26.6.6",
     "@zelavis/app": "workspace:*",
     "@zelavis/auth": "workspace:*",
@@ -267,12 +270,16 @@
   },
   "peerDependencies": {
     "@harperfast/rocksdb-js": "^2.9.1",
+    "@redis/client": "^6.3.0",
     "h3-js": "^4.5.0",
     "lmdb": "^3.5.9",
     "usearch": "^2.15.0"
   },
   "peerDependenciesMeta": {
     "@harperfast/rocksdb-js": {
+      "optional": true
+    },
+    "@redis/client": {
       "optional": true
     },
     "lmdb": {

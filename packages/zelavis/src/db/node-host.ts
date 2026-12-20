@@ -1,5 +1,8 @@
 /// <reference types="node" />
 
+import { nodeQueryCache, type NodeQueryCacheOptions } from "./node-query-cache.js";
+import type { QueryCacheStats } from "./query-cache.js";
+export type { SharedCacheOptions, NodeQueryCacheOptions } from "./node-query-cache.js";
 import type { LeaseStore } from "./writer-lease.js";
 import type { DatabaseLeaseStandby, DatabaseLeaseStart } from "./database.js";
 import { present, integrationValue, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
@@ -55,6 +58,9 @@ export interface EngineOptions {
 }
 
 export interface OpenNodeDatabaseOptions {
+  readonly cache?: false | NodeQueryCacheOptions;
+  /** Trusted host discovery. Managed Projects obtain this through the private shard channel. */
+  readonly discoverCache?: import("./native-query-cache.js").DiscoverCache;
   /** Directory holding one store per shard. */
   readonly directory: string;
   readonly engine?: EngineOptions;
@@ -89,6 +95,8 @@ export interface OpenNodeDatabaseOptions {
 }
 
 export interface OpenNodeDatabase {
+  /** Counters for this database process only. No query text or cached data. */
+  readonly cacheStats: () => QueryCacheStats | undefined;
   readonly database: DatabaseApi;
   /** The Promise-facing surface the HTTP runtime uses. */
   readonly api: DatabaseRuntimeApi;
@@ -248,6 +256,7 @@ export const openNodeDatabase = (
   };
   const readers = new Map<ShardId, RemoteTenantReads>();
   const scope = (yield* integrationValue(Effect.runPromise(Scope.make())));
+  const cache = nodeQueryCache(options.cache, scope, options.discoverCache ?? channel?.discoverCache);
   const fallback = partitionMapFor(options.shards ?? DEFAULT_LOCAL_SHARDS, {
     ...(options.virtualRanges === undefined ? {} : { virtualRanges: options.virtualRanges }),
   });
@@ -255,7 +264,7 @@ export const openNodeDatabase = (
   const database = (yield* integrationValue(Effect.runPromise(
     Scope.provide(
       makeDatabase({
-        partitionMap: fallback,
+        partitionMap: fallback, cache,
         ...(options.nodeId === undefined ? {} : { nodeId: options.nodeId }),
         ...(options.crossTenantRefresh === undefined ? {} : { crossTenantRefresh: options.crossTenantRefresh }),
         openShard: openShardWith({ ...options.engine, durability: effectiveDurability }, options.directory, channel, readers),
@@ -291,6 +300,7 @@ export const openNodeDatabase = (
   }).pipe(Effect.onError(() => Scope.close(scope, Exit.void))))));
   return {
     database,
+    cacheStats: () => cache === false ? undefined : cache.stats(),
     api: runtimeApiFor(database, {
       ...(backups === undefined ? {} : { backups }),
       ...(options.leases === undefined ? {} : { leases: options.leases }),

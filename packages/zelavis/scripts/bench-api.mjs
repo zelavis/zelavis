@@ -83,6 +83,7 @@ const outputs = await runEngines("zv-bench-api", async ({ name, dir, open }) => 
     Effect.scoped(
       Effect.gen(function* () {
         const db = yield* makeDatabase({
+          cache: false, // Compare the engines directly. bench:cache measures reuse separately.
           partitionMap: partitionMapFor(["s0", "s1", "s2", "s3"]),
           openShard: (shard) => open(shard),
         });

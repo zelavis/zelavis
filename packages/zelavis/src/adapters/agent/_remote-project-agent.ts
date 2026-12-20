@@ -41,12 +41,15 @@ export function createRemoteProjectAgent(options: {
   readonly agentId: string;
   readonly nodeId: string;
   readonly runtime?: Omit<LocalProjectRuntimeOptions, "directory" | "agent">;
-  readonly shards?: { readonly readsPerShard?: number; readonly readsPerAgent?: number; readonly readPermitWaitMillis?: number;
+  readonly shards?: {
+    readonly cache?: false | import("../../db/node-query-cache.js").NodeQueryCacheOptions;
+    readonly readsPerShard?: number; readonly readsPerAgent?: number; readonly readPermitWaitMillis?: number;
     readonly readDeadlineMillis?: number; readonly maxReadAnswerBytes?: number;
     readonly readLimits?: Partial<ReadLimits> };
 }): Promise<{
   readonly address: string;
   shardReadsServed(): number;
+  shardCacheStats(): import("../../db/query-cache.js").QueryCacheStats | undefined;
   /** What this Agent runs for a Project now (`standby`, `running`, `stopped`…), for diagnostics and tests. */
   status(projectId: string): Promise<ZelavisProjectRuntimeSnapshot>;
   /** What the Project's process here has logged, for diagnostics and tests. */
@@ -75,13 +78,14 @@ export function createRemoteProjectAgent(options: {
   let ready = false;
   // Grants and KV wait for adoption like every other command, so a shard is never served half-started.
   const shards: typeof hosted = {
-    applyGrant: (token) => present(Effect.gen(function* () {
+    applyGrant: (token, cache) => present(Effect.gen(function* () {
       if (!ready) throw new Error("Project Agent is still starting.");
-      return yield* integrationValue(hosted.applyGrant(token));
+      return yield* integrationValue(hosted.applyGrant(token, cache));
     })),
     kv: (body) => ready ? hosted.kv(body) : Promise.resolve({ status: 503, body: { code: "busy" } }),
     reads: (body) => ready ? hosted.reads(body) : Promise.resolve({ status: 503, body: { code: "busy" } }),
     readsServed: hosted.readsServed,
+    cacheStats: hosted.cacheStats,
     close: hosted.close,
   };
   const server = (yield* integrationValue(createProjectDispatchHttpsServer({
@@ -188,6 +192,7 @@ export function createRemoteProjectAgent(options: {
     return {
       address: server.address,
       shardReadsServed: hosted.readsServed,
+      shardCacheStats: hosted.cacheStats,
       logs: (projectId: string) => present(Effect.gen(function* () {
         if (!runtime) throw new Error("Project Agent is still starting.");
         return yield* integrationValue(runtime.logs(projectId));

@@ -240,6 +240,8 @@ export interface PartitionStats {
 }
 
 export interface ObjectStoreApi {
+  /** Opaque partition revision read inside the current snapshot. Absent on stores without safe result reuse. */
+  readonly cacheRevision?: Effect.Effect<string | undefined, DbError>;
   /**
    * The partition this handle reads and writes: a tenant, a part of a divided
    * tenant, or one of the reserved partitions. Everything it stores lives in

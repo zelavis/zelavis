@@ -1,3 +1,4 @@
+import { makeQueryCache, type QueryCache } from "./query-cache.js";
 import { shardReplicasOver } from "./shard-replicas.js";
 import { type Duration, Effect, Exit, Option, PubSub, Scope, Stream, SubscriptionRef } from "effect";
 import type { DbError, FollowerBehind, InvalidExport, LeaseOwnedByAnother, LeaseStillHeld, NoWriterLease, NotDesignatedStandby, StoreError } from "./errors.js";
@@ -614,6 +615,8 @@ export interface TenantBranch {
 }
 
 export interface MakeDatabaseOptions {
+  /** One cache per open database. A fresh bounded memory cache is the default. */
+  readonly cache?: false | QueryCache;
   /**
    * The map to adopt the first time an App opens.
    *
@@ -674,6 +677,7 @@ const OFFLINE_SHARD_RETRY: Duration.Input = "5 seconds";
 export const makeDatabase = Effect.fn("makeDatabase")(function* (
   options: MakeDatabaseOptions,
 ) {
+  const cache = options.cache === false ? undefined : options.cache ?? makeQueryCache();
   const nodeId = options.nodeId ?? "local";
   const opening = { origin: nodeId };
   const databaseScope = yield* Effect.scope;
@@ -983,7 +987,7 @@ export const makeDatabase = Effect.fn("makeDatabase")(function* (
 
   const documentsFor_ = (tenant: TenantId): DocumentsApi => {
     const store = storeFor(tenant);
-    return router.operations(onShardNode({ documents: documentsFor(store, tenant, schemasFor(store, tenant)) }, tenant).documents, tenant);
+    return router.operations(onShardNode({ documents: documentsFor(store, tenant, schemasFor(store, tenant), cache) }, tenant).documents, tenant);
   };
 
   /** Partitions a durable entity was sent a message in, in this process: the entity runner looks at them at once. */
@@ -1029,7 +1033,7 @@ export const makeDatabase = Effect.fn("makeDatabase")(function* (
     const events = domainEventsFor(store, tenant);
     const records = schemasFor(store, tenant);
     const projections = projectionsFor(store, events, tenant);
-    const documents = announcing(documentsFor(store, tenant, records), tenant);
+    const documents = announcing(documentsFor(store, tenant, records, cache), tenant);
     const schemas = activationFor(store, tenant, records, documents);
     const aggregates = aggregatesFor(store, documents, tenant);
     const timeSeries = timeSeriesFor(store, events, tenant);

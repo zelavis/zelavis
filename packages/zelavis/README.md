@@ -931,6 +931,39 @@ overlay remain within that operation; transactions remain shard-local.
 | LMDB | Checks and writes inside an abortable child transaction; local independent connections and process takeover are tested. Queued ordinary transaction callbacks alone do not guarantee rollback on callback failure. |
 | RocksDB bindings | Native exclusive process/file ownership plus a scoped permit around checks and batches. The evaluated binding shares permits across local handles for the same resolved directory. Concurrent process owners, shared filesystems, and remote takeover are unsupported. |
 
+Tenant document queries use bounded local memory and share encrypted results
+through Fabric Agents by default in clusters. After a local miss, Zelavis learns
+which query shapes cost less to read directly and temporarily skips shared
+lookups and fills for those queries. It periodically checks one request, backs
+off while sharing stays slow and resumes sharing on a faster hit. Use `cache: { adaptive: false }` to keep
+sharing every eligible local miss. Pass `cache: { shared: false }`
+to `openNodeDatabase` for local caching alone, or `cache: false` to disable it.
+Redis and Valkey are optional shared providers through the `@redis/client` peer. See the
+[database guide](https://zelavis.com/api/database/#query-caching) for configuration.
+
+After building, run `pnpm --filter zelavis bench:cache` with `redis-server` and
+`valkey-server` on PATH. Set `ZELAVIS_TEST_REDIS_SERVER` and
+`ZELAVIS_TEST_VALKEY_SERVER` to executable paths to override discovery and
+include live provider tests in `pnpm run verify`. The benchmark starts isolated
+loopback servers and compares warm hits, cold misses and a 95% read workload
+across all three engines with caching off, native, shared only and combined.
+`bench:api` disables the query cache for engine comparisons.
+
+Run `pnpm --filter zelavis bench:cache:cluster` for two reader processes and two
+TLS Agent processes. The readers start from separate copies of a closed SQLite
+fixture at the same revision. The benchmark checks the serving tier for every
+mode and times first fills, reuse by the other reader and warm local hits. All
+processes run on one host. The Agent path uses pinned HTTPS, the disposable
+Redis and Valkey servers use authenticated loopback TCP. Run
+`pnpm --filter zelavis bench:cache:cluster --tls` with OpenSSL and TLS-enabled
+server binaries to compare all three over TLS. The provider tables disable
+automatic selection to isolate each path. The remaining tables compare automatic
+selection with forced sharing while the receiving reader's local storage is off,
+including a simulated 2 ms request delay through a local TCP proxy. The final
+table times 4,096 reads after learning, including every probe. It compares
+them with 2,048 direct reads before and 2,048 after the trial. The benchmark
+removes the delay on the active connection and verifies that sharing resumes.
+
 Generations are eight bytes and remain safe integers; activation refuses
 exhaustion at `Number.MAX_SAFE_INTEGER` or malformed state. A store written by
 another layout is refused, never upgraded: recreate it. Recovery must retain the

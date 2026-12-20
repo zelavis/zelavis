@@ -1,3 +1,6 @@
+import { directoryDigest } from "./_query-cache.js";
+import { isCacheDirectory } from "../../core/agent/query-cache.js";
+import { makePeerPool } from "../../db/native-query-cache.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -8,7 +11,7 @@ import {
   appShardKey,
   createAppShardHighWaterStore,
   verifyAppShardAccess,
-  verifyAppShardGrant,
+  verifyAppShardGrant, verifyCachePermit,
   type AppShardAccess,
   type AppShardGrantState,
   type AppShardHighWater,
@@ -16,6 +19,8 @@ import {
 import type { ZelavisSystemStore } from "../../system-store.js";
 import { scanRange, type KvCondition, type KvEngine, type KvReader, type KvWrite } from "../../db/kv.js";
 import { makeNodeSqliteEngine } from "../../db/engines/node-sqlite.js";
+import { nodeQueryCache, type NodeQueryCacheOptions } from "../../db/node-query-cache.js";
+import type { QueryCache, QueryCacheStats, SharedResults } from "../../db/query-cache.js";
 import { openShardReaderOverKv } from "../../db/kv-store.js";
 import { TENANT_READ_OPS, isPlainJson, isShardTenantRead, jsonSizeWithin, tenantReadsOver, runTenantRead, encodeReadExit, type TenantReadOp } from "../../db/tenant-reads.js";
 import { makeReadBudget, type ReadLimits } from "../../db/read-budget.js";
@@ -33,11 +38,12 @@ const MAX_CONDITIONS = 64;
 const TOKEN_CACHE = 256;
 
 export interface RemoteShardHost {
-  applyGrant(token: string): Promise<{ readonly state: AppShardGrantState; readonly epoch: number }>;
+  applyGrant(token: string, cache?: unknown): Promise<{ readonly state: AppShardGrantState; readonly epoch: number }>;
   /** One KV request body (already parsed JSON, unknown shape). Never throws: answers a status and a JSON body. */
   kv(body: unknown): Promise<{ readonly status: number; readonly body: Readonly<Record<string, unknown>> }>;
   reads(body: unknown): Promise<{ readonly status: number; readonly body: Readonly<Record<string, unknown>> }>;
   readsServed(): number;
+  cacheStats(): QueryCacheStats | undefined;
   close(): Promise<void>;
 }
 
@@ -167,6 +173,7 @@ export function createRemoteShardHost(options: {
   readonly idleMillis?: number;
   /** How long a released shard's high-water record is kept; a day unless given (grants live 30 s, tokens 120 s). */
   readonly retainReleasedMillis?: number;
+  readonly cache?: false | NodeQueryCacheOptions;
   readonly readsPerShard?: number;
   readonly readsPerAgent?: number;
   readonly readPermitWaitMillis?: number;
@@ -200,6 +207,9 @@ export function createRemoteShardHost(options: {
   const root = join(resolve(options.dataDirectory), "shards");
   const highWater = createAppShardHighWaterStore(options.store);
   const hostScope = Scope.makeUnsafe();
+  const cache = nodeQueryCache(options.cache, hostScope);
+  const bindPeers = cache !== false && options.cache !== false && options.cache?.shared === undefined ? makePeerPool(hostScope) : undefined;
+  const peers = new Map<string, { epoch: number; provider: SharedResults }>();
   const open = new Map<string, OpenShard>();
   const permits = new Map<string, Semaphore.Semaphore>();
   const tokens = new Map<string, AppShardAccess>();
@@ -244,14 +254,27 @@ export function createRemoteShardHost(options: {
       return shard;
     });
 
-  const applyGrant: RemoteShardHost["applyGrant"] = (token) => present(Effect.gen(function* () {
+  const applyGrant: RemoteShardHost["applyGrant"] = (token, cacheGrant) => present(Effect.gen(function* () {
     const grant = yield* integrationValue(verifyAppShardGrant(options.trust(), token, options.agentId, options.nodeId, now()));
     if (!grant) throw new Error("App shard grant is invalid or expired.");
     const key = appShardKey(grant.projectId, grant.incarnation, grant.shardId);
+    let provider: SharedResults | undefined;
+    if (bindPeers && grant.state === "committed" && isRecord(cacheGrant) && isCacheDirectory(cacheGrant.directory) &&
+        typeof cacheGrant.proof === "string") {
+      const permit = yield* verifyCachePermit(options.trust(), "directory", cacheGrant.proof, options.agentId, options.nodeId, now());
+      if (permit && permit.digest === directoryDigest(token, cacheGrant.directory) && permit.expiresAt === cacheGrant.directory.expiresAt) {
+        provider = bindPeers(cacheGrant.directory);
+      }
+    }
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => { pendingGrants.set(key, (pendingGrants.get(key) ?? 0) + 1); }),
       () => readerAdmissionFor(key).withPermit(readPermitFor(key).withPermits(options.readsPerShard ?? 4)(permitFor(key).withPermit(Effect.gen(function* () {
         const stored = yield* integrationValue(highWater.accept(grant));
+        peers.delete(key);
+        if (provider && stored.state === "committed" && stored.epoch === grant.epoch) {
+          if (peers.size >= 64) peers.delete(peers.keys().next().value!);
+          peers.set(key, { epoch: stored.epoch, provider });
+        }
         if (stored.state === "preparing") yield* openUnderPermit(key, stored);
         else if (stored.state === "released") {
           yield* closeShard(key);
@@ -462,7 +485,19 @@ export function createRemoteShardHost(options: {
           // Running out of budget while opening is the read's refusal like any other; any other failure to open is the shard's.
           if (Exit.isFailure(opening)) return refusedByBudget(opening.cause) ? opening : yield* Effect.failCause(opening.cause);
           const reader = opening.value;
-          return yield* runTenantRead(tenantReadsOver(reader.partition(request.partition), reader.partition(GLOBAL_TENANT), request.partition), request.op, request.input).pipe(
+          // Share results across requests only after admission to this Project incarnation,
+          // grant and routing epoch. Never share a snapshot, authorization or work budget.
+          const peer = peers.get(key);
+          const provider = peer?.epoch === access.epoch ? peer.provider : undefined;
+          const scopeKey = (query: string) => JSON.stringify([key, access.epoch, budget.limits, query]);
+          const scoped: QueryCache | undefined = cache === false ? undefined : {
+            stats: cache.stats,
+            direct: cache.direct && ((group, load) => cache.direct?.(scopeKey(group), load, provider)),
+            read: (query, check, load, share, _, group) => cache.read(scopeKey(query),
+              check, load, share, provider, group ? () => scopeKey(group()) : undefined),
+          };
+          const api = tenantReadsOver(reader.partition(request.partition), reader.partition(GLOBAL_TENANT), request.partition, scoped);
+          return yield* runTenantRead(api, request.op, request.input).pipe(
             Effect.provideService(RoutedBy, request.routedBy), Effect.exit);
         });
         const answer = yield* read.pipe(Effect.timeoutOption(Duration.millis(options.readDeadlineMillis ?? 10_000)));
@@ -511,6 +546,7 @@ export function createRemoteShardHost(options: {
     kv,
     reads,
     readsServed: () => served,
+    cacheStats: () => cache === false ? undefined : cache.stats(),
     close: () => present(Effect.gen(function* () {
       for (const key of [...open.keys()]) yield* readerAdmissionFor(key).withPermit(readPermitFor(key).withPermits(options.readsPerShard ?? 4)(closeShard(key)));
       yield* Scope.close(hostScope, Exit.void);

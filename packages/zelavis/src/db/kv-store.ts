@@ -2694,6 +2694,13 @@ const openPartition = (
 
   const api: ObjectStoreApi = {
     partition,
+    // Use the committed random revision, never the writer's mutable belief or a log position
+    // that can repeat after promotion. A remote query is cached where its snapshot runs.
+    cacheRevision: raw.coordination === "remote" ? Effect.succeed(undefined) : ready(Effect.gen(function* () {
+      const revision = yield* engine.get(revisionKey);
+      if (revision === undefined) return undefined;
+      return JSON.stringify([context.shard, yield* Effect.service(RoutedBy), toHex(revision)]);
+    })),
     generation,
     stats,
     namespaceSize: (namespace) => ready(Effect.flatMap(engine.get(keys.namespaceCount(namespace)), bytes =>

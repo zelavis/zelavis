@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Effect, Exit, Fiber, Scope } from "effect";
-import { makeDatabase, mapWithRanges, partitionMapFor, shardFor, shardsOf } from "../dist/db/index.js";
+import { makeDatabase, makeQueryCache, mapWithRanges, partitionMapFor, shardFor, shardsOf } from "../dist/db/index.js";
 import { openShardOverKv } from "../dist/db/kv-store.js";
 import { memoryKvEngine } from "../dist/db/engines/memory-kv.js";
 import { StoreError } from "../dist/db/errors.js";
@@ -47,6 +47,25 @@ const titles = (db) =>
   });
 
 const allOn = (shard, version) => ({ version, virtualRanges: 256, placements: [{ from: 0, to: 256, shard }] });
+
+test("a warm document handle follows its Tenant across shard movement", () => {
+  const cache = makeQueryCache();
+  return run(db => Effect.gen(function* () {
+    yield* seed(db);
+    const docs = db.forTenant("acme").documents;
+    const read = () => docs.findMany({ collection: "posts" });
+    yield* read();
+    assert.equal((yield* read())[0].data.title, "acme");
+    assert.equal(cache.stats().hits, 1);
+    yield* db.shards.open("s2");
+    yield* db.movement.rebalance(allOn("s2", 2));
+    assert.equal((yield* read())[0].data.title, "acme");
+    assert.equal(cache.stats().hits, 1);
+    yield* docs.update({ collection: "posts", id: "p1", mode: "merge", data: { title: "moved" } });
+    yield* db.movement.rebalance(allOn("s0", 3));
+    assert.equal((yield* read())[0].data.title, "moved");
+  }), { cache });
+});
 
 test("mapWithRanges splits, merges and bumps the version", () => {
   const map = { version: 4, virtualRanges: 256, placements: [{ from: 0, to: 256, shard: "s0" }] };

@@ -413,6 +413,129 @@ primary, and writes complete independently of the copy. Promotion and recovery f
   does not stop it: the shard is listed with `available: false`, its Tenants are refused, and questions about every shard refuse
   until it opens.
 
+## Query caching
+
+SQLite, RocksDB and LMDB all cache repeated Tenant document reads in memory on the
+Node executing the query. A local hit avoids a network request. In a cluster, a
+local miss can reuse an encrypted result on another Node. A single Node needs
+no additional service or configuration.
+
+Before reusing an answer, Zelavis checks the committed partition revision inside the read's snapshot. A write anywhere
+in that partition changes the revision, so the next snapshot cannot reuse the previous answer.
+Routing, grant checks and remote admission still apply. Moving a Tenant or changing a grant
+can cost a cold read. A cache cannot serve an unavailable shard or make a replica more current.
+
+Eligible operations are `documents.findMany`, `documents.findPage` and `documents.summarize`,
+including eligible parts of a scatter query. Point lookups, transaction reads, similarity
+and hybrid searches bypass the cache. Simple queries with an explicit limit of 16 or fewer
+stay local. Inputs over 8 KiB and results over 256 KiB are excluded. Each local cache
+defaults to 4,096 entries and 8 MiB of serialized keys and results, with a 30-second
+lifetime. Memory for runtime objects is additional.
+
+### Automatic selection
+
+After a local miss, Zelavis measures the time saved by shared hits against the cost
+of lookups and fills on misses. Each execution host makes this decision separately
+for native, Redis or Valkey, grouping queries by partition and shape. A shape can
+include several filter values. Results still require an exact key and revision match.
+
+After 24 observations, Zelavis compares these costs with the median of three recent
+database reads. If there are too few misses, it sends up to three real requests to the
+database to measure that path. It never runs a second query just to time it. A profitable
+path can reuse its baseline for eight windows. When sharing costs over 5% more than the
+database time it saves, or there are no hits, Zelavis skips shared lookups and fills.
+Local hits remain available throughout. With local storage disabled and no pending
+requests, a bypass goes straight to the database inside the authorized snapshot.
+It skips the revision lookup and key construction because it cannot reuse a cached result.
+
+Zelavis probes the shared provider with one real request after 128 eligible local
+misses or two seconds, whichever comes first. If sharing is still slower, the interval
+doubles up to 1,024 misses or 16 seconds. Only one probe runs at a time for that shape.
+A hit faster than the recent database median restores sharing and resets the interval.
+If a hit takes more than 35% less time than the previous one but still loses to the
+database, up to two more requests can check the warm connection. A failed probe
+releases its slot and the next check waits for the backoff interval.
+
+Measurements are local to the reader. A Node that mainly fills entries for other
+Nodes may see few hits itself. Set `cache: { adaptive: false }` to keep sharing all
+eligible local misses on that Node. This also disables timing samples.
+
+### Native distributed cache
+
+The Platform uses configured and actively enrolled remote Fabric Nodes. A managed App
+gets its peer list through its authenticated shard channel. Set `ZELAVIS_APP_SHARDS_URL`
+on the Platform to an HTTPS API root reachable by the App, or use HTTP on loopback.
+A remote shard Agent receives its own signed list with a committed grant, excluding
+itself. Without eligible peers, the database continues with local caching.
+
+The client uses a consistent hash ring over up to 16 Agents to choose one owner per
+key. It contacts that Agent over pinned HTTPS. Proxies must allow the HTTP/1.1
+Upgrade to `zelavis-query-cache-v1` on `GET /v1/query-cache`. Zelavis reuses the
+authenticated TLS stream for binary requests and checks readiness, trust and expiry
+on every operation. Each Agent accepts up to 64 cache streams and closes idle ones
+after 30 seconds. An Agent holds at most 4,096
+encrypted entries and 16 MiB of names and ciphertext across Projects. Cache credentials
+expire within two minutes and grant no access to the underlying shard. The App refreshes
+membership on demand after 30 seconds. Restarting the Platform starts a fresh cache
+generation. A restarted Agent can refill its cache on subsequent misses.
+
+A failed owner costs at most one 100 ms network attempt before a one-second cooldown.
+The database answers misses and fills the cache again when the peer recovers. No cache
+entries require replication or backup. Identical data loaded under a different partition
+revision misses by design. Repeated reads and small projected results benefit most.
+Unique queries, large results and frequent writes can make caching more expensive.
+
+Use `cache: { shared: false }` for local caching only, `cache: false` to disable the cache,
+or `cache: { maxBytes: 0 }` to skip local storage. Set these independently on each execution
+host. Specifying Redis or Valkey replaces native peer lookups on that host.
+
+### Optional Redis and Valkey
+
+Install `@redis/client@^6.3.0` alongside Zelavis on each Node that needs the shared cache.
+Both providers use the same client. Supply the connection URL and key from trusted host
+configuration. Use `rediss://` for TLS. Generate the secret once with
+`randomBytes(32).toString("base64url")` from `node:crypto`. Give trusted hosts for the
+same database the same secret and namespace. Use separate namespaces for unrelated databases.
+
+```ts
+import { openNodeDatabase } from "zelavis/db/node"
+
+const db = await openNodeDatabase({
+  directory: "./data/shards",
+  cache: {
+    maxBytes: 8 * 1024 * 1024,
+    ttlMs: 30_000,
+    shared: {
+      provider: "valkey", // or "redis"
+      url: process.env.CACHE_URL!,
+      namespace: "production/catalog",
+      secret: process.env.CACHE_SECRET!,
+      timeoutMs: 100,
+    },
+  },
+})
+```
+
+These example environment variables are read by your code. The Node adapter accepts
+the same object under `database.cache`. For remote reads set `shards.cache` on the
+Agent that serves them, in its protected JSON configuration or in `createRemoteProjectAgent`.
+The Project does not forward Redis or Valkey credentials to other Nodes.
+
+After a local miss, a shared result can be reused only for a matching query, partition,
+route and revision. Remote reads also require the same Project incarnation, grant epoch
+and work limits. Zelavis authenticates and encrypts the stored result and uses keyed
+digests for names. Shared entries expire automatically. Keep the provider's memory
+bounded separately. A failed lookup, invalid result or timeout falls back to the database.
+The default deadline is 100 ms per provider operation. A connection failure pauses
+attempts for one second.
+
+Inspect `db.cacheStats()` or `agent.shardCacheStats()` for local hits, shared hits,
+misses, coalesced requests, evictions, entries, bytes and provider errors. The
+`bypasses` and `samples` counters count database reads chosen by automatic selection
+and are included in misses. The `probes` counter counts attempts to resume sharing.
+Each completed probe is also a shared hit or a miss. Counters belong to that process
+and reset on restart.
+
 ## Documents
 
 ```ts

@@ -1,3 +1,4 @@
+import { readNodeQueryCache } from "../db/node-query-cache.js";
 import { Cause, Effect, Fiber, type Scope } from "effect";
 import { evaluate, integration, present, integrationValue, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 /**
@@ -81,7 +82,7 @@ export function readAgentShardOptions(value: unknown): NonNullable<Parameters<ty
     return candidate;
   };
   if (!isRecord(value)) throw new Error("Remote Project Agent config: shards must be an object.");
-  const unknown = Object.keys(value).filter((key) => key !== "readLimits" && !(SHARD_COUNTS as readonly string[]).includes(key));
+  const unknown = Object.keys(value).filter((key) => key !== "cache" && key !== "readLimits" && !(SHARD_COUNTS as readonly string[]).includes(key));
   if (unknown.length > 0) throw new Error(`Remote Project Agent config: shards has no key ${unknown.join(", ")}.`);
   const result: { -readonly [Name in (typeof SHARD_COUNTS)[number]]?: number } & { readLimits?: { bytes?: number; entries?: number; postings?: number } } = {};
   for (const name of SHARD_COUNTS) if (value[name] !== undefined) result[name] = count(value[name], name);
@@ -93,7 +94,7 @@ export function readAgentShardOptions(value: unknown): NonNullable<Parameters<ty
     for (const name of READ_LIMIT_NAMES) if (value.readLimits[name] !== undefined) limits[name] = count(value.readLimits[name], `readLimits.${name}`);
     result.readLimits = limits;
   }
-  return result;
+  return value.cache === undefined ? result : { ...result, cache: readNodeQueryCache(value.cache) };
 }
 
 /** Called with the Agent once it listens; tests use it to reach the service. */

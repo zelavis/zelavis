@@ -1,3 +1,4 @@
+import { CACHE_GRANT_MS, isCacheId } from "./query-cache.js";
 import { Effect } from "effect";
 import { present, integrationValue, type IntegrationFailure } from "../runtime/effect-boundary.js";
 import { resolveTrustedEd25519Key, type ZelavisHostOperationTrustStore } from "../deployment/index.js";
@@ -266,4 +267,30 @@ export function createAppShardHighWaterStore(store: ZelavisSystemStore) {
       }));
     },
   };
+}
+
+// Separate signing domains. A bearer for opaque cache entries must never open a
+// shard, issue a directory, or authorize an outbound connection from an Agent.
+type CachePurpose = "entries" | "directory";
+const cacheContext = (purpose: CachePurpose) => "zelavis-query-cache-" + purpose + "-v1\n";
+
+export const signCachePermit = (privateKey: CryptoKey, purpose: CachePurpose, claims: {
+  readonly keyId: string; readonly agentId: string; readonly nodeId: string;
+  readonly digest: string; readonly issuedAt: number; readonly expiresAt: number;
+}) => sign(privateKey, cacheContext(purpose), JSON.stringify([
+  claims.keyId, claims.agentId, claims.nodeId, claims.digest, claims.issuedAt, claims.expiresAt,
+]));
+
+export function verifyCachePermit(trust: ZelavisHostOperationTrustStore, purpose: CachePurpose, token: string,
+  agentId: string, nodeId: string, now: number) {
+  return Effect.gen(function* () {
+    const opened = open(token, 6, agentId, nodeId, now);
+    if (!opened) return undefined;
+    const [keyId, audience, destination, digest, issuedAt, expiresAt] = opened.values;
+    if (!validId(keyId) || audience !== agentId || destination !== nodeId || !isCacheId(digest) ||
+        typeof issuedAt !== "number" || typeof expiresAt !== "number" ||
+        !boundedWindow(issuedAt, expiresAt, CACHE_GRANT_MS) || issuedAt > now + 5000 || expiresAt <= now) return undefined;
+    if (!(yield* integrationValue(check(trust, keyId, cacheContext(purpose), opened, now)))) return undefined;
+    return { digest, expiresAt, keyId };
+  });
 }

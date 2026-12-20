@@ -1,3 +1,4 @@
+import { binary, cacheServer } from "../scripts/cache-server.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Effect } from "effect";
@@ -13,8 +14,8 @@ const path = "/v1/shards/reads";
 const request = (access, op = "documents.findMany", input = { collection: "notes" }, routedBy = 1) =>
   ({ protocol: 1, access, partition: "t", routedBy, op, input });
 
-const seed = (name) => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-  const writer = yield* openShardOverKv(name, yield* fixture.engine(name));
+const seed = (name, host = fixture) => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+  const writer = yield* openShardOverKv(name, yield* host.engine(name));
   const docs = documentsFor(writer.partition("t"), "t");
   yield* docs.createCollection({ name: "notes" });
   yield* docs.insert({ collection: "notes", id: "a", data: { title: "hello" } });
@@ -35,6 +36,47 @@ test("a remote read answers from the shard under its grant", async () => {
   }
   assert.equal(fixture.agent.shardReadsServed(), before + 1);
 });
+
+test("remote cache hits follow committed revisions and cannot bypass grants", async () => {
+  await fixture.commit("cached");
+  await seed("cached");
+  const token = (await fixture.access("cached")).token;
+  const read = async access => (await fixture.post(path, request(access))).body.value[0].data.title;
+  const hits = () => fixture.agent.shardCacheStats().hits;
+  const before = hits();
+  assert.equal(await read(token), "hello");
+  assert.equal(await read(token), "hello");
+  assert.equal(hits(), before + 1);
+  await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+    const writer = yield* openShardOverKv("cached", yield* fixture.engine("cached"));
+    const docs = documentsFor(writer.partition("t"), "t");
+    yield* docs.update({ collection: "notes", id: "a", mode: "merge", data: { title: "updated" } });
+  })));
+  assert.equal(await read(token), "updated");
+  await fixture.commit("cached", { epoch: 2 });
+  assert.equal((await fixture.post(path, request(token))).status, 409);
+  assert.equal(await read((await fixture.access("cached")).token), "updated");
+  assert.equal(hits(), before + 1);
+});
+
+for (const provider of ["redis", "valkey"]) {
+  test(provider + " reuses an authorized remote read after restarting the Agent",
+    { skip: !binary(provider) }, async t => {
+      const server = await cacheServer(provider);
+      t.after(server.stop);
+      const host = await startRemoteShardAgent({ shards: { cache: { shared: { ...server.shared, timeoutMs: 1000 } } } });
+      await host.commit("shared");
+      await seed("shared", host);
+      const read = async () => host.post(path, request((await host.access("shared")).token));
+      const first = await read();
+      assert.equal(first.body.value[0].data.title, "hello");
+      assert.equal(host.agent.shardCacheStats().misses, 1);
+      await host.restart();
+      assert.deepEqual(await read(), first);
+      assert.equal(host.agent.shardCacheStats().sharedHits, 1);
+      await host.closeAgent();
+    });
+}
 
 test("a remote read refuses stale, foreign and malformed requests", async () => {
   await fixture.commit("auth");

@@ -17,6 +17,14 @@ test("an Agent's config reads its shard bounds, every one a non-negative integer
     readLimits: { bytes: 1024, entries: 10, postings: 20 } }),
   { readsPerShard: 2, readsPerAgent: 8, readPermitWaitMillis: 500, readDeadlineMillis: 5000, maxReadAnswerBytes: 1024, readLimits: { bytes: 1024, entries: 10, postings: 20 } });
   assert.deepEqual(readAgentShardOptions({}), {});
+  assert.deepEqual(readAgentShardOptions({ cache: false }), { cache: false });
+  const cache = { maxBytes: 512, ttlMs: 2000, shared: {
+    provider: "valkey", namespace: "one", url: "redis://localhost", secret: Buffer.alloc(32).toString("base64url"), timeoutMs: 80,
+  } };
+  assert.deepEqual(readAgentShardOptions({ cache }), { cache });
+  for (const invalid of [{ ttlMs: 0 }, { maxByte: 1 }, { shared: { ...cache.shared, secret: "hidden" } }, { shared: { ...cache.shared, provider: "other" } }]) {
+    assert.throws(() => readAgentShardOptions({ cache: invalid }), error => /cache/.test(error.message) && !error.message.includes("hidden"));
+  }
   assert.deepEqual(readAgentShardOptions({ readLimits: { entries: 0 } }), { readLimits: { entries: 0 } });
   for (const [value, message] of [
     [null, /shards must be an object/], [[], /shards must be an object/], [{ readsPerShard: -1 }, /shards\.readsPerShard must be a non-negative safe integer/],

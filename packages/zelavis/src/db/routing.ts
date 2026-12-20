@@ -245,6 +245,7 @@ export const partitionRouter = (options: {
         const holder = shards.get(route(by).shard);
         return holder === undefined ? 0 : holder.generation;
       },
+      cacheRevision: on((store) => store.cacheRevision ?? Effect.succeed(undefined)),
       stats: on((store) => store.stats),
       namespaceSize: (namespace) => on((store) => store.namespaceSize(namespace)),
       records: flowing((store) => store.records),

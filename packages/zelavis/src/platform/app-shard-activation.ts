@@ -27,6 +27,7 @@ export type AppShardReleaseResult =
   | { readonly granted: false; readonly reason: "agent-unavailable" | "dispatch-unavailable"; readonly currentRevision: number };
 
 export interface AppShardActivation {
+  readonly cacheDirectory?: ZelavisProjectDispatcher["cacheDirectory"];
   /** Drives a reserved shard to `committed` at the caller's Project epoch and answers an access token for it. */
   activate(input: {
     readonly projectId: string; readonly shardId: string; readonly operationId: string; readonly projectEpoch: number;
@@ -165,5 +166,8 @@ export function createAppShardActivation(options: {
     }), { concurrency: 1, discard: true });
   }));
 
-  return { activate, access, release, revokeAll };
+  return {
+    activate, access, release, revokeAll,
+    cacheDirectory: (projectId, epoch) => options.dispatcher()?.cacheDirectory?.(projectId, epoch) ?? Promise.resolve(undefined),
+  };
 }

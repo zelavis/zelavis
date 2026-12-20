@@ -1261,6 +1261,8 @@ export interface ZelavisProjectDispatcher {
   }): Promise<void>;
   /** Publishes a signed committed lease to the destination Agent. */
   dispatchLeaseFenced?(placement: ProjectPlacementRecord): Promise<void>;
+  /** Issues a short-lived peer directory for this Project and epoch. */
+  cacheDirectory?(projectId: string, epoch: number): Promise<import("./core/agent/query-cache.js").CacheDirectory | undefined>;
   /** Delivers a signed App shard grant (state at an epoch) to the Agent that hosts the shard's storage. */
   deliverAppShardGrant?(request: {
     readonly nodeId: string;

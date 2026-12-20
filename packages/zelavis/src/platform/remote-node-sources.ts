@@ -15,6 +15,7 @@ export interface ProjectAgentProbe {
 interface RemoteNodeSources {
   readonly destinations: Readonly<Record<string, NodeDestination>>;
   readonly resolveDestination?: (nodeId: string) => Effect.Effect<NodeDestination | undefined, IntegrationFailure>;
+  readonly cacheDestinations: () => Effect.Effect<Readonly<Record<string, NodeDestination>>, IntegrationFailure>;
   readonly inventoryNodes: () => Effect.Effect<readonly FabricNode[], IntegrationFailure>;
 }
 
@@ -67,5 +68,9 @@ export const loadRemoteNodeSources = Effect.fn("RemoteNodeSources.load")(functio
     );
   });
 
-  return { destinations, ...(resolveDestination ? { resolveDestination } : {}), inventoryNodes } satisfies RemoteNodeSources;
+  const cacheDestinations = Effect.fn("RemoteNodeSources.cacheDestinations")(function* () {
+    const registered = registry ? yield* registry.destinations().pipe(Effect.mapError(error => new IntegrationFailure(error))) : {};
+    return { ...Object.fromEntries(Object.entries(registered).filter(([id]) => id !== localNodeId)), ...destinations };
+  });
+  return { destinations, cacheDestinations, ...(resolveDestination ? { resolveDestination } : {}), inventoryNodes } satisfies RemoteNodeSources;
 });

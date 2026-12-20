@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { createCacheIssuer } from "./agent/_query-cache.js";
 import { appShardConfiguration, appShardEnvironment } from "./projects/_app-shard-environment.js";
 import { projectLeaseConfiguration, projectLeaseEnvironment, projectLeaseEnvironmentAt, type ProjectLeaseRole } from "./projects/_project-lease-environment.js";
 import { openNodeDatabase, type NodeDatabaseLease, type OpenNodeDatabase } from "../db/node-host.js";
@@ -131,6 +132,7 @@ export {
 } from "./installation/_node-installation-uninstaller.js";
 
 export interface NodeAdapterDatabaseOptions {
+  cache?: false | import("../db/node-host.js").NodeQueryCacheOptions;
   /** Directory holding one SQLite file per shard. */
   directory?: string;
   /**
@@ -409,6 +411,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             ? resolve(databaseOptions.directory)
             : join(dataDirectory, "data", "primary", "shards"),
           nodeId: "local",
+          ...(databaseOptions.cache === undefined ? {} : { cache: databaseOptions.cache }),
           ...(databaseOptions.shards ? { shards: databaseOptions.shards } : {}),
           ...(databaseOptions.virtualRanges === undefined
             ? {}
@@ -583,14 +586,23 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             probe: (destination, nodeId) => integration(() => probeProjectAgent(destination, nodeId)),
             workerRuntime: { runtimeEngine: "node", runtimeDriver: "local-project" },
           });
-          projectDispatcher = createHttpsProjectDispatcher({
+          const dispatchOptions = {
             localNodeId: remote.localNodeId,
             projectsDirectory: runtimeOptions.directory,
             destinations: sources.destinations,
+            cacheDestinations: sources.cacheDestinations,
             ...(sources.resolveDestination ? { resolveDestination: sources.resolveDestination } : {}),
             keyId: platformAuthority.signer.keyId,
             privateKey: platformAuthority.signer.privateKey,
-          });
+          };
+          projectDispatcher = createHttpsProjectDispatcher(dispatchOptions);
+          if (databaseOptions !== false && nextSubsystems.database) {
+            const cluster = createCacheIssuer(dispatchOptions);
+            nextSubsystems.database = {
+              ...nextSubsystems.database,
+              discoverCache: cluster.issue(JSON.stringify(["platform", remote.localNodeId])),
+            };
+          }
           // Only remote Nodes can host a shard: the local Node has no Agent listener for shard storage.
           appShardNodes = () => present(sources.inventoryNodes().pipe(Effect.map((nodes) => nodes.flatMap((node): AppShardPlacementNode[] =>
             node.status === "ready" && node.capacity?.cpuCores && node.capacity.memoryBytes && node.capacity.diskBytes

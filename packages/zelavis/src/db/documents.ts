@@ -9,6 +9,7 @@
  * tenant's store: the shared core (`document-core.ts`), the reads
  * (`document-reads.ts`) and the writes (`document-writes.ts`).
  */
+import { cachedReads, type QueryCache } from "./query-cache.js";
 import { Effect } from "effect";
 import { dieUnlessMoving } from "./errors.js";
 import type { DocumentsApi } from "./document-model.js";
@@ -36,11 +37,15 @@ export const documentsFor = (
   store: ObjectStoreApi,
   tenant: TenantId,
   schemas?: SchemaRecords,
+  cache?: QueryCache,
 ): DocumentsApi => {
   const core = documentCore(store, tenant, schemas);
   const reads = documentReads(core);
   const writes = documentWrites(core, reads);
-  return { ...consistently(store, reads.operations), ...writes.operations } satisfies DocumentsApi;
+  // Keep the cache inside the pinned snapshot. Transaction reads and write checks always
+  // use the original operations, including their uncommitted changes.
+  const operations = cache === undefined ? reads.operations : cachedReads(store, cache, reads.operations);
+  return { ...consistently(store, operations), ...writes.operations } satisfies DocumentsApi;
 };
 
 /**

@@ -1,3 +1,6 @@
+import { createCacheIssuer, createCacheStorage } from "./_query-cache.js";
+import { CACHE_UPGRADE, serveCacheStream } from "../network/_query-cache-stream.js";
+import { Socket } from "node:net";
 import { IntegrationFailure, evaluate, integration, presentProtocol } from "../../core/runtime/effect-boundary.js";
 import { Effect, Result } from "effect";
 import { isUnknown, optional, objectFields, parseJson } from "../../core/json-validation.js";
@@ -141,6 +144,8 @@ export function createProjectDispatchHttpsServer(options: {
     throw new TypeError("A TLS certificate, private key, host and port are required.");
   }
   const nonces = createProjectDispatchNonceConsumer(options.nonceStore, options.agentId);
+  const storage = options.shards?.cacheStats() && createCacheStorage(options);
+  const cacheSockets = new Set<Socket>();
   const badRequest = (response: ServerResponse) => reply(response, 400, '{"error":"invalid request"}');
   const jsonBody = <T>(request: IncomingMessage, fields: Parameters<typeof objectFields<T>>[0], limit?: number) =>
     readBounded(request, limit).pipe(Effect.flatMap((raw) => evaluate(() => parseJson(raw.toString("utf8"), objectFields<T>(fields)))));
@@ -155,10 +160,11 @@ export function createProjectDispatchHttpsServer(options: {
     }
     if (request.method === "POST" && request.url === "/v1/shards/grants" && options.shards) {
       const shards = options.shards;
-      const body = yield* jsonBody<{ grant?: unknown }>(request, { grant: optional(isUnknown) });
+      const body = yield* jsonBody<{ grant?: unknown; cache?: unknown }>(request,
+        { grant: optional(isUnknown), cache: optional(isUnknown) }, 512 * 1024);
       if (!body || typeof body.grant !== "string") return badRequest(response);
       const grant = body.grant;
-      const applied = yield* integration(() => shards.applyGrant(grant));
+      const applied = yield* integration(() => shards.applyGrant(grant, body.cache));
       reply(response, 200, JSON.stringify({ ok: true, state: applied.state, epoch: applied.epoch }));
       return;
     }
@@ -311,6 +317,17 @@ export function createProjectDispatchHttpsServer(options: {
 
   const server: Server = createServer({ key: options.keyPem, cert: options.certPem },
     (request, response) => { Effect.runFork(handle(request, response)); });
+  if (storage) server.on("upgrade", (request, socket, head) => {
+    socket.once("error", () => socket.destroy());
+    const token = /^Bearer (\S{1,4096})$/.exec(request.headers.authorization ?? "")?.[1];
+    if (request.url !== "/v1/query-cache" || !(socket instanceof Socket) || !token || head.length || request.method !== "GET" || request.headers.upgrade !== CACHE_UPGRADE || cacheSockets.size >= 64) {
+      socket.destroy();
+      return;
+    }
+    cacheSockets.add(socket);
+    socket.once("close", () => cacheSockets.delete(socket));
+    Effect.runFork(serveCacheStream(socket, token, storage, () => options.isReady?.() !== false).pipe(Effect.exit));
+  });
   yield* Effect.callback<void, IntegrationFailure>((resume) => {
     const failed = (error: Error) => resume(Effect.fail(new IntegrationFailure(error)));
     server.once("error", failed);
@@ -323,6 +340,7 @@ export function createProjectDispatchHttpsServer(options: {
   const address = server.address();
   if (!address || typeof address === "string") return yield* new IntegrationFailure(new Error("Agent TLS listener has no address."));
   const closeServer = Effect.callback<void, IntegrationFailure>((resume) => {
+    for (const socket of cacheSockets) socket.destroy();
     server.close((error) => resume(error ? Effect.fail(new IntegrationFailure(error)) : Effect.void));
     server.closeAllConnections();
     return Effect.void;
@@ -421,7 +439,7 @@ const post = (destination: NodeDestination, path: string,
   })));
 
 /** A JSON POST whose 200 answer is parsed (bounded like any control answer). */
-const postJson = (destination: NodeDestination, path: string, bodyValue: Readonly<Record<string, string>>) =>
+const postJson = (destination: NodeDestination, path: string, bodyValue: Readonly<Record<string, unknown>>) =>
   evaluate(() => endpoint(destination)).pipe(Effect.flatMap((url) => Effect.callback<Record<string, unknown>, IntegrationFailure>((resume) => {
     const fail = (error: Error) => resume(Effect.fail(new IntegrationFailure(error)));
     const body = JSON.stringify(bodyValue);
@@ -489,11 +507,13 @@ export function createHttpsProjectDispatcher(options: {
   readonly projectsDirectory: string;
   /** Operator-configured nodes, pinned at startup. They win over `resolveDestination`. */
   readonly destinations: Readonly<Record<string, NodeDestination>>;
+  readonly cacheDestinations?: () => Effect.Effect<Readonly<Record<string, NodeDestination>>, IntegrationFailure>;
   /** Nodes registered at runtime (enrollment). Consulted when a node is not in `destinations`. */
   readonly resolveDestination?: (nodeId: string) => Effect.Effect<NodeDestination | undefined, IntegrationFailure>;
   readonly keyId: string;
   readonly privateKey: CryptoKey;
 }): ZelavisProjectDispatcher {
+  const issuer = createCacheIssuer(options);
   const snapshots = new Map<string, { body: Uint8Array; digest: ZelavisArtifactDigest }>();
   const destination = (nodeId: string) => Effect.gen(function* () {
     const configured = options.destinations[nodeId];
@@ -504,6 +524,7 @@ export function createHttpsProjectDispatcher(options: {
   });
   return {
     localNodeId: options.localNodeId,
+    cacheDirectory: (projectId, epoch) => presentProtocol(issuer.issue(JSON.stringify(["project", projectId, epoch]))),
     authorizeDispatch: ({ action, placement, lease, appShards }) => presentProtocol(Effect.gen(function* () {
       const target = yield* destination(placement.nodeId);
       const now = Date.now();
@@ -606,7 +627,10 @@ export function createHttpsProjectDispatcher(options: {
         incarnation: request.incarnation, shardId: request.shardId, epoch: request.epoch, state: request.state,
         durability: request.durability, issuedAt, expiresAt: issuedAt + APP_SHARD_GRANT_MAX_MS,
       }));
-      const answered = yield* postJson(target, "/v1/shards/grants", { grant });
+      const cache = request.state === "committed" ? yield* issuer.forShard(
+        JSON.stringify(["shard", request.projectId, request.incarnation, request.shardId, request.epoch]),
+        grant, { agentId: target.agentId, nodeId: request.nodeId }) : undefined;
+      const answered = yield* postJson(target, "/v1/shards/grants", { grant, cache });
       if (typeof answered.state !== "string" || typeof answered.epoch !== "number") {
         return yield* new IntegrationFailure(new Error("The Agent answered a shard grant with something that is not an acknowledgement."));
       }
