@@ -278,7 +278,7 @@ function iconForPath(path: string, explicit?: string): string | undefined {
   if (path === "/domains" || path === "/server/domains") return "domains";
   if (path === "/resources" || path === "/server/resources") return "resources";
   if (path === "/fabric" || path === "/server/fabric") return "fabric";
-  if (path === "/runtimes" || path === "/server/runtimes") return "runtimes";
+  if (path === "/isolation" || path === "/server/isolation") return "isolation";
   if (path === "/security" || path === "/server/security") return "security";
   if (path === "/backups" || path === "/server/backups") return "backups";
   if (path === "/logs" || path === "/server/logs") return "logs";
@@ -844,7 +844,7 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
           },
           { id: "resources", title: "Resources", path: "/resources", icon: "resources" },
           { id: "fabric", title: "Fabric", path: "/fabric", icon: "fabric" },
-          { id: "runtimes", title: "Deployment backends", path: "/runtimes", icon: "runtimes" },
+          { id: "isolation", title: "Isolation", path: "/isolation", icon: "isolation" },
           { id: "security", title: "Security", path: "/security", icon: "security" },
           { id: "backups", title: "Backups", path: "/backups", icon: "backups" },
           {

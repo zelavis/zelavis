@@ -70,7 +70,7 @@ import {
   type ZelavisPlatformFrontendFactory,
 } from "./platform/frontend-host.js";
 import { Cause, Effect, Semaphore } from "effect";
-import type { FirecrackerMigrationHost, FirecrackerMigrationPolicy } from "./backends/firecracker/migration-policy.js";
+import type { FirecrackerMigrationHost, FirecrackerMigrationPolicy } from "./isolation/firecracker/migration-policy.js";
 import { Scope } from "effect";
 import {
   AcquisitionFailed,
@@ -420,18 +420,18 @@ import {
   type ZelavisAssistantResponder,
 } from "./assistant.js";
 import {
-  createDeploymentBackendManager,
-  createDeploymentBackendProjectRuntime,
-  ZelavisDeploymentBackendConflictError,
-  ZelavisDeploymentBackendValidationError,
-  type ZelavisDeploymentBackendAdapter,
-  type ZelavisDeploymentBackendManager,
-} from "./backends/registry.js";
-// Only the runtime-neutral backend contracts are re-exported from the root
+  createIsolationManager,
+  createIsolationRuntime,
+  ZelavisIsolationConflictError,
+  ZelavisIsolationValidationError,
+  type ZelavisIsolationHost,
+  type ZelavisIsolationManager,
+} from "./isolation/registry.js";
+// Only the runtime-neutral isolation contracts are re-exported from the root
 // entrypoint. The concrete Native and Docker adapters import `node:` built-ins
-// and stay behind the `zelavis/backends` subpath, which Node hosts import
+// and stay behind the `zelavis/isolation` subpath, which Node hosts import
 // directly — otherwise a fetch-native host cannot even typecheck `zelavis`.
-export * from "./backends/registry.js";
+export * from "./isolation/registry.js";
 export * from "./agent/index.js";
 import type { ZelavisAgentOperationReader } from "./core/agent/index.js";
 import type {
@@ -776,8 +776,8 @@ export interface ZelavisServerOptions {
   domainBindings?: DomainBindingStore;
   systemStore?: ZelavisSystemStore;
   projectRuntime?: ZelavisProjectRuntimeDriver;
-  /** Host-provided deployment backend probes. Platform policy remains in the System Store. */
-  deploymentBackends?: readonly ZelavisDeploymentBackendAdapter[];
+  /** Host-provided isolation drivers and probes. Platform policy remains in the System Store. */
+  isolationHost?: ZelavisIsolationHost;
   firecrackerMigration?: FirecrackerMigrationHost;
   /** Read-only connection to a separately supervised Agent operation journal. */
   agentOperations?: ZelavisAgentOperationReader;
@@ -959,7 +959,7 @@ export interface ZelavisPlatformResources {
   publicSiteFetch?: (url: URL, init: RequestInit) => Promise<Response>;
   systemStore?: ZelavisSystemStore;
   projectRuntime?: ZelavisProjectRuntimeDriver;
-  deploymentBackends?: readonly ZelavisDeploymentBackendAdapter[];
+  isolationHost?: ZelavisIsolationHost;
   firecrackerMigration?: FirecrackerMigrationHost;
   agentOperations?: ZelavisAgentOperationReader;
   /** Issues authority for host operations on a supervised Agent. */
@@ -4935,7 +4935,7 @@ function resolvePlatformEndpointGroup(
   projects?: ZelavisProjectManager,
   fabric?: FabricApi,
   systemStore?: ZelavisSystemStore,
-  deploymentBackends?: ZelavisDeploymentBackendManager,
+  isolation?: ZelavisIsolationManager,
   agentOperations?: ZelavisAgentOperationReader,
   hostOperations?: ZelavisHostOperationBroker,
   edge?: ZelavisEdgeManager,
@@ -5062,10 +5062,10 @@ function resolvePlatformEndpointGroup(
     return { status: 403, body: { error: "Missing required permission" } };
   }
 
-  function deploymentBackendErrorResponse(error: unknown) {
-    const status = error instanceof ZelavisDeploymentBackendValidationError
+  function isolationErrorResponse(error: unknown) {
+    const status = error instanceof ZelavisIsolationValidationError
       ? 400
-      : error instanceof ZelavisDeploymentBackendConflictError
+      : error instanceof ZelavisIsolationConflictError
         ? 409
         : 500;
     return createJsonErrorResponse(status, error);
@@ -5617,148 +5617,94 @@ function resolvePlatformEndpointGroup(
 })),
         },
         {
-          id: "runtime.deployment-backends.list",
+          id: "runtime.isolation.list",
           spec: {
-            operationId: "listDeploymentBackends",
-            summary: "List deployment backends and their policy",
+            operationId: "listIsolation",
+            summary: "Read Project isolation policy and host readiness",
             tags: ["runtime"],
             responses: {
-              200: { description: "Backends" },
+              200: { description: "Project isolation" },
+              503: { description: "Project isolation is unavailable" },
             },
           },
           method: "GET",
-          path: "/deployment-backends",
-          access: { permissions: ["server.backends.view"] },
+          path: "/isolation",
+          access: { permissions: ["server.isolation.view"] },
           handler: () => present(Effect.gen(function* () {
-    return deploymentBackends
-            ? {
-                status: 200,
-                body: {
-                  policy: (yield* integrationValue(deploymentBackends.getPolicy())),
-                  backends: (yield* integrationValue(deploymentBackends.list())),
-                },
-              }
-            : {
-                status: 503,
-                body: { error: "Deployment backend management is unavailable." },
-              };
-  })),
+            if (!isolation) return { status: 503, body: { error: "Project isolation is unavailable." } };
+            return yield* Effect.gen(function* () {
+              return { status: 200, body: yield* integration(isolation.snapshot) };
+            }).pipe(Effect.catchCause(cause => Effect.succeed(isolationErrorResponse(unwrapFailure(Cause.squash(cause))))));
+          })),
         },
         {
-          id: "runtime.deployment-backends.detect",
+          id: "runtime.isolation.detect",
           spec: {
-            operationId: "detectDeploymentBackends",
-            summary: "Probe which deployment backends this host supports",
+            operationId: "detectIsolation",
+            summary: "Probe Project isolation capabilities",
             tags: ["runtime"],
             responses: {
-              200: { description: "Detection results" },
+              200: { description: "Project isolation" },
+              503: { description: "Project isolation is unavailable" },
             },
           },
           method: "POST",
-          path: "/deployment-backends/detect",
-          access: { permissions: ["server.backends.manage"] },
-          handler: ({ body }: { body: unknown })  => present(Effect.gen(function* () {
-            if (!deploymentBackends) {
-              return { status: 503, body: { error: "Deployment backend management is unavailable." } };
-            }
- return yield* Effect.gen(function* () {
-              const input = readBodyObject(body);
-              return {
-                status: 200,
-                body: {
-                  backends: yield* integration(() => deploymentBackends.detect(
-                    typeof input.id === "string" ? input.id : undefined,
-                  )),
-                },
-              };
-            }).pipe(Effect.catchCause((cause) => Effect.gen(function* () {
- const error = unwrapFailure(Cause.squash(cause));
-              return deploymentBackendErrorResponse(error);
-            })));
-})),
-        },
-        ...(["enable", "disable", "default"] as const).map((action) => ({
-          id: `runtime.deployment-backends.${action}`,
-          method: "POST" as const,
-          path: `/deployment-backends/:backendId/${action}`,
-          access: { permissions: ["server.backends.manage"] },
-          spec: {
-            operationId: `${action}DeploymentBackend`,
-            summary:
-              action === "enable"
-                ? "Allow a deployment backend on this installation"
-                : action === "disable"
-                  ? "Stop allowing a deployment backend"
-                  : "Choose the backend new Projects use",
-            tags: ["runtime"],
-            pathParams: {
-              backendId: {
-                type: "string" as const,
-                required: true,
-                description: "Deployment backend identifier",
-              },
-            },
-            responses: {
-              200: { description: "Backend policy updated" },
-              404: { description: "No such backend" },
-              503: { description: "Deployment backend management is unavailable" },
-            },
-          },
-          handler: ({ params }: { params: Record<string, string> })  => present(Effect.gen(function* () {
-            if (!deploymentBackends) {
-              return { status: 503, body: { error: "Deployment backend management is unavailable." } };
-            }
- return yield* Effect.gen(function* () {
-              const backendId = params.backendId ?? "";
-              const policy = action === "enable"
-                ? yield* integration(() => deploymentBackends.enable(backendId))
-                : action === "disable"
-                  ? yield* integration(() => deploymentBackends.disable(backendId))
-                  : yield* integration(() => deploymentBackends.setDefault(backendId));
-              return { status: 200, body: { policy } };
-            }).pipe(Effect.catchCause((cause) => Effect.gen(function* () {
- const error = unwrapFailure(Cause.squash(cause));
-              return deploymentBackendErrorResponse(error);
-            })));
-})),
-        })),
-        {
-          id: "runtime.deployment-backends.isolation",
-          method: "POST" as const,
-          path: "/deployment-backends/:backendId/isolation",
-          access: { permissions: ["server.backends.manage"] },
-          spec: {
-            operationId: "setDeploymentBackendIsolation",
-            summary: "Choose the isolation policy for new Projects on a deployment backend",
-            tags: ["runtime"],
-            pathParams: {
-              backendId: {
-                type: "string" as const,
-                required: true,
-                description: "Deployment backend identifier",
-              },
-            },
-            responses: {
-              200: { description: "Backend isolation policy updated" },
-              400: { description: "Unknown backend or isolation mode" },
-              409: { description: "Requested isolation mode is unavailable on this host" },
-              503: { description: "Deployment backend management is unavailable" },
-            },
-          },
-          handler: ({ params, body }: { params: Record<string, string>; body: unknown }) => present(Effect.gen(function* () {
-            if (!deploymentBackends) {
-              return { status: 503, body: { error: "Deployment backend management is unavailable." } };
-            }
+          path: "/isolation/detect",
+          access: { permissions: ["server.isolation.manage"] },
+          handler: () => present(Effect.gen(function* () {
+            if (!isolation) return { status: 503, body: { error: "Project isolation is unavailable." } };
             return yield* Effect.gen(function* () {
-              const backendId = params.backendId ?? "";
-              const input = readBodyObject(body);
-              const mode = typeof input.mode === "string" ? input.mode : "";
-              const policy = yield* integration(() => deploymentBackends.setIsolation(backendId, mode));
-              return { status: 200, body: { policy } };
-            }).pipe(Effect.catchCause((cause) => Effect.gen(function* () {
-              const error = unwrapFailure(Cause.squash(cause));
-              return deploymentBackendErrorResponse(error);
-            })));
+              return { status: 200, body: yield* integration(isolation.snapshot) };
+            }).pipe(Effect.catchCause(cause => Effect.succeed(isolationErrorResponse(unwrapFailure(Cause.squash(cause))))));
+          })),
+        },
+        {
+          id: "runtime.isolation.storage",
+          spec: {
+            operationId: "maintainIsolationStorage",
+            summary: "Snapshot or restore a stopped Project's local data",
+            tags: ["runtime"],
+            responses: {
+              200: { description: "Storage operation completed" },
+              400: { description: "Invalid request or restore confirmation" },
+              409: { description: "Storage operation refused" },
+              503: { description: "Project isolation is unavailable" },
+            },
+          },
+          method: "POST",
+          path: "/isolation/storage",
+          access: { permissions: ["server.isolation.manage"] },
+          handler: ({ body, principal }: { body: unknown; principal?: ZelavisPrincipal }) => present(Effect.gen(function* () {
+            if (!isolation) return { status: 503, body: { error: "Project isolation is unavailable." } };
+            if (isRecord(body) && typeof body.projectId === "string" &&
+                !principalHasPermission(principal, "project.runtime.manage", { type: "project", projectId: body.projectId })) {
+              return { status: 403, body: { error: "Missing required permission" } };
+            }
+            return yield* integration(() => isolation.storage(body)).pipe(
+              Effect.map(result => ({ status: 200, body: result })),
+              Effect.catchCause(cause => Effect.succeed(isolationErrorResponse(unwrapFailure(Cause.squash(cause))))),
+            );
+          })),
+        },
+        {
+          id: "runtime.isolation.policy",
+          spec: {
+            operationId: "setIsolationPolicy",
+            summary: "Update isolation policy for new Projects",
+            tags: ["runtime"],
+            responses: {
+              200: { description: "Project isolation" },
+              503: { description: "Project isolation is unavailable" },
+            },
+          },
+          method: "POST",
+          path: "/isolation/policy",
+          access: { permissions: ["server.isolation.manage"] },
+          handler: ({ body }: { body: unknown }) => present(Effect.gen(function* () {
+            if (!isolation) return { status: 503, body: { error: "Project isolation is unavailable." } };
+            return yield* Effect.gen(function* () {
+              return { status: 200, body: { policy: yield* integration(() => isolation.setPolicy(body)) } };
+            }).pipe(Effect.catchCause(cause => Effect.succeed(isolationErrorResponse(unwrapFailure(Cause.squash(cause))))));
           })),
         },
         {
@@ -6779,9 +6725,9 @@ function resolvePlatformEndpointGroup(
               return unavailableProjectsResponse();
             }
               const input = yield* evaluate(() => readBodyObject(body));
-              if (input.runtimeKind !== undefined) {
+              if (input.runtimeKind !== undefined || input.isolationMode !== undefined) {
                 return yield* Effect.fail(new ZelavisProjectValidationError(
-                  "New Project deployment backends are selected by server policy. Change the server default or use an explicit migration workflow for an existing Project.",
+                  "The server selects Project isolation from its policy and the recipe requirements.",
                 ));
               }
               if (input.engineVersion !== undefined && (!isExactVersion(input.engineVersion) || (input.recipeName !== undefined && input.recipeName !== "@zelavis/app"))) {
@@ -8017,46 +7963,14 @@ export function zelavis(
             : undefined);
         const edgeCertificates =
           options.edgeCertificates ?? options.subsystems?.edgeCertificates;
-        const backendPolicyPermit = Semaphore.makeUnsafe(1);
-        const deploymentBackends =
-          systemStore && options.deploymentBackends?.length
-            ? createDeploymentBackendManager({
-                store: systemStore,
-                backends: options.deploymentBackends,
-                policyMutationPermit: backendPolicyPermit,
-                assignedProjectCount: (backendId) => {
-                  return present(
-                    Effect.gen(function* () {
-                      return (yield* integration(() =>
-                        systemStore.list("projects"),
-                      )).filter((record) => {
-                        if (
-                          !record.value ||
-                          typeof record.value !== "object" ||
-                          Array.isArray(record.value)
-                        ) {
-                          return false;
-                        }
-                        const value = record.value as Readonly<
-                          Record<string, unknown>
-                        >;
-                        return (value.runtimeKind ?? "native") === backendId;
-                      }).length;
-                    }),
-                  );
-                },
-              })
-            : undefined;
-        // Validate creation policy before serving. Existing Projects dispatch
-        // using their own recorded assignment.
-        if (deploymentBackends) yield* integration(() => deploymentBackends.initializeProjectAssignments());
-        const projectRuntime =
-          systemStore && options.deploymentBackends?.length
-            ? (createDeploymentBackendProjectRuntime({
-                store: systemStore,
-                backends: options.deploymentBackends,
-              }) ?? options.projectRuntime)
-            : options.projectRuntime;
+        const isolationPolicyPermit = Semaphore.makeUnsafe(1);
+        const isolation = systemStore && options.isolationHost
+          ? createIsolationManager({ store: systemStore, host: options.isolationHost, policyMutationPermit: isolationPolicyPermit })
+          : undefined;
+        if (isolation) yield* integration(isolation.getPolicy);
+        const projectRuntime = systemStore && options.isolationHost
+          ? createIsolationRuntime({ store: systemStore, drivers: options.isolationHost.drivers })
+          : options.projectRuntime;
         const appShardAllocations = createAppShardAllocationStore(systemStore);
         const appShardAuthority = createAppShardPlacementAuthority({
           store: systemStore,
@@ -8155,7 +8069,7 @@ export function zelavis(
                   // because it runs once and a pass before Fabric exists would enforce
                   // nothing.
                   placement: () => fabricSubsystem?.context,
-                  // Drivers this host runs: JavaScript recipes today. OCI is declared in the contract but has no driver yet.
+                  // Hosts must explicitly supply OCI execution.
                   installHost: options.projectInstallHost ?? (() => Promise.resolve({
                     drivers: ["js" as const],
                     requirements: provisionableRequirements(options.hostOperations !== undefined),
@@ -8221,58 +8135,14 @@ export function zelavis(
                     : {}),
                   ...(options.appShardEnvironment ? { appShardEnvironment: options.appShardEnvironment } : {}),
                   autoReconcile: false,
-                  ...(deploymentBackends
-                    ? {
-                        resolveDefaultRuntimeKind: () => {
-                          return present(
-                            Effect.gen(function* () {
-                              return (yield* integration(() =>
-                                deploymentBackends.getPolicy(),
-                              )).defaultBackend;
-                            }),
-                          );
-                        },
-                        // Administrator order (the order backends were enabled in),
-                        // restricted to ones that can run a Project here right now.
-                        resolveAlternativeRuntimeKinds: () => {
-                          return present(
-                            Effect.gen(function* () {
-                              const { policy, snapshots } = yield* Effect.all(
-                                {
-                                  policy: integration(() =>
-                                    deploymentBackends.getPolicy(),
-                                  ),
-                                  snapshots: integration(() =>
-                                    deploymentBackends.list(),
-                                  ),
-                                },
-                                { concurrency: 2 },
-                              );
-                              const runnable = new Set(
-                                snapshots
-                                  .filter(
-                                    (backend) =>
-                                      backend.executable &&
-                                      backend.detection.state === "ready",
-                                  )
-                                  .map((backend) => backend.id),
-                              );
-                              return policy.enabledBackends.filter((id) =>
-                                runnable.has(id),
-                              );
-                            }),
-                          );
-                        },
-                        // Only a backend that can execute Projects describes a
-                        // Project's isolation; a detection-only adapter's capability
-                        // literals prove nothing about how a Project would run.
-                        backendCapabilities: (runtimeKind: string, mode?: string) =>
-                          deploymentBackends.projectCapabilities(runtimeKind, mode),
-                        resolveRuntimeIsolationMode: (runtimeKind, recipe, engineVersion, ownerProjectId) =>
-                          deploymentBackends.resolveProjectIsolationMode(runtimeKind, recipe, engineVersion, ownerProjectId),
-                        backendPolicyPermit,
-                      }
-                    : {}),
+                  ...(isolation ? {
+                    dockerEnabled: () => present(integration(isolation.getPolicy).pipe(Effect.map(policy => policy.docker))),
+                    isolationCapabilities: isolation.projectCapabilities,
+                    sampleReplicaLoad: options.isolationHost?.sampleReplicaLoad,
+                    remoteHttpReplicas: options.isolationHost?.remoteHttpReplicas,
+                    resolveRuntimeIsolationMode: isolation.resolveProjectIsolationMode,
+                    isolationPolicyPermit,
+                  } : {}),
                   cleanupParticipants: [
                     ...(options.firecrackerMigration?.cleanupSource ? [{
                       id: "firecracker-migration-source",
@@ -8567,7 +8437,7 @@ export function zelavis(
               // Held first while the Project's processes are swapped, then a view, so preview
               // traffic waits through a crossing and keeps flowing through a live update.
               yield* integration(() => projects?.ingressReady?.(projectId) ?? Promise.resolve());
-              projects?.observeMigrationTraffic?.(projectId);
+              projects?.observeProjectTraffic?.(projectId);
               const project = yield* integration(() =>
                 projects?.view(projectId),
               );
@@ -8619,7 +8489,7 @@ export function zelavis(
             projects,
             fabricSubsystem?.context,
             systemStore,
-            deploymentBackends,
+            isolation,
             options.agentOperations,
             options.hostOperations,
             options.edge,
@@ -8849,7 +8719,7 @@ export function zelavis(
               const projectTraffic = /\/runtime\/projects\/([^/]+)\/(?:proxy|data|app|mcp)(?:\/|$)/.exec(pathname)?.[1];
               if (projectTraffic) {
                 const id = safeDecodeSegment(projectTraffic);
-                if (id) projects?.observeMigrationTraffic?.(id);
+                if (id) projects?.observeProjectTraffic?.(id);
               }
               const result = yield* integration(() => composedDispatch(request, context));
               recordObserved(result.response);
@@ -9169,8 +9039,8 @@ function mergeZelavisServerOptions(
     serviceActivation: override.serviceActivation ?? base.serviceActivation,
     systemStore: override.systemStore ?? base.systemStore,
     projectRuntime: override.projectRuntime ?? base.projectRuntime,
-    deploymentBackends:
-      override.deploymentBackends ?? base.deploymentBackends,
+    isolationHost:
+      override.isolationHost ?? base.isolationHost,
     firecrackerMigration: override.firecrackerMigration ?? base.firecrackerMigration,
     agentOperations: override.agentOperations ?? base.agentOperations,
     hostOperations: override.hostOperations ?? base.hostOperations,
@@ -9323,8 +9193,8 @@ function applyPlatformResourceDefaults(
     ...(runtimeSettingsStore ? { runtimeSettingsStore } : {}),
     systemStore: options.systemStore ?? resources.systemStore,
     projectRuntime: options.projectRuntime ?? resources.projectRuntime,
-    deploymentBackends:
-      options.deploymentBackends ?? resources.deploymentBackends,
+    isolationHost:
+      options.isolationHost ?? resources.isolationHost,
     firecrackerMigration: options.firecrackerMigration ?? resources.firecrackerMigration,
     agentOperations: options.agentOperations ?? resources.agentOperations,
     hostOperations: options.hostOperations ?? resources.hostOperations,

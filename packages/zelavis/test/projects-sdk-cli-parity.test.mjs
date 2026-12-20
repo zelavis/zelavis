@@ -10,7 +10,7 @@ import { parseRecipeManifest } from "../dist/core/recipe/index.js";
 
 const OWNER = { principal: { id: "owner", type: "user", roles: ["owner"], permissions: ["*"] } };
 
-const BACKEND_CAPABILITIES = Object.freeze({
+const PROCESS_CAPABILITIES = Object.freeze({
   isolationBoundary: "process",
   filesystemIsolation: "planned",
   processIsolation: "planned",
@@ -20,7 +20,7 @@ const BACKEND_CAPABILITIES = Object.freeze({
   persistentStorage: "available",
   snapshots: "planned",
   images: "unavailable",
-  description: "test native backend",
+  description: "test process driver",
 });
 
 function recipe(name, isolation) {
@@ -80,13 +80,11 @@ async function boot(t, options = {}) {
     ...(options.edgePreviews ? { edgePreviews: options.edgePreviews } : {}),
     ...(options.broker ? { hostOperations: options.broker } : {}),
     projectRuntime: runtime,
-    deploymentBackends: [{
-      id: "native",
-      title: "Native",
-      capabilities: BACKEND_CAPABILITIES,
-      projectRuntime: runtime,
-      detect: async () => ({ state: "ready", installed: true, healthy: true, checkedAt: new Date().toISOString() }),
-    }],
+    isolationHost: {
+      drivers: { process: runtime },
+      supports: mode => mode === "process",
+      capabilities: () => PROCESS_CAPABILITIES,
+    },
     serviceRegistry: {
       catalog: [
         { ...recipe("acme/packages"), service: { ...recipe("acme/packages").service, project: { runtimeKinds: ["native"], hostPackages: ["wordpress-stack"] } } },

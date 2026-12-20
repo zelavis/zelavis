@@ -17,7 +17,7 @@ Architecture docs should describe real current behavior and stable design constr
 - [Platform OS and Project Recipes](/architecture/platform-project-recipes/): the control plane, the Projects it runs, and how a recipe is locked.
 - [Recipe Runtimes and Managed Apps](/architecture/recipe-runtimes/): recipes that ship their own runtime, and who may load one.
 - [Fabric and Placement](/architecture/fabric/): how a Project is placed on a Node, and what is not operational yet.
-- [Execution Backends and Traffic](/architecture/execution-backends/): native and container execution, Kubernetes, and the proxy choice.
+- [Project Isolation and Traffic](/architecture/isolation/): native and container execution, Kubernetes, and the proxy choice.
 - [Zelavis Edge](/architecture/edge/): public ingress and safe proxy switching.
 - [Updating Without Downtime](/architecture/updates/): what an update interrupts today, and the plan to make it invisible.
 

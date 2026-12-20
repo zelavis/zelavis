@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { Effect } from "effect";
 import { createMemorySystemStore, createProjectManager } from "../dist/index.js";
-import { lowestTrafficHour, trafficHour } from "../dist/backends/firecracker/migration-policy.js";
+import { lowestTrafficHour, trafficHour } from "../dist/isolation/firecracker/migration-policy.js";
 import { capturePortableProject, checkPortableProject, restorePortableProject } from "../dist/adapters/firecracker/_project-snapshot.js";
 
 const DAY = Date.UTC(2026, 11, 10);
@@ -33,7 +33,12 @@ async function eventually(predicate) {
 async function fixture(t) {
   const backingStore = createMemorySystemStore();
   let loseCommitReply = false;
-  const store = { ...backingStore, async set(namespace, key, value) {
+  let onTrafficRead;
+  const store = { ...backingStore, async get(namespace, key) {
+    const value = await backingStore.get(namespace, key);
+    if (namespace === "project-firecracker-traffic" && onTrafficRead) await onTrafficRead();
+    return value;
+  }, async set(namespace, key, value) {
     const result = await backingStore.set(namespace, key, value);
     if (namespace === "projects" && value.firecrackerMigration?.status === "migrated" && loseCommitReply) {
       loseCommitReply = false;
@@ -82,12 +87,12 @@ async function fixture(t) {
     const project = await manager.create({ id, name: id, recipeName: "@zelavis/app" });
     assert.equal(project.runtime.status, "running");
     if (optIn) await manager.setFirecrackerMigration(id, POLICY);
-    await store.set("project-firecracker-traffic", id, [2, 3, 4].map((hour, index) => ({
+    if (optIn) await store.set("project-firecracker-traffic", id, { revision: (await manager.firecrackerMigration(id)).migration.revision, samples: [2, 3, 4].map((hour, index) => ({
       hour: trafficHour(DAY - 24 * HOUR + hour * HOUR), requests: [80, 2, 40][index],
-    })));
+    })) });
   }
   const state = async (id) => (await manager.firecrackerMigration(id)).migration?.status;
-  return { manager, store, calls, running, create, state, setTime(value) { time = value; }, setTransfer(fn) { transfer = fn; },
+  return { manager, store, calls, running, create, state, pauseRead(fn) { onTrafficRead = fn; }, setTime(value) { time = value; }, setTransfer(fn) { transfer = fn; },
     setDiscard(fn) { discard = fn; }, loseCommitReply() { loseCommitReply = true; } };
 }
 
@@ -110,6 +115,7 @@ test("the opt-in job waits for the measured window and migrates a single Project
   } finally { gate.resolve(); }
   await eventually(async () => await f.state("alpha") === "migrated");
   assert.equal((await f.store.get("projects", "alpha")).value.isolationMode, "microvm");
+  assert.equal((await f.store.get("projects", "alpha")).value.storageReady, true);
   await eventually(async () => { await f.manager.reconcile(); return await f.state("bravo") === "migrated"; });
   assert.equal(await f.state("charlie"), undefined);
 });
@@ -122,11 +128,11 @@ test("the job records traffic for complete hours after opt-in", async t => {
   await f.manager.reconcile();
   for (let elapsed = 0; elapsed <= HOUR; elapsed += 30_000) {
     f.setTime(DAY + 2 * HOUR + elapsed);
-    if (elapsed === 0 || elapsed === 30_000) f.manager.observeMigrationTraffic("alpha");
+    if (elapsed === 0 || elapsed === 30_000) f.manager.observeProjectTraffic("alpha");
     await f.manager.reconcile();
   }
   const samples = await f.store.get("project-firecracker-traffic", "alpha");
-  assert.deepEqual(samples.value, [{ hour: trafficHour(DAY + 2 * HOUR), requests: 2 }]);
+  assert.deepEqual(samples.value.samples, [{ hour: trafficHour(DAY + 2 * HOUR), requests: 2 }]);
   assert.equal(await f.state("alpha"), "watching");
   f.setTime(DAY + 26 * HOUR);
   await f.manager.reconcile();
@@ -172,6 +178,7 @@ test("a lost commit reply leaves the committed Firecracker writer in service", a
   await eventually(async () => { await f.manager.reconcile(); return await f.state("bravo") === "migrated"; });
   assert.equal(await f.state("alpha"), "migrated");
   assert.equal((await f.store.get("projects", "alpha")).value.isolationMode, "microvm");
+  assert.equal((await f.store.get("projects", "alpha")).value.storageReady, true);
   assert.equal(f.running.has("alpha"), false);
   assert.deepEqual(f.calls.filter(call => call.startsWith("alpha:")), ["alpha:warm", "alpha:drain", "alpha:stop", "alpha:transfer"]);
 });
@@ -212,4 +219,22 @@ test("portable data restore preserves bytes and refuses unsafe or existing guest
   assert.equal(restored.checksum, snapshot.checksum);
   assert.equal(await readFile(join(guest, "projects", "tenant-app", ".zelavis", "files", "a b.txt"), "utf8"), "media-data");
   await assert.rejects(Effect.runPromise(restorePortableProject(guest, JSON.stringify(snapshot))), /overwrite/);
+});
+
+test("a policy edit invalidates an already selected Firecracker maintenance hour", async t => {
+  const f = await fixture(t);
+  await f.create("alpha");
+  f.calls.length = 0;
+  f.setTime(DAY + 3 * HOUR + 1000);
+  const read = Promise.withResolvers(), resume = Promise.withResolvers();
+  f.pauseRead(() => { read.resolve(); return resume.promise; });
+  const pass = f.manager.reconcile();
+  await read.promise;
+  try {
+    await f.manager.setFirecrackerMigration("alpha", { enabled: true, window: { startHourUtc: 9, endHourUtc: 10 } });
+  } finally { resume.resolve(); }
+  await pass;
+  await f.manager.reconcile();
+  assert.equal(await f.state("alpha"), "watching");
+  assert.deepEqual(f.calls, []);
 });

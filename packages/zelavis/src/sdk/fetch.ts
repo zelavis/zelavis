@@ -94,10 +94,10 @@ export type { EmailDelivery, EmailDeliveryPage, EmailSettings, EmailSettingsInpu
 export type { AccountAccessResult, SetAccountAccessInput, ConcreteAccountGrant, HumanAccountRole } from "../auth/access/access.js";
 export type { AccountImportInput, AccountImportResult } from "../auth/admin/import.js";
 import {
-  createAgentClient, createAssistantClient, createDeploymentBackendsClient, createFabricClient, createServicesClient, createWriterLeasesClient,
-  type ZelavisServicesClient, type ZelavisAgentClient, type ZelavisAssistantClient, type ZelavisDeploymentBackendsClient, type ZelavisFabricClient, type ZelavisWriterLeasesClient,
+  createAgentClient, createAssistantClient, createIsolationClient, createFabricClient, createServicesClient, createWriterLeasesClient,
+  type ZelavisServicesClient, type ZelavisAgentClient, type ZelavisAssistantClient, type ZelavisIsolationClient, type ZelavisFabricClient, type ZelavisWriterLeasesClient,
 } from "./platform-clients.js";
-export type { ZelavisServicesClient, ZelavisAgentClient, ZelavisAssistantClient, ZelavisAssistantEvent, ZelavisDeploymentBackendsClient, ZelavisFabricClient, ZelavisWriterLeasesClient, ZelavisWriterLeaseRecord } from "./platform-clients.js";
+export type { ZelavisServicesClient, ZelavisAgentClient, ZelavisAssistantClient, ZelavisAssistantEvent, ZelavisIsolationClient, ZelavisFabricClient, ZelavisWriterLeasesClient, ZelavisWriterLeaseRecord } from "./platform-clients.js";
 import type { SystemView, SystemViewResult } from "../db/system-views.js";
 import type {
   CrossTenantIndexDefinition, CrossTenantIndexSummary, CrossTenantQueryInput, CrossTenantQueryResult,
@@ -152,7 +152,7 @@ import type {
   ZelavisProjectUpdatePolicy,
 } from "../project.js";
 export type { ZelavisProjectUpdatePolicy };
-import type { FirecrackerMigrationPolicy, FirecrackerMigrationState } from "../backends/firecracker/migration-policy.js";
+import type { FirecrackerMigrationPolicy, FirecrackerMigrationState } from "../isolation/firecracker/migration-policy.js";
 export type { FirecrackerMigrationPolicy, FirecrackerMigrationState };
 import type { ZelavisProjectIsolationIntent } from "../project-isolation.js";
 import type {
@@ -521,8 +521,8 @@ export interface ZelavisClient {
   readonly writerLeases: ZelavisWriterLeasesClient;
   /** The Assistant's threads, replies, approvals, providers and audit. Same contract as `zelavis assistant`. */
   readonly assistant: ZelavisAssistantClient;
-  /** Where Projects may run. Same contract as `zelavis backends`. */
-  readonly deploymentBackends: ZelavisDeploymentBackendsClient;
+  /** Where Projects may run. Same contract as `zelavis isolation`. */
+  readonly isolation: ZelavisIsolationClient;
   /** Registering, installing and listing the services that extend others. Same contract as `zelavis services`. */
   readonly services: ZelavisServicesClient;
   /** The Agent's status and operations. Same contract as `zelavis agent status`. */
@@ -2645,7 +2645,7 @@ export function createZelavisClient(
     fabric: createFabricClient(json),
     writerLeases: createWriterLeasesClient(json),
     assistant: createAssistantClient(json, request),
-    deploymentBackends: createDeploymentBackendsClient(json),
+    isolation: createIsolationClient(json),
     agent: createAgentClient(json),
     services: createServicesClient(json),
     workloads: (projectId) => createWorkloadsClient(json, projectId),

@@ -149,6 +149,9 @@ test("the default services ship their manifest and built output, not their sourc
   const expected = ["zelavis-app", "zelavis-auth", "zelavis-marketplace", "zelavis-ui"];
   assert.deepEqual((await readdir(join(unpacked, "services"))).sort(), expected.sort());
   assert.equal(await shipped("dist/adapters/capacity/bundle.js"), true, "the capacity adapter bundle");
+  for (const file of ["db/node-backup-upgrade.js", "adapters/storage/_node-data-migration.js", "adapters/storage/_data-export-worker.js"]) {
+    assert.equal(await shipped(`dist/${file}`), true, `missing packaged upgrade program ${file}`);
+  }
   assert.equal(await shipped(".zelavis/build/capacity"), false, "intermediate capacity output must not ship");
   for (const service of expected) {
     assert.equal(await shipped(`services/${service}/package.json`), true, `${service} has no manifest`);

@@ -124,14 +124,13 @@ Per-Project ceilings go under `resources`, each `{ "limit": integer,
 (16–1,073,741,824). Unknown keys or out-of-range limits fail package loading.
 The intent is locked with the recipe version and handed to the driver.
 
-If the server's default deployment backend does not advertise everything a
-recipe *requires*, creation uses the first other backend the administrator has
-enabled, that is healthy and can run Projects, and that does; otherwise it
-refuses rather than running with weaker isolation. Advisory items never change
-the backend and are reported on the Project. An existing Project keeps its
-backend: start and restart refuse instead of moving it. No shipped backend
-advertises hardened isolation or resource controls yet, so required intent
-cannot currently be satisfied.
+[Zelavis Isolation](/architecture/isolation/) selects the strongest compatible
+mode that meets the server minimum and all required controls. Creation fails
+before claiming an identifier if no mode qualifies. Advisory items appear on
+the Project. Start and restart check the locked mode again. Hardened Linux
+enforces CPU, memory and PID limits. Docker shares those limits among a Project's
+HTTP replicas. Each image gets private networking unless the OCI method
+explicitly enables outbound traffic. See [Docker images](/architecture/isolation/#docker-images).
 
 ### `kind: "frontend"`
 

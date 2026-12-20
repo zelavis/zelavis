@@ -32,7 +32,8 @@ import { probeFileStorageGuarantees } from "../storage/conditions.js";
 import type { DatabaseApi } from "./database.js";
 import { InvalidBackup } from "./errors.js";
 import { loadSqliteOpener } from "./engines/node-sqlite.js";
-import { destinationEngine } from "./node-images.js";
+import { destinationEngine, IMAGE_ENGINES, type ImageEngine } from "./node-images.js";
+import { BACKUP_ENGINE, upgradeBackupComponent } from "./node-backup-upgrade.js";
 
 export type BackupTarget =
   | { readonly kind: "directory"; readonly path: string }
@@ -228,10 +229,13 @@ export interface DatabaseBackupsHost {
 }
 
 /** A database's component: an image of every shard in `engine`, which is what a restore opens. */
-export const databaseComponent = (database: DatabaseApi, engine: string, name = "database"): BackupComponent => ({
+export const databaseComponent = (database: DatabaseApi, engine: ImageEngine, name = "database"): BackupComponent => ({
   name,
-  stage: (into) => Effect.asVoid(database.maintenance.image(destinationEngine(
-    (engine === "lmdb" || engine === "rocksdb" ? engine : "sqlite") as "sqlite" | "lmdb" | "rocksdb", into)).pipe(Effect.mapError(failed("backup.image")))),
+  stage: (into) => Effect.gen(function* () {
+    yield* database.maintenance.image(destinationEngine(engine, into)).pipe(Effect.mapError(failed("backup.image")));
+    // Seal the engine with the image so a foreign drill needs no live host configuration.
+    yield* io("backup.image", () => writeFile(join(into, BACKUP_ENGINE), engine, { flag: "wx" }));
+  }),
 });
 
 /**
@@ -492,11 +496,19 @@ export const backupsHost = (
         file = undefined;
         return left === undefined ? Effect.void : Effect.orDie(io("backup.restore", () => left.handle.close()));
       });
-      const result = yield* readRun(stored, runId, recoveryKey ?? stored.key, consume).pipe(Effect.result, Effect.ensuring(closeOpen));
-      if (Result.isFailure(result)) {
-        yield* Effect.orDie(io("backup.restore", () => rm(into, { recursive: true, force: true })));
-        return yield* result.failure;
-      }
+      yield* readRun(stored, runId, recoveryKey ?? stored.key, consume).pipe(
+        Effect.tap(() => file !== undefined || pending.length !== 0 ? refuse("The backup ends inside a file or header.") : Effect.void),
+        Effect.ensuring(closeOpen),
+        Effect.tap(() => Effect.gen(function* () {
+          const components = yield* io("backup.restore", () => readdir(into));
+          for (const name of ["database", "identity"]) {
+            if (!components.includes(name)) continue;
+            const directory = join(into, name);
+            yield* upgradeBackupComponent(directory, yield* filesOf(directory));
+          }
+        })),
+        Effect.onError(() => Effect.orDie(io("backup.restore", () => rm(into, { recursive: true, force: true })))),
+      );
       return into;
     });
 
@@ -524,9 +536,15 @@ export const backupsHost = (
     const inspect = (into: string) => Effect.map(Effect.zip(inspectDatabase(into), inspectApp(into)), ([held, app]) => ({ ...held, ...app }));
     const inspectDatabase = (into: string) => Effect.gen(function* () {
       const database = join(into, "database");
-      if ((yield* filesOf(database).pipe(Effect.orElseSucceed(() => []))).length > 0) {
+      const components = yield* io("backup.drill", () => readdir(into));
+      if (components.includes("database")) {
+        const label = yield* io("backup.drill", () => readFile(join(database, BACKUP_ENGINE), "utf8"));
+        const name = IMAGE_ENGINES.find((engine) => engine === label);
+        if (name === undefined) return yield* refuse("The restored database names an unknown storage engine.");
         const { openNodeDatabase } = yield* io("backup.drill", () => import("./node-host.js"));
-        const opened = yield* io("backup.drill", () => openNodeDatabase({ directory: database, crossTenantRefresh: false }));
+        const opened = yield* io("backup.drill", () => openNodeDatabase({
+          directory: database, engine: { name }, backups: false, crossTenantRefresh: false,
+        }));
         return yield* io("backup.drill", () => opened.api.tenantUsage()).pipe(
           // Reserved partitions (`zv.`) hold the database's own state, not a Tenant's.
           Effect.map((usage) => usage.filter((row) => !row.tenant.startsWith("zv."))),

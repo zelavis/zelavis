@@ -39,7 +39,7 @@ project=$2
 release=$4
 case "$action:$attempt" in
   discard:) die 'Discard requires a migration attempt.' ;;
-  start:*|discard:*|probe:|check:|stop:|destroy:) ;;
+  start:*|discard:*|probe:|check:|verify:|resume:|stop:|destroy:) ;;
   *) die 'Invalid Firecracker operation.' ;;
 esac
 exact_version() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$'; }
@@ -72,7 +72,10 @@ require_inactive() {
   [ -z "$active" ] || die 'A Firecracker unit without a matching migration reservation is still active.'
 }
 
-if [ "$action" = start ]; then
+if [ "$action" = resume ] || [ "$action" = verify ]; then
+  root_entry "$state" || die 'Missing Firecracker storage. Restore the Project before starting.'
+fi
+if [ "$action" = start ] || [ "$action" = resume ] || [ "$action" = verify ]; then
   profile_ready || die 'Firecracker host profile is unavailable.'
   [ "$(cat "$profile/VERSION")" = "$release" ] || die 'Firecracker guest release profile differs.'
   if [ ! -e "$state" ]; then install -d -o root -g zelavis -m 0750 "$state"; fi
@@ -102,7 +105,7 @@ case "$action" in
     ensure_stopped
     if [ "$action" = discard ] || { [ "$action" = destroy ] && [ -f "$identity" ] && [ "$(cat "$identity")" = "$project" ]; }; then
       rm -rf --one-file-system -- "$home"
-      rm -f -- "$identity"
+      rm -f -- "$identity.ready" "$identity"
       rm -f -- "$release_lock"
       rm -f -- "$state/$jail.uid"
       rm -f -- "$reservation"
@@ -110,7 +113,7 @@ case "$action" in
     printf '{}\n'
     exit 0
     ;;
-  start|check) ;;
+  start|resume|verify|check) ;;
   *) die 'Invalid Firecracker operation.' ;;
 esac
 
@@ -133,6 +136,14 @@ else
 fi
 if [ -e "$release_lock" ]; then
   root_entry "$release_lock" && [ "$(cat "$release_lock")" = "$release" ] || die 'Firecracker disk is locked to another guest release.'
+fi
+if [ "$action" = resume ] || [ "$action" = verify ] || [ -e "$identity.ready" ]; then
+  [ -f "$identity" ] && [ -f "$release_lock" ] && [ -f "$root/data.ext4" ] && [ ! -L "$root/data.ext4" ] ||
+    die 'Firecracker storage is missing. Restore the Project before starting.'
+fi
+if [ "$action" = verify ]; then
+  (cd "$profile" && sha256sum --strict --status -c SHA256SUMS) || die 'Invalid Firecracker profile.'
+  printf '{}\n'; exit 0
 fi
 if [ "$action" = check ]; then printf '{}\n'; exit 0; fi
 printf '%s' "$project" > "$identity.pending"
@@ -180,6 +191,7 @@ chmod 0711 "$root"
 rm -rf --one-file-system -- "$root/sock" "$root/dev" "$root/run"
 rm -f -- "$root/firecracker" "$root/firecracker.pid" "$root/vm.json" "$root/vmlinux.pending" "$root/rootfs.ext4.pending"
 if [ ! -e "$root/data.ext4" ]; then
+  [ "$action" = start ] && [ ! -e "$identity.ready" ] || die 'Missing guest storage. Restore from backup.'
   rm -f -- "$root/.data.ext4.pending"
   fallocate -l 1G "$root/.data.ext4.pending"
   mke2fs -q -t ext4 -F -L zelavis-data "$root/.data.ext4.pending"
@@ -187,6 +199,7 @@ if [ ! -e "$root/data.ext4" ]; then
   mv -T -- "$root/.data.ext4.pending" "$root/data.ext4"
 fi
 [ -f "$root/data.ext4" ] && test ! -L "$root/data.ext4" && [ "$(stat -c '%u:%g:%h' "$root/data.ext4")" = "$uid:$uid:1" ] || die 'Invalid Firecracker data disk.'
+if [ ! -e "$identity.ready" ]; then touch "$identity.ready"; sync -f "$state"; fi
 install -d -o "$uid" -g "$uid" -m 0700 "$root/sock"
 setfacl -m g:zelavis:rx,d:g:zelavis:rw "$root/sock"
 install -m 0444 -- "$profile/vmlinux" "$root/vmlinux.pending"

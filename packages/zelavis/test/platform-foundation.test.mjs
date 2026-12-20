@@ -8,8 +8,8 @@ import {
   Zelavis,
   ZelavisProjectDeletionError,
   createAssistantManager,
-  createDeploymentBackendManager,
-  createDeploymentBackendProjectRuntime,
+  createIsolationManager,
+  createIsolationRuntime,
   createMemorySystemStore,
   createProjectManager,
 } from "../dist/index.js";
@@ -21,59 +21,17 @@ const PLATFORM_OWNER_CONTEXT = {
   principal: { id: "test-owner", type: "user", roles: ["owner"], permissions: ["*"] },
 };
 
-const TEST_BACKEND_CAPABILITIES = {
-  isolationBoundary: "process",
-  filesystemIsolation: "planned",
-  processIsolation: "planned",
-  networkIsolation: "planned",
-  resourceControls: { cpu: "planned", memory: "planned", pids: "planned", disk: "planned" },
-  exec: "available",
-  persistentStorage: "available",
-  snapshots: "planned",
-  images: "unavailable",
-  description: "Test deployment backend",
-};
-
-test("deployment backend policy is durable and remains separate from Project assignment", async () => {
+test("isolation policy is durable, validated and independent of existing assignments", async () => {
   const store = createMemorySystemStore();
-  const detected = [];
-  const backends = ["native", "docker"].map((id) => ({
-    id,
-    title: id,
-    capabilities: TEST_BACKEND_CAPABILITIES,
-    projectRuntime: { name: `${id}-test-runtime` },
-    async detect() {
-      detected.push(id);
-      return {
-        state: "ready",
-        installed: true,
-        healthy: true,
-        checkedAt: new Date().toISOString(),
-      };
-    },
-  }));
-  const manager = createDeploymentBackendManager({
-    store,
-    backends,
-  });
-
-  assert.deepEqual(await manager.getPolicy(), {
-    defaultBackend: "native",
-    enabledBackends: ["native"],
-    updatedAt: (await manager.getPolicy()).updatedAt,
-  });
-  await manager.enable("docker");
-  await manager.setDefault("docker");
-  const durablePolicy = await manager.getPolicy();
-  assert.equal(durablePolicy.defaultBackend, "docker");
-  assert.deepEqual(durablePolicy.enabledBackends, ["native", "docker"]);
-  assert.deepEqual(detected, ["docker", "docker"]);
-
-  const restored = createDeploymentBackendManager({
-    store,
-    backends,
-  });
-  assert.equal((await restored.getPolicy()).defaultBackend, "docker");
+  const host = { drivers: { container: {} }, docker: async () => ({ state: "ready" }) };
+  const manager = createIsolationManager({ store, host });
+  assert.deepEqual(await manager.getPolicy(), { minimum: "auto", docker: false });
+  await Promise.all([manager.setPolicy({ minimum: "microvm" }), manager.setPolicy({ docker: true })]);
+  await assert.rejects(manager.setPolicy({ minimum: "invalid" }));
+  await assert.rejects(manager.setPolicy({ enabled: true }));
+  assert.deepEqual(await createIsolationManager({ store, host }).getPolicy(), { minimum: "microvm", docker: true });
+  await store.set("isolation", "policy", { minimum: "invalid" });
+  await assert.rejects(manager.getPolicy(), /isolation minimum/);
 });
 
 test("Platform exposes only read access to the connected Agent journal", async () => {
@@ -119,7 +77,7 @@ test("Platform exposes only read access to the connected Agent journal", async (
   }
 });
 
-test("deployment backend runtime registry dispatches from the stored Project assignment", async () => {
+test("isolation runtime registry dispatches from the stored Project assignment", async () => {
   const store = createMemorySystemStore();
   const calls = [];
   const driver = (id) => ({
@@ -142,25 +100,22 @@ test("deployment backend runtime registry dispatches from the stored Project ass
   });
   const native = driver("native");
   const docker = driver("docker");
-  const runtime = createDeploymentBackendProjectRuntime({
+  const runtime = createIsolationRuntime({
     store,
-    backends: [
-      { id: "native", title: "Native", capabilities: TEST_BACKEND_CAPABILITIES, projectRuntime: native, detect: async () => ({}) },
-      { id: "docker", title: "Docker", capabilities: TEST_BACKEND_CAPABILITIES, projectRuntime: docker, detect: async () => ({}) },
-    ],
+    drivers: { process: native, container: docker },
   });
-  assert.deepEqual(runtime.runtimeKinds, ["native", "docker"]);
+  assert.deepEqual(runtime.runtimeKinds, ["native"]);
   const project = {
     id: "site-a",
     name: "Site A",
     kind: "wordpress",
-    runtimeKind: "docker",
+    runtimeKind: "native", isolationMode: "container",
     recipe: {
       name: "acme/site",
       title: "Site",
       version: "1.0.0",
       specifier: "acme/site",
-      runtimeKinds: ["native", "docker"],
+      runtimeKinds: ["native"],
     },
   };
   await store.set("projects", project.id, project);
@@ -168,19 +123,19 @@ test("deployment backend runtime registry dispatches from the stored Project ass
   await runtime.stop(project.id);
   assert.deepEqual(calls, ["docker:start:site-a", "docker:stop:site-a"]);
 
-  // ID-only lifecycle calls never infer a backend from a missing or malformed
+  // ID-only lifecycle calls never infer a driver from a missing or malformed
   // stored assignment; they refuse before any driver is touched.
   await store.set("projects", "unassigned", { ...project, id: "unassigned", runtimeKind: undefined });
   await store.set("projects", "malformed", { ...project, id: "malformed", runtimeKind: "Not A Slug" });
   for (const id of ["missing", "unassigned", "malformed"]) {
     for (const method of ["stop", "status", "logs", "destroy"]) {
-      await assert.rejects(runtime[method](id), /deployment backend assignment/);
+      await assert.rejects(runtime[method](id), /isolation assignment/);
     }
   }
   assert.deepEqual(calls, ["docker:start:site-a", "docker:stop:site-a"]);
 });
 
-test("the deployment backend runtime hands a driver the placement it starts under and lets it fence a previous owner", async () => {
+test("the isolation runtime hands a driver the placement it starts under and lets it fence a previous owner", async () => {
   const store = createMemorySystemStore();
   const seen = { placement: undefined, fenced: [], adopted: 0 };
   const native = {
@@ -197,12 +152,12 @@ test("the deployment backend runtime hands a driver the placement it starts unde
     async destroy() {},
     async close() {},
   };
-  const runtime = createDeploymentBackendProjectRuntime({
+  const runtime = createIsolationRuntime({
     store,
-    backends: [{ id: "native", title: "Native", capabilities: TEST_BACKEND_CAPABILITIES, projectRuntime: native, detect: async () => ({}) }],
+    drivers: { process: native },
   });
   const project = {
-    id: "site-a", name: "Site A", kind: "zelavis", runtimeKind: "native",
+    id: "site-a", name: "Site A", kind: "zelavis", runtimeKind: "native", isolationMode: "process",
     recipe: { name: "@zelavis/app", title: "App", version: "1.0.0", specifier: "@zelavis/app", runtimeKinds: ["native"] },
   };
   await store.set("projects", project.id, project);
@@ -225,31 +180,32 @@ test("the deployment backend runtime hands a driver the placement it starts unde
   const plain = { ...native };
   delete plain.fencePrevious;
   delete plain.adopt;
-  const without = createDeploymentBackendProjectRuntime({
+  const without = createIsolationRuntime({
     store,
-    backends: [{ id: "native", title: "Native", capabilities: TEST_BACKEND_CAPABILITIES, projectRuntime: plain, detect: async () => ({}) }],
+    drivers: { process: plain },
   });
   assert.equal(without.fencePrevious, undefined);
   assert.equal(without.adopt, undefined);
 });
 
-test("the deployment backend runtime exposes every member of the driver contract a driver implements", async () => {
+test("the isolation runtime exposes every member of the driver contract a driver implements", async () => {
   // The wrapper used to forward a hand-picked list of members, so a member it
   // did not know about was dropped without a sound (the placement token,
   // fencing and adoption all were). The routing table is typed against the
   // contract, and this is its runtime half: nothing a driver offers is lost.
-  const { PROJECT_DRIVER_MEMBER_ROUTING } = await import("../dist/backends/registry.js");
+  const { PROJECT_DRIVER_MEMBER_ROUTING } = await import("../dist/isolation/registry.js");
   const store = createMemorySystemStore();
   const driver = {
     name: "full-driver", runtimeKinds: ["native"], defaultRuntimeKind: "native", startupConcurrency: 2,
     recipeDefinition: () => ({ runtimeKinds: ["native"], managed: { adminTitle: "Verified app" } }),
     capabilities: () => ({}),
-    async prepare() {}, async start() { return { status: "running" }; }, async startStandby() { return { status: "standby" }; },
+    async preflight() {}, async prepare() {}, async start() { return { status: "running" }; }, async startStandby() { return { status: "standby" }; },
     async stop() { return { status: "stopped" }; }, async status() { return { status: "stopped" }; },
     async logs() { return []; }, async destroy() {}, async close() {},
     async restoreBackup() {},
     async cloneData() { return { copiedCollections: 0, copiedDocuments: 0, maskedFields: 0, copiedMediaFiles: 0, pausedWorkloads: 0 }; },
     async signGatewayAuthority() { return "signed"; },
+    async servingGatewayTarget() { return "http://127.0.0.1:3000"; },
     async gatewayTarget() { return "http://127.0.0.1:3000"; },
     async fencePrevious() { return true; }, async adopt() {}, async detach() {},
     async commitUpgrade() {}, async abandonUpgrade() {}, async migrateData() { return undefined; }, async prepareData() {}, async retainedData() { return []; }, async removeRetainedData() {},
@@ -259,12 +215,12 @@ test("the deployment backend runtime exposes every member of the driver contract
     async prepareUpdate() { return {}; }, async prefetchUpdate() {}, async applyUpdate() { return { status: "running" }; }, async recoverUpdate() { return "previous"; }, async settleUpdate() {}, async ingressReady() {}, async setupValues() { return []; },
     async quiesceIngress() {}, async resumeIngress() {},
   };
-  const runtime = createDeploymentBackendProjectRuntime({
+  const runtime = createIsolationRuntime({
     store,
-    backends: [{ id: "native", title: "Native", capabilities: TEST_BACKEND_CAPABILITIES, projectRuntime: driver, detect: async () => ({}) }],
+    drivers: { process: driver },
   });
 
-  assert.equal(runtime.recipeDefinition({ runtimeKind: "native" }).managed.adminTitle, "Verified app");
+  assert.equal(runtime.recipeDefinition({ runtimeKind: "native", isolationMode: "process" }).managed.adminTitle, "Verified app");
   const contract = Object.keys(PROJECT_DRIVER_MEMBER_ROUTING).sort();
   assert.deepEqual(contract.filter((member) => !(member in driver)), [], "the fixture implements the whole contract");
   assert.deepEqual(contract.filter((member) => runtime[member] === undefined), [],
@@ -879,26 +835,27 @@ test("Node adapter creates independently persisted Zelavis App runtimes", async 
         id: "docker-is-not-enabled",
         name: "Docker Is Not Enabled",
         recipeName: "@zelavis/app",
-        runtimeKind: "docker",
+        isolationMode: "container",
       }),
     });
     const unsupportedDockerBody = await unsupportedDockerResponse.json();
     assert.equal(unsupportedDockerResponse.status, 400);
-    assert.match(unsupportedDockerBody.error, /selected by server policy/);
+    assert.match(unsupportedDockerBody.error, /server selects Project isolation/);
 
-    const deploymentBackendsResponse = await runtimeRequest("/deployment-backends");
-    const deploymentBackendsBody = await deploymentBackendsResponse.json();
-    assert.equal(deploymentBackendsResponse.status, 200);
-    assert.equal(deploymentBackendsBody.policy.defaultBackend, "native");
-    assert.deepEqual(deploymentBackendsBody.policy.enabledBackends, ["native"]);
-    assert.equal(
-      deploymentBackendsBody.backends.find((backend) => backend.id === "native")?.executable,
-      true,
-    );
-    assert.equal(
-      deploymentBackendsBody.backends.find((backend) => backend.id === "docker")?.executable,
-      false,
-    );
+    const isolationResponse = await runtimeRequest("/isolation");
+    const isolationBody = await isolationResponse.json();
+    assert.equal(isolationResponse.status, 200);
+    assert.deepEqual(isolationBody.policy, { minimum: "auto", docker: false });
+    assert.equal(isolationBody.host.isolationModes[0].executable, true);
+    assert.equal(isolationBody.docker.executable, false);
+    const postIsolation = (path, body) => runtimeRequest(path, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    assert.equal((await postIsolation("/isolation/policy", { minimum: "process" })).status, 400);
+    assert.equal((await postIsolation("/isolation/policy", { docker: true })).status, 409);
+    assert.equal((await postIsolation("/isolation/policy", { minimum: "microvm" })).status, 200);
+    assert.equal((await postIsolation("/projects", { id: "alpha", name: "Alpha" })).status, 409);
+    assert.equal((await postIsolation("/isolation/policy", { minimum: "auto" })).status, 200);
 
     for (const [id, name] of [
       ["alpha", "Alpha"],
@@ -1090,7 +1047,7 @@ test("Node adapter creates independently persisted Zelavis App runtimes", async 
     const listResponse = await runtimeRequest("/projects");
     const listBody = await listResponse.json();
     assert.equal(listResponse.status, 200);
-    assert.equal(listBody.runtime.driver, "deployment-backends");
+    assert.equal(listBody.runtime.driver, "zelavis-isolation");
     assert.deepEqual(listBody.runtime.availableKinds, ["native"]);
     assert.equal(listBody.projects[0].runtimeKind, "native");
     assert.equal(listBody.projects[0].capabilities.secureIsolation, false);

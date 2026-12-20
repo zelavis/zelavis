@@ -1,4 +1,5 @@
 import { readNodeQueryCache } from "../db/node-query-cache.js";
+import { validArtifacts } from "../adapters/agent/_http-replica-host.js";
 import { Cause, Effect, Fiber, type Scope } from "effect";
 import { evaluate, integration, present, integrationValue, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 /**
@@ -140,6 +141,7 @@ export function runAgentCommand(
       trustFile?: unknown; agentId?: unknown; nodeId?: unknown;
       platform?: { url?: unknown; fingerprint?: unknown; caFile?: unknown };
       shards?: unknown;
+      httpReplicas?: { endpoint?: unknown; artifacts?: unknown };
     };
     if (typeof config.host !== "string" || typeof config.port !== "number" ||
         typeof config.keyFile !== "string" || typeof config.certFile !== "string" ||
@@ -180,7 +182,12 @@ export function runAgentCommand(
           )))
       : undefined;
     const stopRefreshing = refresher ? Fiber.interrupt(refresher) : Effect.void;
+    const worker = config.httpReplicas;
+    if (worker !== undefined && (!worker || typeof worker.endpoint !== "string" || !worker.endpoint || !validArtifacts(worker.artifacts))) {
+      throw new TypeError("Expected httpReplicas.endpoint and up to 16 locked HTTP artifact digests.");
+    }
     const remote = yield* integrationValue(createRemoteProjectAgent({
+      ...(worker ? { httpReplicas: { endpoint: relativeFile(worker.endpoint as string), artifacts: worker.artifacts as string[] } } : {}),
       dataDirectory, host: config.host, port: config.port,
       keyPem, certPem, trust: () => currentTrust, agentId: config.agentId, nodeId: config.nodeId,
       ...(config.shards === undefined ? {} : { shards: readAgentShardOptions(config.shards) }),

@@ -12,13 +12,13 @@ const routeHandle = (path: string): DashboardHandle => {
   if (path.startsWith("/projects/:projectId")) {
     const section = path.split("/")[3];
     const title = section === "backend" ? "Server"
-      : section === "runtimes" ? "Deployment backends"
+      : section === "isolation" ? "Isolation"
       : section ? section[0].toUpperCase() + section.slice(1) : "Project overview";
     return handle(title, "project", ...(section && !section.startsWith(":") ? [section] : []));
   }
   if (path.startsWith("/server")) {
     const seg = path.split("/")[2];
-    const title = seg === "runtimes" ? "Deployment backends" : seg ? seg[0]!.toUpperCase() + seg.slice(1) : "Server";
+    const title = seg === "isolation" ? "Isolation" : seg ? seg[0]!.toUpperCase() + seg.slice(1) : "Server";
     return handle(title, "server");
   }
   if (isAccountPath(path)) return handle(accountPageTitles[path]);

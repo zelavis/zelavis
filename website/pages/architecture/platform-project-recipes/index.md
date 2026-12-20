@@ -181,7 +181,7 @@ Implemented now:
 - default local SQLite System Store persistence
 - dashboard settings and service registry persistence through the System Store
 - endpoint-backed project creation and lifecycle
-- independent project data directories and the default `node-process` driver
+- independent project data directories and automatic [Project isolation](/architecture/isolation/)
 - project API proxying so project dashboard actions reach the selected runtime
 - one Platform dashboard with headless project runtimes
 - project navigation composed from the selected runtime's service menu metadata
@@ -190,7 +190,7 @@ Current limitations:
 
 - the process driver is operational isolation for trusted code, not a security
   sandbox and not the final hosting-provider boundary
-- resource limits and rootless OCI/container orchestration are not implemented
+- resource limits depend on the assigned mode. Docker HTTP images support one local writer or a [budgeted stateless HTTP pool](/architecture/isolation/#http-replicas)
 
 Do not move existing project data into the System Store and do not use
 `zelavis/app/db` as a fallback for Platform OS records.

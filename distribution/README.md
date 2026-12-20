@@ -478,10 +478,130 @@ and GIDs 47000–49999 for its Project accounts. Keep engine
 releases referenced by Projects, and delete Projects through the Platform
 before uninstalling so systemd sockets and Project data are removed.
 
-Select `hardened-os` for new Projects with
-`zelavis backends isolation native hardened-os`. Apps have a private network
+Require at least OS isolation for new Projects with
+`zelavis isolation minimum hardened-os`. Apps have a private network
 namespace and reach the Platform Gateway through systemd-owned Unix sockets.
 They use the host kernel, and their persistent disks have no per-Project quota.
+
+## Optional Docker images
+
+On a default system installation, provide Docker Engine 28 or
+later on the local Unix socket with cgroup v2 resource controllers and built-in
+seccomp. Keep socket access with the Agent. Load the exact recipe digest
+locally, check `zelavis isolation detect`, then use `zelavis isolation docker on`.
+Only new Projects are affected. To stop admitting images run
+`zelavis isolation docker off`. Remove Projects before uninstalling.
+The Agent uses systemd-socket-proxyd for private HTTP ingress. Only
+`outbound: true` in the locked method enables a dedicated bridge. Fixed and load-based
+stateless HTTP pools use Fabric's 1,000-slot input bound, the operator
+budget and eligible worker capacity. Six instances of each kind have run
+in Linux qualification. A persistent Project uses
+one writer, GNU mv with directory exchange and root-managed state at
+`/var/lib/zelavis-docker`. Its cold snapshots stay on that host.
+The optional `scripts/docker-snapshot.sh` utility encrypts a snapshot for off-host
+transfer and verifies an encrypted archive before staging it for restore.
+An optional [daily backup timer](../website/pages/architecture/isolation/index.md#schedule-encrypted-backups)
+sends encrypted snapshots to a pinned SSH destination.
+See [HTTP workers](../website/pages/architecture/fabric/index.md#http-workers)
+and [snapshot transfer](../website/pages/architecture/isolation/index.md#encrypted-snapshot-transfer).
+It is independent of installing the Platform itself in a container.
+
+## Qualify Linux Project isolation
+
+On a disposable Linux host with the matching release staged under
+`/opt/zelavis/releases`, run the following from the matching source tree.
+Use a trusted checkout. This creates test accounts, transient systemd units,
+local storage and disposable containers as root. The host needs systemd
+257+, cgroup v2 with delegation, seccomp, private namespaces, the `zelavis`
+group and the Docker prerequisites above. The suite also needs GNU mv with
+`--exchange`, tar, ldd, setpriv, OpenSSL, age and the OpenSSH client and SFTP server. No KVM or image registry is required.
+
+```sh
+sudo bash distribution/scripts/qualify-linux-isolation.sh "$(node -p 'require("./packages/zelavis/package.json").version')"
+```
+
+The harness assembles a local HTTP fixture using the installed Node binary
+and its system libraries. It runs the signed operation tests under systemd
+with the Agent's cgroup, privilege and file ownership restrictions. It
+checks both Docker network modes, encrypted snapshot recovery, load scaling,
+signed worker dispatch over TLS, replica repair and image handover, then boots and restarts the bundled App and checks its
+effective sandbox. The harness cleans up its own fixture on exit.
+
+### Qualify durable placement and public ingress on three Lima guests
+
+Use three disposable, running Lima guests with distinct machine IDs and SSH
+host keys. Stage the same sealed release and prerequisites above on each.
+Write its version to `~/version` on each guest. Use `--network=lima:user-v2`
+with distinct, stable `192.168.104.0/24` addresses on `eth0`. Confirm that
+the guests can communicate directly. Keep ports 19442 through 19445 free.
+Build the matching checkout and use the Lima SSH configuration and
+passwordless sudo inside each guest. The harness **force powers off all
+three guests** in turn. Use only dedicated test systems.
+
+```sh
+node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness
+node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness docker
+```
+
+The Mac stages the tests, switches VM power and reads results. All traffic,
+lease decisions and automatic placement changes run inside Linux.
+The witness holds a private SQLite directory, dedicated mutual TLS control
+listener and the public site listener. The harness supplies a synthetic
+verified binding for `https://pool.example.test:19445` and uses curl's
+`--resolve` with a test certificate. No Internet listener or DNS change is
+needed. The second run imports a temporary image from the installed Node
+runtime and streams it to the other coordinator.
+
+The test enrolls the witness once and enables a temporary systemd unit
+that can only reopen its existing database. After abrupt witness VM loss,
+systemd starts the service at boot and the test checks epoch continuity.
+It then tests worker loss, rejoin and coordinator loss. It checks HTTP 503
+during the gap and HTTP 200 on the same origin after automatic promotion.
+Finally, the original coordinator rejoins as standby. The harness removes
+its unit, scripts, keys, database and images on exit.
+See [HTTP coordinator failover](../website/pages/architecture/fabric/index.md#http-coordinator-failover)
+for the deployment boundary.
+
+### Qualify three-voter placement and redundant HTTPS ingress
+
+Use the same three disposable guests above. For this test only, extract
+the Debian 13 packages below on **each guest**. The harness uses the
+binaries from the guest user's home directory and starts temporary
+systemd services. Use a clean test account. Nothing is installed in the
+Platform distribution. Reserve ports 19379 and 19380 for etcd.
+
+```sh
+mkdir -p ~/ha-tools
+cd ~/ha-tools
+apt-get download etcd-server haproxy liblua5.4-0 libopentracing-c-wrapper0t64 libopentracing1
+for package in ./*.deb; do dpkg-deb -x "$package" .; done
+```
+
+From the project checkout on the Mac, run each drill separately while
+the host is idle. A competing full build can starve all three voters at
+the same time. Both commands **force power off disposable guests**.
+
+```sh
+node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness module quorum
+node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness docker quorum
+```
+
+Each guest runs its own etcd voter and TLS ingress. Each test client
+connects through its local HAProxy over a fixed loopback address, using
+the same site name and certificate trust bundle throughout the run.
+HAProxy passes site TLS through and probes a separate HTTPS readiness
+path. The test stops one voter while keeping its HTTPS listener running,
+powers off the preferred ingress, and then powers off the active
+coordinator after the third voter returns. Each timing starts before
+the forced power-off and ends with the first successful fresh HTTPS
+request through another ingress. The two-second lease is specific to
+these low-latency tests. The script also checks that the returning
+coordinator stays on standby, old worker grants expire, a minority
+refuses traffic, and a restored majority serves again.
+
+This tests ingress selection from different clients on a private network.
+An Internet deployment also needs a redundant public address or external
+traffic manager. See [replicated HTTP deployment](../website/pages/architecture/fabric/index.md#configure-replicated-authority-and-redundant-ingress).
 
 ## Firecracker guest profiles
 
@@ -539,7 +659,7 @@ the Platform. That stops the VMM and removes its disk, as well as a migrated
 Project's retained source directory. The guest profiles and the separate
 Firecracker storage directory are outside the installer inventory.
 
-Use **Detect** under Server → Deployment backends to refresh the check. On a
+Use **Check again** under Server → Isolation to refresh the check. On a
 disposable KVM host, qualify the profile by creating an App, writing data through
 its Gateway, stopping it, starting it again, confirming the data, and deleting
 the throwaway Project. Hardware detection alone does not run that lifecycle.

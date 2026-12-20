@@ -34,6 +34,8 @@ export type ProjectPlacementResult =
     };
 
 export interface ProjectPlacementAuthority {
+  /** Dedicated stateless HTTP manager, with quorum-controlled expiry. */
+  readonly replicatedHttpLeaseMs?: 2000 | 3000 | 5000 | 10000;
   current(projectId: string): Promise<ProjectPlacementRecord | undefined>;
   acquire(input: {
     readonly projectId: string;
@@ -55,7 +57,7 @@ const validEpoch = (value: unknown): value is number =>
 const validLease = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= MAX_LEASE_MS;
 
-function decode(value: ZelavisSystemStoreValue, projectId: string): ProjectPlacementRecord {
+export function decodeProjectPlacement(value: ZelavisSystemStoreValue, projectId: string): ProjectPlacementRecord {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Malformed Project placement authority record");
   }
@@ -89,7 +91,7 @@ export function createProjectPlacementAuthority(options: {
   const now = options.now ?? Date.now;
   const read = (projectId: string) => present(Effect.gen(function* () {
     const record = (yield* integrationValue(options.store.get(NAMESPACE, projectId)));
-    return record ? { stored: record, value: decode(record.value, projectId) } : undefined;
+    return record ? { stored: record, value: decodeProjectPlacement(record.value, projectId) } : undefined;
   }));
   const refuse = (
     reason: Exclude<ProjectPlacementResult, { granted: true }>["reason"],
@@ -206,7 +208,7 @@ export function readLocalProjectPlacementLease(
   if (!validId(projectId)) return undefined;
   const stored = (yield* integrationValue(store.get(NAMESPACE, projectId)));
   if (!stored) return undefined;
-  return { ...decode(stored.value, projectId), authorityNow: Date.now() };
+  return { ...decodeProjectPlacement(stored.value, projectId), authorityNow: Date.now() };
 }));
   }
 

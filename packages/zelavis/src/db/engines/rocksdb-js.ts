@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, realpathSync, readFileSync, renameSync, writeFil
 import { join } from "node:path";
 import { Effect, Option, Stream, type Scope } from "effect";
 import { StoreError } from "../errors.js";
-import { compareKeys } from "../keys.js";
+import { compareKeys, prefixEnd } from "../keys.js";
 import { scanRange, type KvDurability, type KvEngine, type KvEntry, type KvReader, type KvWrite } from "../kv.js";
 import { exclusiveKvEngine } from "./exclusive-kv.js";
 import { openShardOverKv, type OpenShardOptions } from "../kv-store.js";
@@ -13,7 +13,7 @@ import type { ShardStoreApi } from "../store.js";
 import type { ShardId } from "../topology.js";
 
 /**
- * RocksDB through `@harperfast/rocksdb-js`, under evaluation.
+ * RocksDB through `@harperfast/rocksdb-js`.
  *
  * The engine this replaces runs on the `rocksdb` package, which npm now marks
  * Discontinued. That is not a label problem: it ships no prebuilt binary for
@@ -41,11 +41,8 @@ import type { ShardId } from "../topology.js";
  * The binding has no per-commit log sync, so `durability: "power"` is refused
  * when the store opens rather than quietly given the weaker promise.
  *
- * One gap is known and not closable here. The binding ends a range scan quietly
- * when RocksDB's iterator fails — a checksum mismatch in a block reads as the end
- * of the data, where a point read of the same block throws. The discontinued
- * binding threw. Until the binding reports iterator status, a scan over a
- * corrupted file returns a prefix and no error (HarperFast/rocksdb-js#846).
+ * The minimum peer version reports iterator errors (HarperFast/rocksdb-js#846).
+ * The corruption tests cover both scans and point reads.
  */
 
 /** What the database and a transaction both scan through. */
@@ -64,7 +61,7 @@ interface RocksdbJsDatabase extends RocksdbJsReads {
   open: () => boolean;
   close: () => void;
   /** The native store, which a transaction is opened on. */
-  store: unknown;
+  store: { keyBuffer: Buffer };
   transaction: <A>(run: (txn: RocksdbJsTransaction) => A) => Promise<A | void>;
 }
 
@@ -158,6 +155,19 @@ const SCAN_BATCH = 1024;
 const buf = (bytes: Uint8Array) =>
   Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
 
+// The binding's binary encoder writes into a shared 4 KiB scratch buffer.
+// Point operations also accept a standalone encoded key, whose entire length
+// is significant. Supply exactly that space to the encoder for one synchronous
+// call. Even a cache miss encodes the key before returning its read promise.
+// Never change the native shared buffer or hold this override across a yield.
+const withKeyBuffer = <A>(db: RocksdbJsDatabase, key: Uint8Array, run: () => A): A => {
+  const shared = db.store.keyBuffer;
+  if (key.length <= shared.length) return run();
+  db.store.keyBuffer = Buffer.alloc(key.length);
+  try { return run(); }
+  finally { db.store.keyBuffer = shared; }
+};
+
 const closedDatabases = new WeakSet<object>();
 
 const closeDatabase = (db: object & { close: () => void }) =>
@@ -215,6 +225,14 @@ export const makeRocksdbJsEngine = (
             let left = options?.limit ?? Infinity;
             if (empty || left <= 0) return Stream.empty;
             const reverse = options?.reverse === true;
+            // Iterators pass offsets into the native shared buffer, so both
+            // bounds together must fit. Seek just outside the requested range
+            // when needed and compare the complete keys before counting rows.
+            const capacity = db.store.keyBuffer.length;
+            const wide = lo.length + (hi?.length ?? 0) > capacity;
+            const start = reverse
+              ? hi !== undefined && hi.length > capacity ? prefixEnd(hi.subarray(0, capacity)) : hi
+              : lo.subarray(0, capacity);
             // An empty bound is omitted rather than passed. The binding
             // rejects a zero-length key outright, and this store asks for
             // exactly that whenever it scans a whole tag — or, at the top,
@@ -228,14 +246,11 @@ export const makeRocksdbJsEngine = (
             // `lo`: the same entries as the forward scan, read backwards.
             const entries = yield* Effect.try({
               try: () => reads
-                .getRange(
-                  reverse
-                    ? { ...(hi === undefined || hi.length === 0 ? {} : { start: buf(hi) }), reverse: true }
-                    : {
-                        ...(lo.length === 0 ? {} : { start: buf(lo) }),
-                        ...(hi === undefined || hi.length === 0 ? {} : { end: buf(hi) }),
-                      },
-                )
+                .getRange({
+                  ...(start === undefined || start.length === 0 ? {} : { start: buf(start) }),
+                  ...(!reverse && !wide && hi !== undefined ? { end: buf(hi) } : {}),
+                  reverse,
+                })
                 [Symbol.iterator](),
               catch: (cause) => new StoreError({ op: "rocksdb-js.scan", cause }),
             });
@@ -252,7 +267,7 @@ export const makeRocksdbJsEngine = (
               try: (): readonly [ReadonlyArray<KvEntry>, Option.Option<undefined>] => {
                 const batch: Array<KvEntry> = [];
                 let finished = false;
-                while (batch.length < SCAN_BATCH) {
+                for (let visited = 0; visited < SCAN_BATCH; visited++) {
                   const step = entries.next();
                   if (step.done) {
                     finished = true;
@@ -261,6 +276,12 @@ export const makeRocksdbJsEngine = (
                   if (reverse) {
                     if (hi !== undefined && compareKeys(step.value.key, hi) >= 0) continue;
                     if (compareKeys(step.value.key, lo) < 0) {
+                      finished = true;
+                      break;
+                    }
+                  } else if (wide) {
+                    if (compareKeys(step.value.key, lo) < 0) continue;
+                    if (hi !== undefined && compareKeys(step.value.key, hi) >= 0) {
                       finished = true;
                       break;
                     }
@@ -285,7 +306,7 @@ export const makeRocksdbJsEngine = (
         ...readerOn(db, (key) => Effect.suspend(() => {
           let pending: Buffer | undefined | Promise<Buffer | undefined>;
           try {
-            pending = db.get(key);
+            pending = withKeyBuffer(db, key, () => db.get(key));
           } catch (cause) {
             return Effect.fail(fail("rocksdb-js.get")(cause));
           }
@@ -303,8 +324,10 @@ export const makeRocksdbJsEngine = (
               // posting with no event behind it.
               db.transaction((txn) => {
                 for (const write of writes) {
-                  if (write.op === "put") txn.putSync(buf(write.key), buf(write.value));
-                  else txn.removeSync(buf(write.key));
+                  withKeyBuffer(db, write.key, () => {
+                    if (write.op === "put") txn.putSync(buf(write.key), buf(write.value));
+                    else txn.removeSync(buf(write.key));
+                  });
                 }
               }),
             catch: fail("rocksdb-js.write"),
@@ -326,7 +349,7 @@ export const makeRocksdbJsEngine = (
             (transaction) => Effect.sync(() => transaction.abort()),
           ),
           (transaction) => readerOn(transaction, (key) =>
-            Effect.try({ try: () => transaction.getSync(key), catch: fail("rocksdb-js.get") })),
+            Effect.try({ try: () => withKeyBuffer(db, key, () => transaction.getSync(key)), catch: fail("rocksdb-js.get") })),
         ),
 
         close: closeDatabase(db),

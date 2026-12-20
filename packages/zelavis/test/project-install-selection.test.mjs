@@ -60,6 +60,7 @@ async function setup(host = { drivers: ["js", "oci"], requirements: ["nginx", "p
   const state = { host };
   const open = (list = recipes) => createProjectManager({
     store, projectRecipes: list, runtime: running.runtime, autoReconcile: false,
+    resolveRuntimeIsolationMode: async recipe => recipe.install?.driver === "oci" ? "container" : "process",
     ...(state.host ? { installHost: async () => state.host } : {}),
   });
   return { store, running, state, open, manager: await open() };
@@ -96,7 +97,7 @@ test("creation locks the first method the host can run and the newest software, 
 test("an explicit method and software version are honored, and a refused one names why and substitutes nothing", async () => {
   const { manager } = await setup();
   const chosen = await manager.create({ name: "Box", recipeName: "@acme/site", method: "container", softwareVersion: "6.9", start: false });
-  assert.deepEqual(chosen.recipe.install, { method: "container", driver: "oci", requires: ["docker"], software: "6.9" });
+  assert.deepEqual(chosen.recipe.install, { method: "container", driver: "oci", image: manifest().methods[1].image, httpPort: 8080, requires: ["docker"], software: "6.9" });
   await assert.rejects(manager.create({ name: "Bad", recipeName: "@acme/site", method: "nope", start: false }), /requested recipe method "nope" is unavailable; no alternative/);
   await assert.rejects(manager.create({ name: "Old", recipeName: "@acme/site", softwareVersion: "5.0", start: false }), /not offered by this recipe/);
   assert.equal(await manager.get("bad"), undefined, "nothing was created");

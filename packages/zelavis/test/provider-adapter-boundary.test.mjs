@@ -31,7 +31,7 @@ const seen = [];
 registerHooks({ load(url, context, next) { seen.push(url); return next(url, context); } });
 process.once("beforeExit", () => { process.stderr.write("\\nLOADED " + JSON.stringify(seen) + "\\n"); });
 `;
-  const entries = ["edge/index.js", "edge/dns-provider.js", "edge/registrar-provider.js", "core/index.js", "sdk/fetch.js", "backends/index.js", "platform/cloud-engine.js"]
+  const entries = ["edge/index.js", "edge/dns-provider.js", "edge/registrar-provider.js", "core/index.js", "sdk/fetch.js", "isolation/index.js", "platform/cloud-engine.js"]
     .map(path => new URL(`../dist/${path}`, import.meta.url).href);
   const program = entries.map(url => `await import(${JSON.stringify(url)});`).join("\n");
   const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(hook)}`, "--input-type=module", "-e", program], {

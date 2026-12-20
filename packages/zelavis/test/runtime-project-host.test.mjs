@@ -17,7 +17,7 @@ import { createNodeRuntimeJournal } from "../dist/adapters/runtime/_node-runtime
 import { createProjectManager } from "../dist/project.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
 import { createLocalProjectRuntime } from "../dist/adapters/projects/_local-project-runtime.js";
-import { createDeploymentBackendProjectRuntime } from "../dist/backends/registry.js";
+import { createIsolationRuntime } from "../dist/isolation/registry.js";
 import { forwardProjectSiteRequest } from "../dist/platform/public-domain-forwarder.js";
 import { fetchNodeSite } from "../dist/adapters/network/_node-site-fetch.js";
 import { toResponse } from "../dist/core/runtime/request-dispatcher.js";
@@ -180,7 +180,7 @@ for (const failedCommit of [false, true]) test(`the Platform Project lifecycle $
       return store.set(namespace, id, value);
     } };
     const local = createLocalProjectRuntime({ directory: join(directory, "projects"), recipePackageDirectory: (_name, version) => versions.get(version) });
-    const runtime = createDeploymentBackendProjectRuntime({ store: guardedStore, backends: [{ id: "native", projectRuntime: local }] });
+    const runtime = createIsolationRuntime({ store: guardedStore, drivers: { process: local } });
     const entry = { service: { name: "acme/app", kind: "app", version: "1.0.0", project: { runtimeKinds: ["native"] } },
       specifier: "acme/app", status: "available", source: "community" };
     manager = await createProjectManager({ store: guardedStore, runtime, projectRecipes: [entry] });

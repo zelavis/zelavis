@@ -1423,6 +1423,11 @@ schedule.recoveryKey; // shown once: keep it off this host
   `client.runtime.backups.drill`, `zelavis backups drill NAME`; the dashboard's **Drill** button on each schedule.
   `drillAfterRun: true` on a schedule drills every scheduled run right after it is made. A drill of a managed app's run
   also checks its `app` component: every directory its summary names is there and holds something.
+  Database backups record their storage engine inside the encrypted archive. Restores and drills check the
+  engine against the topology and global shards after verifying the archive. For older backups without an engine
+  label, the upgrader adds it to the unpacked copy and leaves the archive unchanged. Missing, ambiguous or
+  conflicting engine information stops recovery. A recovery host needs the matching optional driver to open
+  RocksDB or LMDB databases.
 - **Drills on another machine.** A drill proves this host can recover; a machine that has lost it has only the target
   and the recovery key. `drillFrom` drills a run from exactly those — any Zelavis run, a Project's or another
   Platform's — on a fresh Platform holding none of the first host's state, records nothing and keeps nothing:

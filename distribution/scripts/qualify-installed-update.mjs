@@ -489,7 +489,7 @@ for (const version of [to, from]) {
   assert.equal((await descriptor(historical.id)).engine.runtime.version, version);
 }
 assert.equal((await client.projects.start(historical.id)).runtime.status, 'running');
-const native = (await client.deploymentBackends.list()).backends.find(backend => backend.id === 'native');
+const native = (await client.isolation.list()).host;
 const compatibleMode = ['microvm', 'hardened-os'].find(mode => native.isolationModes?.some(option =>
   option.id === mode && option.available && option.executable && option.state === 'ready')) ?? 'process';
 const latest = await client.projects.create({ id: 'explicit-latest', name: 'Latest', start: false });

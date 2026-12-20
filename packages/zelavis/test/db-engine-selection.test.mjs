@@ -65,8 +65,7 @@ test("the default engine is sqlite, and needs nothing installed", async (t) => {
   assert.ok(existsSync(shardFilePath(dir, DEFAULT_LOCAL_SHARDS[0])));
 });
 
-// A native engine that is not installed, or installed and not built, is an
-// ordinary state here: the engines are optional peers.
+// Only LMDB may be absent from the workspace test matrix.
 const specifiers = { rocksdb: "@harperfast/rocksdb-js" };
 const engines = ["sqlite", "rocksdb", "lmdb"].map((name) => [
   name,
@@ -99,3 +98,27 @@ test("an engine choice survives a close and reopen", async (t) => {
   });
   assert.equal(found.data.title, "Atlas", "data written under this engine is still there");
 });
+
+for (const name of ["sqlite", "rocksdb"]) {
+  test(`${name}: large indexed text survives reopen, exact lookup, ordering and replacement`, async (t) => {
+    const { dir, track } = tempDir(t);
+    const options = { directory: join(dir, "shards"), engine: { name }, crossTenantRefresh: false };
+    const first = await openNodeDatabase(options);
+    track(first);
+    const docs = first.api.forTenant("acme").documents;
+    const collection = "articles";
+    const prefix = "ë".repeat(7500);
+    await docs.createCollection({ name: collection });
+    for (const id of ["b", "a"]) await docs.insert({ collection, id, data: { title: id, body: prefix + id } });
+    await first.close();
+    const again = await openNodeDatabase(options);
+    track(again);
+    const articles = again.api.forTenant("acme").documents;
+    const matches = () => articles.findMany({ collection, where: [{ path: "body", value: prefix + "b" }], select: ["title"] });
+    assert.deepEqual((await matches()).map((row) => row.data), [{ title: "b" }]);
+    assert.deepEqual((await articles.findMany({ collection, orderBy: [{ path: "body" }] })).map((row) => row.id), ["a", "b"]);
+    await articles.update({ collection, id: "b", data: { body: "short" }, mode: "merge" });
+    assert.deepEqual(await matches(), []);
+    assert.equal((await articles.findById({ collection, id: "a" })).data.body, prefix + "a");
+  });
+}

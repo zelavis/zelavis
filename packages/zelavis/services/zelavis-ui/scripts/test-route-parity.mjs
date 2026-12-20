@@ -207,15 +207,15 @@ const qualify = Effect.scoped(Effect.gen(function*() {
         yield* io(() => page.reload({ waitUntil: "networkidle" }));
         yield* io(() => page.getByText("Node.js app hosting is not implemented.", { exact: false }).waitFor());
       }
-      if (entry.path === "/server/runtimes") {
-        const native = page.locator("section.k-card").filter({ has: page.getByRole("heading", { name: "Zelavis Native", exact: true }) });
-        const mode = name => native.locator(".k-row").filter({ has: page.getByText(name, { exact: true }) });
-        yield* io(() => mode("Standard process").getByText("Default", { exact: true }).waitFor());
+      if (entry.path === "/server/isolation") {
+        yield* io(() => page.getByText("Minimum isolation", { exact: true }).waitFor());
+        yield* io(() => page.getByText("Docker images", { exact: true }).waitFor());
+        const row = name => page.locator(".k-row").filter({ has: page.getByText(name, { exact: true }) });
+        yield* io(() => row("Automatic").getByText("Selected", { exact: true }).waitFor());
+        yield* io(() => row("Standard process").getByText("ready", { exact: true }).waitFor());
         for (const name of ["Hardened Linux sandbox", "Firecracker microVM"]) {
-          yield* io(() => mode(name).getByText(/^(planned|unavailable|degraded)$/).waitFor());
-          assert.equal(yield* io(() => mode(name).getByRole("button", { name: "Use", exact: true }).count()), 0);
+          yield* io(() => row(name).getByText(/^(unavailable|degraded)$/).waitFor());
         }
-        assert.equal(yield* io(() => page.getByRole("heading", { name: "Firecracker microVM", exact: true }).count()), 0);
       }
       yield* assertRetainedQueryTabs(`${viewport.width}: ${entry.example}`);
       yield* assertOneActive(`${viewport.width}: ${entry.example}`);
@@ -255,7 +255,7 @@ const qualify = Effect.scoped(Effect.gen(function*() {
     assert.ok(!platformRootLabels.includes("Content"), "Platform root slide never mixes in Project-only Content links");
     yield* visit("/server?sidebarView=menu");
     const platformServerLabels = yield* links("Server");
-    assert.deepEqual(platformServerLabels, ["Overview", "Database", "Storage", "Workloads", "Domains", "Resources", "Fabric", "Deployment backends", "Security", "Backups", "Logs", "Terminal"], "Platform Server exposes the full 12-item canonical Server menu");
+    assert.deepEqual(platformServerLabels, ["Overview", "Database", "Storage", "Workloads", "Domains", "Resources", "Fabric", "Isolation", "Security", "Backups", "Logs", "Terminal"], "Platform Server exposes the full 12-item canonical Server menu");
     yield* visit("/auth?sidebarView=menu");
     const platformAuthLabels = yield* links("Auth");
     assert.deepEqual(platformAuthLabels, ["Overview", "Users", "Roles", "Permissions"], "Platform Auth unifies Overview, Users, Roles, and Permissions");

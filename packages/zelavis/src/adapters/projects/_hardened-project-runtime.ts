@@ -85,11 +85,22 @@ export function createHardenedProjectRuntime(options: {
   const status = Effect.fn("HardenedProjects.status")(function* (id: string): Effect.fn.Return<ZelavisProjectRuntimeSnapshot, TaggedFailure> {
     if (!(yield* processAvailable(id))) { detach(id); return { status: "stopped" }; }
     const state = yield* health(id);
-    if (!state || state.projectId !== id || state.running !== true) { detach(id); return { status: "stopped" }; }
+    if (!state) {
+      // A missed control reply does not prove that the App or its listener died.
+      return yield* Effect.fail(new ZelavisProjectRuntimeError("Hardened Linux health is temporarily unknown."));
+    }
+    if (state.projectId !== id || state.running !== true) { detach(id); return { status: "stopped" }; }
     return { status: "running", url: (yield* attach(id)).url };
   });
-  const stop = Effect.fn("HardenedProjects.stop")(function* (id: string) {
+  const drain = Effect.fn("HardenedProjects.drain")(function* (id: string) {
     detach(id);
+    if (yield* processAvailable(id)) {
+      yield* request(id, "/shutdown", {}, 15_000).pipe(Effect.catch(() =>
+        Effect.logWarning("Hardened App did not drain before host cleanup.", id)));
+    }
+  });
+  const stop = Effect.fn("HardenedProjects.stop")(function* (id: string) {
+    yield* drain(id);
     yield* operation("stop", id);
     return { status: "stopped" as const };
   });
@@ -102,6 +113,13 @@ export function createHardenedProjectRuntime(options: {
       }
       return { engineVersion: ZELAVIS_VERSION, recipe: project.recipe };
     }),
+    preflight: Effect.fn("HardenedProjects.preflight")(function* (project) {
+      const release = yield* assertProject(project);
+      if (project.storageReady) yield* operation("check", project.id, release, project);
+      else if (!(yield* probe(release)).ready) {
+        return yield* Effect.fail(new ZelavisProjectRuntimeError("Hardened Linux execution is unavailable."));
+      }
+    }),
     prepare: Effect.fn("HardenedProjects.prepare")(function* (project) {
       const release = yield* assertProject(project);
       const result = yield* probe(release);
@@ -113,7 +131,7 @@ export function createHardenedProjectRuntime(options: {
         return yield* Effect.fail(new ZelavisProjectRuntimeError("Hardened Linux Projects require local App data and placement."));
       }
       return yield* Effect.gen(function* () {
-        yield* operation("start", project.id, release, project);
+        yield* operation(project.storageReady ? "resume" : "start", project.id, release, project);
         for (let attempt = 0; attempt < 40; attempt++) {
           const state = yield* health(project.id);
           if (!state) { yield* Effect.sleep("500 millis"); continue; }
@@ -136,7 +154,7 @@ export function createHardenedProjectRuntime(options: {
     }),
     status, stop,
     destroy: Effect.fn("HardenedProjects.destroy")(function* (id) {
-      detach(id);
+      yield* drain(id);
       yield* operation("destroy", id);
     }),
     logs: Effect.fn("HardenedProjects.logs")(function* (id) {

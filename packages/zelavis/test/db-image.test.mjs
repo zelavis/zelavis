@@ -14,6 +14,7 @@ import { makeNodeSqliteEngine } from "../dist/db/engines/node-sqlite.js";
 import { makeLmdbEngine } from "../dist/db/engines/lmdb.js";
 import { makeRocksdbJsEngine } from "../dist/db/engines/rocksdb-js.js";
 import { openShardOverKv } from "../dist/db/kv-store.js";
+import { engineAvailable } from "./_engine-available.mjs";
 import { openNodeDatabase } from "../dist/db/node-host.js";
 
 const map = partitionMapFor(["s0", "s1"]);
@@ -69,19 +70,12 @@ const everything = (db) => Effect.gen(function* () {
   return found;
 });
 
-const available = async (name, factory) => {
-  try {
-    await Effect.runPromise(Effect.scoped(Effect.asVoid(factory.open("probe"))));
-    return true;
-  } catch { return false; }
-};
+const hasLmdb = engineAvailable("lmdb");
 
-for (const [from, to] of [["memory", "sqlite"], ["sqlite", "memory"], ["sqlite", "sqlite"], ["memory", "lmdb"], ["lmdb", "sqlite"], ["rocksdb", "lmdb"], ["sqlite", "rocksdb"]]) {
+for (const [from, to] of [["memory", "sqlite"], ["sqlite", "memory"], ["sqlite", "sqlite"], ["memory", "lmdb"], ["lmdb", "sqlite"], ["rocksdb", "lmdb"], ["sqlite", "rocksdb"], ["rocksdb", "sqlite"]]) {
   test(`an image from ${from} into ${to} opens as the same database`, async (t) => {
     const set = kinds(t);
-    for (const kind of new Set([from, to])) {
-      if (!(await available(kind, set[kind]))) return t.skip(`${kind} is not installed`);
-    }
+    if (!hasLmdb && [from, to].includes("lmdb")) return t.skip("lmdb is not installed");
     const source = kinds(t)[from];
     const destination = set[to];
     const outcome = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {

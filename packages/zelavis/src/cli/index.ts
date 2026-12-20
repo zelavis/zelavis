@@ -23,7 +23,7 @@ export * from "./environment.js";
 export * from "./auth-operations.js";
 export * from "./fabric.js";
 export * from "./assistant.js";
-export * from "./backends.js";
+export * from "./isolation.js";
 export * from "./agent-status.js";
 export * from "./leases.js";
 export * from "./workloads.js";

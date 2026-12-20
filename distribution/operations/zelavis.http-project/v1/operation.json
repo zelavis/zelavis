@@ -1,0 +1,20 @@
+{
+  "id": "zelavis.http-project",
+  "version": "v1",
+  "interpreter": "/bin/sh",
+  "authorization": { "scope": "system", "permission": "server.isolation.manage" },
+  "arguments": {
+    "action": { "required": true, "pattern": "^(check|start|status|stop|destroy)$", "maxLength": 8 },
+    "cpu": { "required": true, "pattern": "^[1-9][0-9]{0,3}$", "maxLength": 4 },
+    "image": { "required": true, "pattern": "^[a-f0-9]{64}$", "maxLength": 64 },
+    "memory": { "required": true, "pattern": "^[1-9][0-9]{0,2}$", "maxLength": 3 },
+    "network": { "required": true, "pattern": "^none$", "maxLength": 6 },
+    "pids": { "required": true, "pattern": "^[1-9][0-9]?$", "maxLength": 2 },
+    "port": { "required": true, "pattern": "^[1-9][0-9]{3,4}$", "maxLength": 5 },
+    "project": { "required": true, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 256 },
+    "release": { "required": true, "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9.-]+)?(\\+[A-Za-z0-9.-]+)?$", "maxLength": 64 },
+    "slot": { "required": true, "pattern": "^(0|[1-9][0-9]{0,2})$", "maxLength": 3 },
+    "storage": { "required": true, "pattern": "^none$", "maxLength": 6 }
+  },
+  "result": { "format": "json", "maxBytes": 1024 }
+}

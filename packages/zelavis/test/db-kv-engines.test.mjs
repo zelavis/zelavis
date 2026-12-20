@@ -252,3 +252,31 @@ for (const [name, make, installed] of engines) {
     }));
   });
 }
+
+// Both engines are required for workspace qualification even though the published
+// package needs no native peer for SQLite.
+for (const [name, make] of engines.filter(([name]) => name === "sqlite" || name === "rocksdb-js")) {
+  test(`${name}: long binary keys keep exact bounds, order and snapshot isolation`, async (t) => {
+    await run(t, make, (engine) => Effect.gen(function* () {
+      for (const length of [2049, 4096, 4097, 15000]) {
+        const stem = Buffer.alloc(length - 1, 0xff);
+        stem.writeUInt32BE(length);
+        const keys = [0, 1, 2, 255].map((tail) => Buffer.concat([stem, Buffer.of(tail)]));
+        const [a, b, c, d] = keys;
+        yield* engine.write(keys.map((key, index) => ({ op: "put", key, value: bytes(String(index)) })));
+        const original = yield* engine.snapshot;
+        assert.equal(text(yield* engine.get(c)), "2");
+        assert.equal(yield* engine.conditionalWrite([{ op: "delete", key: c }], [{ key: c, value: bytes("2") }]), true);
+        assert.equal(yield* engine.get(c), undefined);
+        assert.equal(text(yield* original.get(c)), "2");
+        const selected = (reader, prefix, options) => Effect.map(Stream.runCollect(reader.scan(prefix, options)),
+          (rows) => [...rows].map(({ key }) => Buffer.from(key)));
+        assert.deepEqual(yield* selected(original, stem, { from: b, to: d }), [b, c]);
+        assert.deepEqual(yield* selected(original, stem, { from: b, to: d, reverse: true, limit: 1 }), [c]);
+        assert.deepEqual(yield* selected(engine, stem, { reverse: true }), [d, b, a]);
+        assert.deepEqual(yield* selected(engine, b), [b]);
+        assert.deepEqual(yield* selected(engine, c), []);
+      }
+    }));
+  });
+}

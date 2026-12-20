@@ -100,6 +100,16 @@ function route(request: IncomingMessage) {
       return { status: 200, body: { version: ZELAVIS_VERSION, appVersion, ...(hardened ? {} : { migrationVersion: 1 }),
         projectId: current?.id, running: state?.status === "running" } };
     }
+    if (hardened && request.method === "POST" && request.url === "/shutdown") {
+      // PID namespace teardown can kill children immediately. Drain them before
+      // the Agent stops the socket and the sandbox's namespace leader.
+      yield* lifecycle.withPermit(Effect.gen(function* () {
+        yield* ingress.close;
+        yield* integration(() => runtime.close());
+        current = undefined;
+      }));
+      return { status: 200, body: { stopped: true } };
+    }
     if (request.method === "POST" && request.url === "/start") {
       const body = yield* readBody(request);
       return { status: 200, body: yield* configure(body) };
@@ -152,6 +162,9 @@ function route(request: IncomingMessage) {
 const control = createServer((request, response) => {
   const reply = (status: number, body: unknown) => {
     response.writeHead(status, { "content-type": "application/json", connection: "close" });
+    if (hardened && status === 200 && request.url === "/shutdown") {
+      response.once("finish", () => process.exit(0));
+    }
     response.end(JSON.stringify(body));
   };
   void present(route(request)).then(({ status, body }) => reply(status, body), (error) => {

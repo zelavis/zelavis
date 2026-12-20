@@ -127,3 +127,27 @@ test("Firecracker refuses the wrong guest release and stops the incomplete VM", 
   const unavailable = createFirecrackerProjectRuntime({}).driver;
   await assert.rejects(unavailable.start(project), /qualification is unavailable/);
 });
+
+test("Firecracker admission refreshes the Agent profile and preflight distinguishes first use from recovery", async () => {
+  let available = true;
+  const calls = [];
+  const { qualification, driver } = createFirecrackerProjectRuntime({
+    bundledAppVersion: project.recipe.version,
+    async execute(_, args) {
+      calls.push(args.action);
+      if (args.action === "probe") return { ready: available, version: args.release, appVersion: project.recipe.version };
+      if (args.action === "verify" || args.action === "resume") throw new Error("Missing guest disk");
+      return {};
+    },
+  });
+  assert.equal((await qualification.probe()).ready, true);
+  available = false;
+  assert.equal((await qualification.probe()).ready, false);
+  available = true;
+  await qualification.probe();
+  await driver.preflight(project);
+  const established = { ...project, storageReady: true };
+  await assert.rejects(driver.preflight(established), /Missing guest disk/);
+  await assert.rejects(driver.start(established), /Missing guest disk/);
+  assert.deepEqual(calls, ["probe", "probe", "probe", "probe", "check", "probe", "verify", "resume", "stop"]);
+});

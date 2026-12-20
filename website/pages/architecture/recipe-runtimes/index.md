@@ -127,12 +127,18 @@ A recipe either brings a whole runtime module (the model above) or, as `@zelavis
 does, brings only phases and lets the Platform's `createRecipeProjectRuntime` run them. A
 package declares this contract's manifest as
 `zelavis.project.install` in its `package.json`, validated when the package is loaded
-(an invalid one fails the load, naming the package). OCI execution remains planned.
+(an invalid one fails the load, naming the package). A qualified Agent can run [OCI HTTP images](/architecture/isolation/#docker-images) when Docker is enabled.
 
 `parseRecipeManifest` validates contract 1 and 2 metadata: named methods, bounded host
 requirements, declared ports and software releases with HTTPS archives, SHA-256
 digests and download size limits. JS methods name a relative module entry. OCI
-methods declare digest-pinned images; declaring an image does not enable execution.
+methods declare digest-pinned images and may specify `httpPort` and `outbound`.
+Set `persistent: true` for a single writer at `/data`, or set `replicas` to
+a fixed count of interchangeable stateless HTTP instances within the pool budget. The server must enable Docker
+for OCI methods. A JS method can instead declare a digest-pinned `httpModule`
+for socket-activated Hardened Linux execution. Both support `maxReplicas`,
+`connectionsPerReplica` and `requestsPerSecondPerReplica` for [automatic scaling](/architecture/isolation/#http-replicas).
+Only declare these fields for interchangeable HTTP handlers without singleton work.
 Unknown fields, unsupported contracts, duplicate identities and mutable image tags
 are refused. The returned manifest is an immutable snapshot.
 
@@ -147,7 +153,7 @@ locks them in the Project's recipe lock (`install: { method, driver, requires, s
 softwareVersion })`, `POST /runtime/projects`, and two pickers in the dashboard's create form
 (`GET /runtime/project-recipes` and the CLI `projects recipes` list what is on offer). With
 no choice named the Platform locks the first method this host can run and the newest
-software. The host's capabilities are the drivers it has (JavaScript today; OCI has no driver)
+software. The host's capabilities are the drivers it has (JavaScript and, on qualified installations, OCI)
 and the requirements it has or can install through an approved package set. A host that cannot
 prove its capabilities refuses such a recipe instead of guessing. A start or restart checks the lock
 and refuses, naming what is missing, when the host no longer provides the method; it never
@@ -436,4 +442,4 @@ while retaining operator edits and shared packages.
 
 - [Platform OS and Project Recipes](/architecture/platform-project-recipes/)
 - [Marketplace Allow-List](/architecture/marketplace-allowlist/)
-- [Execution Backends and Traffic](/architecture/execution-backends/)
+- [Project Isolation and Traffic](/architecture/isolation/)

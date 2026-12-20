@@ -6,7 +6,7 @@ import { decodeSetAccountAccessInput } from "../auth/access/access.js";
 import { decodeRoleDefinitionInput } from "../auth/roles/catalogue.js";
 import { decodeEmailSettingsInput } from "../app/email/contracts.js";
 import { normalizeProjectUpdatePolicy, type ZelavisProjectRecord } from "../project.js";
-import { normalizeFirecrackerMigrationPolicy } from "../backends/firecracker/migration-policy.js";
+import { normalizeFirecrackerMigrationPolicy } from "../isolation/firecracker/migration-policy.js";
 import { createZelavisClient, type CreateInvitationInput, type ZelavisTenantBackup, type ZelavisTenantRestoreMode } from "../sdk/fetch.js";
 
 const usage =
@@ -217,7 +217,7 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
   const print = (value: unknown, text: () => string) =>
     console.log(json ? JSON.stringify(value, null, 2) : text());
   const line = (project: ZelavisProjectRecord) =>
-    `${project.id}\t${project.engineVersion ?? "current engine"}\t${project.runtime.status}\t${project.recipe.name}@${project.recipe.version}\t${project.runtimeKind}` +
+    `${project.id}\t${project.engineVersion ?? "current engine"}\t${project.runtime.status}\t${project.recipe.name}@${project.recipe.version}\t${project.isolationMode ?? "unassigned"}` +
     (project.recipeStatus?.state === "upgradeAvailable"
       ? `\tupgrade available: ${project.recipeStatus.version}`
       : project.recipeStatus?.state === "unavailable"

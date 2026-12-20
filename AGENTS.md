@@ -258,7 +258,7 @@ measurements and open tests are in `.agents/references/alchemy-architecture-brie
   supplies machines and external resources and never becomes a second authority.
 - Alchemy (pinned to an exact version) is the default engine for provisioning
   external resources, shipped inside the `zelavis` package as a capacity adapter, never imported by core, Fabric,
-  backends, Edge, Platform or SDK modules (`test/provider-adapter-boundary.test.mjs`), and never
+  isolation, Edge, Platform or SDK modules (`test/provider-adapter-boundary.test.mjs`), and never
   something a self-hoster installs. Do not write a
   general infrastructure-as-code engine in-house. If its behavioral tests fail,
   fall back to a narrow adapter on the `@distilled.cloud/*` clients, not a rebuilt
@@ -276,7 +276,7 @@ measurements and open tests are in `.agents/references/alchemy-architecture-brie
 - Operators whose datacenter has no API connect the `webhook` provider: Zelavis sends
   signed, versioned requests to their HTTPS endpoint and releases only machines it asked for.
 - A provisioned machine is not a Node until enrollment verifies identity, version,
-  backend and health. Release only after Fabric reports the Node drained and
+  isolation capabilities and health. Release only after Fabric reports the Node drained and
   fenced. Provider calls check the current epoch, and a promotion rotates the
   provider token.
 - The Alchemy state store is provisioning state only, written conditionally and
@@ -788,24 +788,46 @@ drivers will also need leases or fencing, durable work queues, health-based
 placement, and paginated project discovery; do not stretch the in-process Node
 child map into the Zelavis Cloud scheduler.
 
-Deployment backend adapters are centralized under
-`packages/zelavis/src/backends/<backend-id>`. The shared registry/policy
-contract lives alongside them; built-in `native` (with its optional isolation
-modes: standard `process`, Linux `hardened-os`, and KVM Firecracker `microvm`),
-`docker`, and future Podman, Incus, or nspawn implementations must not be
-scattered through the Platform service or hidden as special cases inside the
-Node adapter. Backend adapters declare capability, host-detected isolation
-options, and backend-specific operations. Signed authority, durable leases,
-audit state, reconciliation, and privileged execution belong to the shared
-Zelavis Agent subsystem, not to separate ad-hoc queues or general command
-runners in each backend.
+Zelavis Isolation owns one server policy and one immutable execution mode per Project.
+Keep policy, capability declarations, detection and dispatch in
+`packages/zelavis/src/isolation`. The System Store holds `{ minimum, docker }`.
+Automatic admission prefers a qualified, compatible Firecracker guest, then
+Hardened Linux and finally a trusted process. A stricter minimum is a floor.
+Docker defaults off. Only a locked OCI install method selects `container`.
+Run digest-pinned HTTP images through the private signed Agent operation.
+Never grant the Platform a Docker socket, allow implicit pulls, or send
+arbitrary Docker arguments. Private ingress uses a systemd socket in the
+container network namespace. Only `outbound: true` selects a bridge and
+required network isolation refuses it. A persistent method has one writer
+at /data. Only a stopped writer can take or restore a local snapshot.
+Explicitly interchangeable HTTP modules and images share Fabric placement
+and one budget divided by the ceiling. Keep slot zero on the coordinator.
+Use Fabric's shared count bound, enforce the operator budget and scale from
+measured connections and optional request rates. Require a shared placement
+authority and confirmed fencing before coordinator takeover. For embedded
+stateless HTTP, route only through the dedicated verified ingress set.
+Use one SQLite witness or three pinned ingresses sharing the same three-voter
+etcd cluster. Keep the high-water epoch durable, compare both deployment and
+live-marker revisions, and require majority reads before forwarding and before
+returning a buffered response. Only the replicated stateless HTTP manager
+uses short leases (2, 3, 5 or 10 seconds, default 3). Bind peer identities to pinned mutual TLS and
+reject the prior epoch's late responses. Never use route revocation to fence
+a writer or singleton. Place
+additional slots only on ready workers advertising the pinned digest. Require
+a single-use signed command per stream, expiring grants, worker-local root
+operations and a fresh readiness check before switching traffic. Keep storage
+out of replica operations. Use a separate empty systemd root per hardened
+instance and test the effective filesystem from inside the sandbox.
+Fabric alone controls placement, fencing, draining and scaling. Docker is local
+execution only. Keep signed authority, leases, audit and privileged execution
+in the shared Agent subsystem. Never infer replica safety from image packaging.
 
 Keep concrete host filesystem, process, socket, native-library, command and
 virtualization implementations behind runtime/Agent bindings in
 `packages/zelavis/src/adapters`. Share implementations across Node, Bun and other
 runtimes only where APIs are supported, or inject explicit host operations.
 `adapters/storage/local-storage.ts` uses Node filesystem APIs for local file storage.
-Runtime-neutral policy and domain logic remain in backends/core/App/Platform;
+Runtime-neutral policy and domain logic remain in isolation/core/App/Platform;
 browser SDK imports must never reach host implementations.
 
 Native Hardened Linux runs the local bundled App in a root Agent-managed
@@ -815,12 +837,9 @@ sockets and keeps the lifecycle socket off the Project Gateway. Only
 creation policy or an explicit migration may change a Project's isolation
 mode. Keep the disk resource capability unavailable until a quota is enforced.
 
-Firecracker microVM is an optional isolation mode of the `native` backend
-(`isolationMode: "microvm"`), not a separate top-level deployment backend and not
-a universal Zelavis development dependency. Windows/macOS trusted native
-development and Linux KVM microVM execution share the `native` backend contract
-with distinct isolation modes; each path needs platform qualification. On Linux
-hosts, Native detects the host prerequisites and checks the root-owned guest
+Firecracker microVM (`isolationMode: "microvm"`) requires a qualified Linux host.
+Trusted process development works on Windows and macOS. On Linux
+hosts, Zelavis detects the host prerequisites and checks the root-owned guest
 profile through the dedicated host-operation Agent. The default system instance
 can run its bundled Zelavis App in a guest with Jailer, a Project-private ext4
 disk and private vsock transport. Guest profile preparation is an administrator
@@ -839,12 +858,11 @@ Changes to boot assets, disk placement or guest networking require Linux KVM
 qualification before release.
 
 Recipe isolation intent (`zelavis.project.isolation`) is locked with the recipe
-version and compared with the assigned backend's advertised capabilities. A
-`required` shortfall selects another enabled, healthy backend at creation or
-refuses; it refuses start and restart; `advisory` is only
-reported. Unknown intent keys are refused, never ignored. Advertised capability
-is a claim to be proven by conformance, not enforcement evidence.
-`zelavis/backends` must not import `node:` modules; host probes are injected.
+version. Check required controls before claiming an identifier and before
+start and restart. Report advisory shortfalls without changing placement.
+Reject unknown intent keys and missing assignments. Check storage before
+stopping a running sandbox and never initialize a replacement for lost data.
+`zelavis/isolation` must not import `node:` modules. Inject host probes.
 
 Keep traffic balancing, placement, replication, and infrastructure
 provisioning as separate capabilities. A placement is authoritative; a runtime
@@ -1364,8 +1382,9 @@ Key rules:
   Refuse branch lineage that the new log cannot represent. Verify both published source layouts, including
   layout 4 with outbox, entities, workflows, aggregates and cross-Tenant indexes.
 - A breaking Project database layout change bumps `CURRENT_FORMAT`. The release ships an automatic migrator
-  for the ten most recent distinct previously shipped Project database layouts, or every previously shipped
-  layout when there are fewer than ten. One explicit Project upgrade migrates directly to the new layout.
+  for every layout covered by the [upgrade policy](#upgrade-policy) and the ten most recent distinct
+  previously shipped Project database layouts, or all if fewer. Count layouts separately from major
+  versions and take the union. One explicit Project upgrade migrates directly to the new layout.
   Platform **Update now** preserves existing Project engine locks and data. Verify every source layout with
   data from a published engine, validate the migrated state before selecting it, and retain the original
   engine and data for recovery. See the
@@ -2507,12 +2526,33 @@ one. Keep working through the scope assigned to the current session, then hand i
 See [the Zelavis Plan implementer block](.agents/skills/zelavis-plan/SKILL.md#8-instructions-to-the-implementer)
 for the full format.
 
+## Upgrade Policy
+
+- **No runtime backward compatibility.** Serve only the current API and read and write only the
+  current format. Remove retired aliases, fallback parsers, dual reads or writes and legacy
+  branches. Keep knowledge of past shapes in isolated upgrade programs and their tests.
+  Replace unreleased shapes outright and recreate development Projects from unreleased layouts.
+- **Every release that breaks a published API or format must ship an executable automatic
+  upgrader.** Cover all earlier published revisions in the target major and the ten most recent
+  preceding published Zelavis major versions, or all if fewer. Include prereleases and every
+  distinct affected shape in that window. Retain the upgrade paths in later releases while
+  their sources are covered. Project database layouts also have the independent ten-layout minimum
+  in [Database Architecture Rules](#database-architecture-rules).
+- Apply this to public JS, SDK, HTTP and CLI contracts, service manifests, configuration,
+  protocols, persisted data, exports and backups. Upgrade managed state through the normal
+  update action. Preserve Project engine locks until the explicit Project upgrade. Convert
+  imported files and backups on verified staged copies during import or restore. For client
+  code outside Zelavis control, ship a runnable source migration tool the owner invokes on a
+  chosen tree. Manual rewrite instructions alone do not qualify.
+- Validate the result before activation, keep originals for recovery, make retries safe and
+  refuse ambiguous or unsupported sources without partial activation. Block publication until
+  the [release checks](.agents/skills/zelavis-release-maintainer/SKILL.md#api-and-format-upgrades)
+  prove the packaged upgrade for every covered shape.
+
 ## Code Change Expectations
 
 - Make the smallest coherent change that moves the repo forward.
-- **No runtime compatibility shims.** Remove stale shapes and legacy paths outright. Migrate data from
-  published Project layouts through the explicit Project upgrade described in Database Architecture Rules.
-  Recreate development Projects from unreleased layouts.
+- Follow the [upgrade policy](#upgrade-policy) for every API or format change.
 - Update docs when public API or architecture changes.
 - Add or update tests when a test setup exists.
 - If there is no test coverage yet, keep code easy to validate and call out the gap.
@@ -2563,7 +2603,7 @@ When acting as an agent in this repo:
 - Prefer implementing changes over only suggesting them.
 - Explain tradeoffs when they materially affect architecture or maintenance.
 - Prefer repo-consistent patterns over inventing new abstractions.
-- Do not add compatibility aliases, legacy shims, or stale fallback behavior unless the user explicitly wants them.
+- Do not add compatibility aliases, legacy shims or stale fallback behavior.
 - For UI tasks, remember that the runtime and UI may run separately in dev and together in production.
 - If something looks generated, verify before editing.
 - When asked to write an implementation plan for another model to execute, apply

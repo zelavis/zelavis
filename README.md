@@ -42,11 +42,11 @@ Zelavis starts at a Projects overview. A project is the operational unit the das
 - The **global Marketplace** is outside any project and is for Project recipes presented as apps and starters, plus templates and server provider plugins. Project plugins belong inside a Zelavis-native project.
 - The **Server** area is outside projects and owns machine-level concerns such as domains, backups, and logs.
 
-The current Node host can create multiple Zelavis App projects from the
-shipped `zelavis/app` Project recipe. Each project locks its exact recipe
-version and runs with its own process and data directory. This default
-is operational isolation for trusted code; stronger OCI and microVM drivers
-remain future implementations of the same project-runtime contract.
+Zelavis Isolation selects the strongest compatible mode for each new Project.
+Bundled Apps prefer a qualified Firecracker microVM, then Hardened Linux,
+then a standard process for trusted code. Set a stricter minimum under
+**Server → Isolation** to refuse weaker modes. Docker is optional for pinned
+HTTP image recipes. Fabric owns placement in every mode.
 
 Zelavis serves one dashboard application from the Platform OS. Project
 runtimes do not contain hidden dashboard copies. When a user opens a project,

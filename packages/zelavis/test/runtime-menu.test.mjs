@@ -65,7 +65,7 @@ test("GET /runtime/menu serves Platform's versioned, caller-filtered menu with l
   const server = ownerMenu.items.find((item) => item.title === "Server");
   assert.deepEqual(
     server.items.map((item) => item.title),
-    ["Overview", "Database", "Storage", "Workloads", "Domains", "Resources", "Fabric", "Deployment backends", "Security", "Backups", "Logs", "Terminal"],
+    ["Overview", "Database", "Storage", "Workloads", "Domains", "Resources", "Fabric", "Isolation", "Security", "Backups", "Logs", "Terminal"],
   );
   assert.equal(server.items.some((item) => item.title === "Access"), false);
   const serverDb = server.items.find((item) => item.path === "/server/database");
@@ -173,7 +173,7 @@ test("GET /runtime/menu serves a Project Zelavis instance's own menu with instan
   const server = projectMenu.items.find((item) => item.title === "Server");
   assert.deepEqual(
     server.items.map((item) => item.title),
-    ["Overview", "Database", "Storage", "Workloads", "Resources", "Fabric", "Deployment backends", "Security", "Backups", "Logs", "Terminal"],
+    ["Overview", "Database", "Storage", "Workloads", "Resources", "Fabric", "Isolation", "Security", "Backups", "Logs", "Terminal"],
   );
   const dbItem = server.items.find((item) => item.title === "Database");
   const dbTopTitles = dbItem.items.map((item) => item.title);

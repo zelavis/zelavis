@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 const output = new URL("../dist/installation-assets/", import.meta.url);
 const distribution = new URL("../../../distribution/", import.meta.url);
 await mkdir(output, { recursive: true });
-for (const file of ["scripts/runtime-assets.mjs", "scripts/stage-operations.mjs", "release.json"]) {
+for (const file of ["scripts/docker-snapshot.sh", "scripts/docker-backup.mjs", "runtime/zelavis-docker-backup@.service", "runtime/zelavis-docker-backup@.timer", "scripts/runtime-assets.mjs", "scripts/stage-operations.mjs", "release.json"]) {
   await copyFile(new URL(file, distribution), new URL(file.split("/").at(-1), output));
 }
 await mkdir(new URL("share/", output), { recursive: true });

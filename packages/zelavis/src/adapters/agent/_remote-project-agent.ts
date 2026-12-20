@@ -1,3 +1,8 @@
+import { createAgentHostOperationInvoker } from "../../edge/traefik-adapter.js";
+import { createHostOperationBroker } from "../../platform/host-operations.js";
+import { readOrCreatePlatformAuthorityKey } from "./_platform-authority-key.js";
+import { DOCKER_PROJECT_OPERATION, HTTP_PROJECT_OPERATION } from "../projects/_http-project-runtime.js";
+import { validArtifacts } from "./_http-replica-host.js";
 import { integrationValue, unwrapIntegrationResult, presentProtocol, present, integration } from "../../core/runtime/effect-boundary.js";
 import { Effect } from "effect";
 import { parseJson } from "../../core/json-validation.js";
@@ -40,6 +45,7 @@ export function createRemoteProjectAgent(options: {
   readonly trust: () => ZelavisHostOperationTrustStore;
   readonly agentId: string;
   readonly nodeId: string;
+  readonly httpReplicas?: { readonly artifacts: readonly string[]; readonly endpoint: string };
   readonly runtime?: Omit<LocalProjectRuntimeOptions, "directory" | "agent">;
   readonly shards?: {
     readonly cache?: false | import("../../db/node-query-cache.js").NodeQueryCacheOptions;
@@ -88,7 +94,28 @@ export function createRemoteProjectAgent(options: {
     cacheStats: hosted.cacheStats,
     close: hosted.close,
   };
+  // This signer belongs only to the worker. Its operation Agent should expose
+  // just the two fixed HTTP manifests and trust only this worker's public key.
+  let operations: typeof client;
+  const httpReplicas = options.httpReplicas;
+  const worker = httpReplicas && (yield* Effect.gen(function* () {
+    if (!validArtifacts(httpReplicas.artifacts)) throw new TypeError("Invalid worker artifacts.");
+    const authority = yield* integration(() => readOrCreatePlatformAuthorityKey(join(root, "replica-authority")));
+    const agent = yield* integration(() => createAgentProcessClient({ directory: resolve(httpReplicas.endpoint) }));
+    operations = agent;
+    const broker = createHostOperationBroker({
+      agent, signer: authority.signer, store, rateLimit: false,
+      allowsOperation: id => id === DOCKER_PROJECT_OPERATION || id === HTTP_PROJECT_OPERATION,
+    });
+    const invoker = createAgentHostOperationInvoker({
+      agent, broker: { submit: (input, principal) => broker.submit({ ...input, deadlineMs: 60_000 }, principal) },
+      principal: { id: "system:platform:http-replica", type: "system", permissions: ["server.isolation.manage"] },
+      timeoutMs: 60_000,
+    });
+    return { artifacts: httpReplicas.artifacts, execute: invoker.execute };
+  }));
   const server = (yield* integrationValue(createProjectDispatchHttpsServer({
+    httpReplicas: worker,
     host: options.host, port: options.port,
     keyPem: options.keyPem, certPem: options.certPem,
     trust: options.trust, agentId: options.agentId, nodeId: options.nodeId,
@@ -205,6 +232,7 @@ export function createRemoteProjectAgent(options: {
     return present(Effect.gen(function* () {
         ready = false;
         (yield* integrationValue(server.close()));
+        (yield* integrationValue(operations?.close()));
         (yield* integrationValue(hosted.close()));
         (yield* integrationValue(runtime?.close()));
         (yield* integrationValue(client?.close()));
@@ -217,6 +245,7 @@ export function createRemoteProjectAgent(options: {
   } catch (error) {
     ready = false;
     unwrapIntegrationResult(yield* Effect.result(integrationValue(server.close().catch(() => undefined))));
+    unwrapIntegrationResult(yield* Effect.result(integrationValue(operations?.close())));
     unwrapIntegrationResult(yield* Effect.result(integrationValue(hosted.close())));
     unwrapIntegrationResult(yield* Effect.result(integrationValue(runtime?.close().catch(() => undefined))));
     unwrapIntegrationResult(yield* Effect.result(integrationValue(client?.close().catch(() => undefined))));

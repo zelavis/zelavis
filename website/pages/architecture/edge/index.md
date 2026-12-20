@@ -60,7 +60,7 @@ install it is active. In repository development (`pnpm dev`) there is no proxy a
 all: the runtime serves the dashboard and API directly, and the Traefik adapter
 is created only when the host has an Agent and host operations. Caddy exists today
 only as a test fixture that proves the contract fits a second proxy. See
-[Execution Backends and Traffic](/architecture/execution-backends/) for why Traefik is the
+[Project Isolation and Traffic](/architecture/isolation/) for why Traefik is the
 default.
 
 ## First-run hostname

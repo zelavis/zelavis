@@ -14,7 +14,7 @@
 //   - In-place updates (merge / replace)
 //   - Deletions and postings retraction
 //   - Composite index creation and background backfilling
-//   - HTTP service route overhead (principal auth + routing + handler dispatch)
+//   - Document GET handler with a supplied principal
 import { performance } from "node:perf_hooks";
 import { Effect } from "effect";
 import {
@@ -118,14 +118,17 @@ const outputs = await runEngines("zv-bench-api", async ({ name, dir, open }) => 
           const tBatch = performance.now();
           for (let i = 0; i < BATCH_DOCS; i += BATCH_SIZE) {
             const slice = batchItems.slice(i, i + BATCH_SIZE);
-            await tenant.documents.write({
+            const written = await tenant.documents.write({
               operations: slice.map((item) => ({
-                op: "insert",
+                _tag: "Insert",
                 collection: "batch_products",
                 id: item.id,
                 data: item.data,
               })),
             });
+            if (written.length !== slice.length || written.some((result) => result._tag !== "Inserted")) {
+              throw new Error("The batch benchmark did not insert every document");
+            }
           }
           const batchTotalMs = performance.now() - tBatch;
           row.batchInsertMs = +batchTotalMs.toFixed(1);
@@ -214,8 +217,7 @@ const outputs = await runEngines("zv-bench-api", async ({ name, dir, open }) => 
           const mockPrincipal = {
             id: "bench_user",
             type: "user",
-            permissions: ["database.read", "database.write"],
-            metadata: { tenantId: "benchmark_tenant" },
+            permissions: ["database.inspect", "database.read"],
           };
           const allRoutes = [
             ...(service.api?.v1 ?? []),
@@ -224,18 +226,20 @@ const outputs = await runEngines("zv-bench-api", async ({ name, dir, open }) => 
           const getRoute = allRoutes.find((r) => r.id === "database.documents.get");
           const HTTP_SAMPLES = Math.min(500, N);
           const tHttp = performance.now();
-          if (getRoute) {
-            for (let i = 0; i < HTTP_SAMPLES; i++) {
-              await getRoute.handler({
-                service: api,
-                params: { collection: "products", id: items[i].id },
-                query: new URLSearchParams(),
-                body: undefined,
-                principal: mockPrincipal,
-                headers: {},
-                request: undefined,
-              });
-            }
+          if (!getRoute) throw new Error("Missing document GET route");
+          for (let i = 0; i < HTTP_SAMPLES; i++) {
+            // The first products were deleted above. Read a surviving batch document.
+            const id = batchItems[i].id;
+            const response = await getRoute.handler({
+              service: api,
+              params: { collection: "batch_products", id },
+              query: new URLSearchParams({ tenantId: "benchmark_tenant" }),
+              body: undefined,
+              principal: mockPrincipal,
+              headers: {},
+              request: undefined,
+            });
+            if (response.body?.id !== id) throw new Error("GET did not return the requested document");
           }
           const httpMs = performance.now() - tHttp;
           row.httpRouteAvgUs = +((httpMs / HTTP_SAMPLES) * 1000).toFixed(2);
@@ -250,7 +254,7 @@ const outputs = await runEngines("zv-bench-api", async ({ name, dir, open }) => 
           console.error(`  Document Updates:    ${String(row.updatePerSec).padStart(7)} docs/s  (500 merged updates)`);
           console.error(`  Document Deletions:  ${String(row.deletePerSec).padStart(7)} docs/s  (500 deletions + retractions)`);
           console.error(`  Composite Indexing:  ${String(row.createIndexMs).padStart(7)} ms     (backfill over remaining collection)`);
-          console.error(`  HTTP Route Dispatch: ${String(row.httpRouteAvgUs).padStart(7)} μs/op    (full route auth + handler overhead)`);
+          console.error(`  GET handler:         ${String(row.httpRouteAvgUs).padStart(7)} μs/op    (supplied principal)`);
         });
       }),
     ),

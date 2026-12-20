@@ -40,6 +40,8 @@ export interface ZelavisProjectWorkloadCapabilities {
 
 export interface ZelavisProjectDriverCapabilities
   extends ZelavisProjectWorkloadCapabilities {
+  /** A locked assignment cannot be executed on this host. Keep it visible for repair. */
+  readonly unavailableReason?: string;
   /** The driver can materialize and run the exact Zelavis version locked by a Project. */
   readonly independentRuntimeVersion: boolean;
   /** Preserves availability through engine handover or an integration refresh, with durable rollback. */

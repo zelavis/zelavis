@@ -27,7 +27,7 @@ test("zelavis package exports runtime APIs and local host adapters", async () =>
   const database = await import("zelavis/db");
   const appWorkloads = await import("zelavis/app/workloads");
   const recipeRuntime = await import("zelavis/adapters/project-runtime");
-  const backends = await import("zelavis/backends");
+  const isolation = await import("zelavis/isolation");
   const agent = await import("zelavis/agent");
   const nodeDatabase = await import("zelavis/db/node");
   const adapters = await import("zelavis/adapters");
@@ -74,8 +74,8 @@ test("zelavis package exports runtime APIs and local host adapters", async () =>
   assert.equal(typeof recipeRuntime.createLocalAgentProcessRunner, "function");
   assert.equal(typeof recipeRuntime.ZelavisProjectRuntimeError, "function");
   await assert.rejects(import("zelavis/wordpress"), "WordPress is a package of its own, not a Platform subpath");
-  assert.equal(typeof backends.createBuiltinDeploymentBackends, "function");
-  assert.equal(typeof backends.createDeploymentBackendManager, "function");
+  assert.equal(typeof isolation.createIsolationHost, "function");
+  assert.equal(typeof isolation.createIsolationManager, "function");
   assert.equal(typeof agent.createAgentOperationManager, "function");
   assert.equal(typeof agent.signAgentAuthority, "function");
   assert.equal(typeof nodeDatabase.openNodeDatabase, "function");

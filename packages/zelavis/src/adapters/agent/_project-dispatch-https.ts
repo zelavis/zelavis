@@ -1,8 +1,12 @@
 import { createCacheIssuer, createCacheStorage } from "./_query-cache.js";
 import { CACHE_UPGRADE, serveCacheStream } from "../network/_query-cache-stream.js";
+import { createHash } from "node:crypto";
 import { Socket } from "node:net";
+import type { Duplex } from "node:stream";
+import { createReplicaHost, validArtifacts, type HttpReplicaWorker } from "./_http-replica-host.js";
+import type { ReplicaTransport } from "../projects/_http-project-runtime.js";
 import { IntegrationFailure, evaluate, integration, presentProtocol } from "../../core/runtime/effect-boundary.js";
-import { Effect, Result } from "effect";
+import { Effect, Fiber, Result } from "effect";
 import { isUnknown, optional, objectFields, parseJson } from "../../core/json-validation.js";
 import { createServer, request as httpsRequest, type Server } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -11,7 +15,7 @@ import {
   createProjectDispatchNonceConsumer,
   receiveProjectDispatch,
   receiveStandbyDispatch,
-  signProjectDispatchAuthority,
+  signProjectDispatchAuthority, verifyProjectDispatchAuthority,
   type ProjectDispatchClaims,
   type ProjectDispatchPlacement,
 } from "../../core/agent/project-dispatch.js";
@@ -116,6 +120,7 @@ export function createProjectDispatchHttpsServer(options: {
   /** Read for every verification, so a refreshed set of Platform keys applies without a restart. */
   readonly trust: () => ZelavisHostOperationTrustStore;
   readonly nonceStore: ZelavisSystemStore;
+  readonly httpReplicas?: HttpReplicaWorker;
   readonly readPlacement: (projectId: string) => Promise<ProjectDispatchPlacement | undefined>;
   readonly isReady?: () => boolean;
   readonly acceptLease: (grant: string) => Promise<RemotePlacementRecord>;
@@ -146,6 +151,16 @@ export function createProjectDispatchHttpsServer(options: {
   const nonces = createProjectDispatchNonceConsumer(options.nonceStore, options.agentId);
   const storage = options.shards?.cacheStats() && createCacheStorage(options);
   const cacheSockets = new Set<Socket>();
+  const replicas = options.httpReplicas && createReplicaHost(options.nonceStore, options.httpReplicas);
+  const replicaRequest = (token: unknown, command: unknown, stream?: Duplex) => Effect.gen(function* () {
+    if (!replicas || typeof token !== "string" || typeof command !== "string" || command.length > 4096 ||
+        options.isReady?.() === false) return yield* limitExceeded();
+    const claims = yield* integration(() => verifyProjectDispatchAuthority(options.trust(), token, {
+      action: "replica", nodeId: options.nodeId, agentId: options.agentId, consumeNonce: nonces.consume,
+    }));
+    if (!claims || claims.artifactDigest !== replicaDigest(command)) return yield* limitExceeded();
+    return yield* replicas.dispatch(claims, command, stream);
+  });
   const badRequest = (response: ServerResponse) => reply(response, 400, '{"error":"invalid request"}');
   const jsonBody = <T>(request: IncomingMessage, fields: Parameters<typeof objectFields<T>>[0], limit?: number) =>
     readBounded(request, limit).pipe(Effect.flatMap((raw) => evaluate(() => parseJson(raw.toString("utf8"), objectFields<T>(fields)))));
@@ -155,7 +170,16 @@ export function createProjectDispatchHttpsServer(options: {
     if (request.method === "GET" && request.url === "/v1/health") {
       const measured = options.capacity ? yield* Effect.result(integration(() => options.capacity!())) : undefined;
       reply(response, 200, JSON.stringify({ agentId: options.agentId, nodeId: options.nodeId, ready: options.isReady?.() ?? true,
+        ...(options.httpReplicas ? { replicaArtifacts: options.httpReplicas.artifacts } : {}),
         ...(measured && Result.isSuccess(measured) ? { capacity: measured.success } : {}) }));
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/replicas" && replicas) {
+      const body = yield* jsonBody<{ authority?: unknown; command?: unknown }>(request, {
+        authority: optional(isUnknown), command: optional(isUnknown),
+      });
+      const state = yield* replicaRequest(body.authority, body.command);
+      reply(response, 200, JSON.stringify({ state }));
       return;
     }
     if (request.method === "POST" && request.url === "/v1/shards/grants" && options.shards) {
@@ -317,16 +341,27 @@ export function createProjectDispatchHttpsServer(options: {
 
   const server: Server = createServer({ key: options.keyPem, cert: options.certPem },
     (request, response) => { Effect.runFork(handle(request, response)); });
-  if (storage) server.on("upgrade", (request, socket, head) => {
+  if (replicas || storage) server.on("upgrade", (request, socket, head) => {
     socket.once("error", () => socket.destroy());
-    const token = /^Bearer (\S{1,4096})$/.exec(request.headers.authorization ?? "")?.[1];
-    if (request.url !== "/v1/query-cache" || !(socket instanceof Socket) || !token || head.length || request.method !== "GET" || request.headers.upgrade !== CACHE_UPGRADE || cacheSockets.size >= 64) {
+    if (request.url === "/v1/query-cache" && storage) {
+      const token = /^Bearer (\S{1,4096})$/.exec(request.headers.authorization ?? "")?.[1];
+      if (!(socket instanceof Socket) || !token || head.length || request.method !== "GET" || request.headers.upgrade !== CACHE_UPGRADE || cacheSockets.size >= 64) {
+        socket.destroy();
+        return;
+      }
+      cacheSockets.add(socket);
+      socket.once("close", () => cacheSockets.delete(socket));
+      Effect.runFork(serveCacheStream(socket, token, storage, () => options.isReady?.() !== false).pipe(Effect.exit));
+      return;
+    }
+    const encoded = request.headers["x-zelavis-command"];
+    if (head.length || request.url !== "/v1/replicas" || request.method !== "GET" ||
+        request.headers.upgrade !== "zelavis-replica" || typeof encoded !== "string" || encoded.length > 6000) {
       socket.destroy();
       return;
     }
-    cacheSockets.add(socket);
-    socket.once("close", () => cacheSockets.delete(socket));
-    Effect.runFork(serveCacheStream(socket, token, storage, () => options.isReady?.() !== false).pipe(Effect.exit));
+    Effect.runFork(replicaRequest(request.headers.authorization, Buffer.from(encoded, "base64url").toString("utf8"), socket)
+      .pipe(Effect.catchCause(() => Effect.sync(() => { socket.destroy(); }))));
   });
   yield* Effect.callback<void, IntegrationFailure>((resume) => {
     const failed = (error: Error) => resume(Effect.fail(new IntegrationFailure(error)));
@@ -339,15 +374,18 @@ export function createProjectDispatchHttpsServer(options: {
   });
   const address = server.address();
   if (!address || typeof address === "string") return yield* new IntegrationFailure(new Error("Agent TLS listener has no address."));
+  const reaper = replicas ? Effect.runFork(Effect.forever(replicas.sweep().pipe(
+    Effect.catchCause(() => Effect.logWarning("Replica expiry sweep failed.")), Effect.andThen(Effect.sleep("5 seconds"))))) : undefined;
   const closeServer = Effect.callback<void, IntegrationFailure>((resume) => {
     for (const socket of cacheSockets) socket.destroy();
+    replicas?.close();
     server.close((error) => resume(error ? Effect.fail(new IntegrationFailure(error)) : Effect.void));
     server.closeAllConnections();
     return Effect.void;
   });
   return {
     address: `https://${options.host}:${address.port}`,
-    close: () => presentProtocol(closeServer),
+    close: () => presentProtocol(reaper ? Fiber.interrupt(reaper).pipe(Effect.andThen(closeServer)) : closeServer),
   };
 }).pipe(Effect.withSpan("createProjectDispatchHttpsServer"))); }
 
@@ -367,7 +405,7 @@ export function probeProjectAgent(destination: NodeDestination,
     const request = httpsRequest({
       hostname: url.hostname, port: url.port, path: "/v1/health",
       method: "GET", ca: destination.caPem, rejectUnauthorized: true,
-      timeout: 2_000,
+      timeout: 2_000, signal: AbortSignal.timeout(2_000),
     }, (response) => {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -379,12 +417,13 @@ export function probeProjectAgent(destination: NodeDestination,
       response.once("end", () => {
         try {
           const body = parseJson(Buffer.concat(chunks).toString("utf8"), objectFields<{
-            agentId?: unknown; nodeId?: unknown; ready?: unknown; capacity?: unknown;
-          }>({agentId: optional(isUnknown), nodeId: optional(isUnknown), ready: optional(isUnknown), capacity: optional(isUnknown)}));
+            agentId?: unknown; nodeId?: unknown; ready?: unknown; capacity?: unknown; replicaArtifacts?: unknown;
+          }>({agentId: optional(isUnknown), nodeId: optional(isUnknown), ready: optional(isUnknown), replicaArtifacts: optional(isUnknown), capacity: optional(isUnknown)}));
           const ready = response.statusCode === 200 && body.agentId === destination.agentId &&
             body.nodeId === nodeId && body.ready === true;
           const capacity = ready ? capacityOf(body.capacity) : undefined;
-          resolve(capacity ? { ready, capacity } : { ready });
+          resolve({ ready, ...(capacity ? { capacity } : {}), ...(ready && validArtifacts(body.replicaArtifacts) ?
+            { replicaArtifacts: body.replicaArtifacts } : {}) });
         } catch { resolve({ ready: false }); }
       });
     });
@@ -439,12 +478,13 @@ const post = (destination: NodeDestination, path: string,
   })));
 
 /** A JSON POST whose 200 answer is parsed (bounded like any control answer). */
-const postJson = (destination: NodeDestination, path: string, bodyValue: Readonly<Record<string, unknown>>) =>
+const postJson = (destination: NodeDestination, path: string, bodyValue: Readonly<Record<string, unknown>>, deadline = 30_000) =>
   evaluate(() => endpoint(destination)).pipe(Effect.flatMap((url) => Effect.callback<Record<string, unknown>, IntegrationFailure>((resume) => {
     const fail = (error: Error) => resume(Effect.fail(new IntegrationFailure(error)));
     const body = JSON.stringify(bodyValue);
     const request = httpsRequest({
-      hostname: url.hostname, port: url.port, path, method: "POST", ca: destination.caPem, rejectUnauthorized: true, timeout: 30_000,
+      hostname: url.hostname, port: url.port, path, method: "POST", ca: destination.caPem, rejectUnauthorized: true, timeout: deadline,
+      ...(path === "/v1/replicas" ? { signal: AbortSignal.timeout(deadline) } : {}),
       headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) },
     }, (response) => {
       const chunks: Buffer[] = [];
@@ -463,6 +503,16 @@ const postJson = (destination: NodeDestination, path: string, bodyValue: Readonl
       });
     });
     request.once("timeout", () => request.destroy(new Error("Project Agent dispatch timed out.")));
+    // Socket inactivity timeouts alone can leave a network partition waiting
+    // for the kernel's TCP handshake retries. Bound establishment separately.
+    if (path === "/v1/replicas") {
+      const timer = setTimeout(() => request.destroy(new Error("Replica worker unreachable.")), 3000);
+      request.once("close", () => clearTimeout(timer));
+      request.once("socket", socket => {
+        if (request.reusedSocket) clearTimeout(timer);
+        else socket.once("secureConnect", () => clearTimeout(timer));
+      });
+    }
     request.once("error", fail);
     request.end(body);
     return Effect.sync(() => { request.destroy(); });
@@ -644,6 +694,64 @@ export function createHttpsProjectDispatcher(options: {
         incarnation: request.incarnation, shardId: request.shardId, epoch: request.epoch, issuedAt, expiresAt,
       }));
       return { token, expiresAt, destination: { url: target.url, caPem: target.caPem, agentId: target.agentId } };
+    })),
+  };
+}
+
+function replicaDigest(command: string) {
+  return "sha256:" + createHash("sha256").update(command).digest("hex");
+}
+
+/** A one-use authority binds the complete command and the destination, including
+ * every stream upgrade. Only the authenticated worker knows its local endpoint. */
+export function createReplicaTransport(options: Parameters<typeof createHttpsProjectDispatcher>[0]): ReplicaTransport {
+  const authorize = Effect.fn("ReplicaTransport.authorize")(function* (nodeId: string, operation: string, args: Readonly<Record<string, string>>) {
+    const target = options.destinations[nodeId] ?? (options.resolveDestination ? yield* options.resolveDestination(nodeId) : undefined);
+    if (!target || !args.project) return yield* limitExceeded();
+    const issuedAt = Date.now();
+    const command = JSON.stringify({ operation, args });
+    const authority = yield* integration(() => signProjectDispatchAuthority(options.privateKey, {
+      keyId: options.keyId, agentId: target.agentId, nodeId, action: "replica", ownerSession: options.localNodeId,
+      projectId: args.project!, epoch: issuedAt, issuedAt, expiresAt: issuedAt + 30_000,
+      nonce: crypto.randomUUID(), artifactDigest: replicaDigest(command),
+    }));
+    return { target, command, authority };
+  });
+  return {
+    run: (...args) => presentProtocol(Effect.gen(function* () {
+      const { target, authority, command } = yield* authorize(...args);
+      const { state } = yield* postJson(target, "/v1/replicas", { authority, command },
+        args[2].action === "status" || args[2].action === "renew" ? 3000 : 30000);
+      if (!state || typeof state !== "object" || Array.isArray(state)) return yield* limitExceeded();
+      return state as Record<string, unknown>;
+    })),
+    connect: (...args) => presentProtocol(Effect.gen(function* () {
+      const { target, authority, command } = yield* authorize(...args);
+      const url = yield* evaluate(() => endpoint(target));
+      return yield* Effect.callback<Socket, IntegrationFailure>(resume => {
+        const request = httpsRequest({
+          hostname: url.hostname, port: url.port, path: "/v1/replicas", method: "GET", agent: false,
+          ca: target.caPem, rejectUnauthorized: true, timeout: 5000,
+          headers: { authorization: authority, connection: "Upgrade", upgrade: "zelavis-replica",
+            "x-zelavis-command": Buffer.from(command).toString("base64url") },
+        });
+        request.once("error", error => resume(Effect.fail(new IntegrationFailure(error))));
+        const timer = setTimeout(() => request.destroy(new Error("Replica connection timed out.")), 5000);
+        request.once("close", () => clearTimeout(timer));
+        request.once("response", response => { response.destroy(); resume(Effect.fail(limitExceeded())); });
+        request.once("upgrade", (response, socket, head) => {
+          clearTimeout(timer);
+          if (response.statusCode !== 101 || response.headers.upgrade !== "zelavis-replica") {
+            socket.destroy();
+            return resume(Effect.fail(limitExceeded()));
+          }
+          socket.setTimeout(0);
+          if (head.length) socket.unshift(head);
+          resume(Effect.succeed(socket));
+        });
+        request.end();
+        return Effect.sync(() => { request.destroy(); });
+      });
     })),
   };
 }

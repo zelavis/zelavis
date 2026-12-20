@@ -86,7 +86,7 @@ export const projectPagesScreen = Effect.fn("ui.projectPages")(function*(context
   if (section === "backend") return scoped ? yield* serverOverviewScreen(context, { base, scoped, hosted: hosted !== undefined }) : notRunning();
   if (hosted && MANAGED_SECTIONS[section]) return yield* managedScreen(context, project, section, hosted, scoped);
   if (section === "backups") return yield* projectBackupsScreen(context, project, scoped, base);
-  if (section === "fabric" || section === "runtimes" || section === "security" || section === "terminal") {
+  if (section === "fabric" || section === "isolation" || section === "security" || section === "terminal") {
     return managedByPlatformScreen(context, project, section, base);
   }
   if (!scoped) return notRunning();
@@ -138,7 +138,7 @@ const overviewScreen = Effect.fn("ui.projectOverview")(function*(context: Screen
         dataRow("Auth providers", providers.length ? providers.join(", ") : "/auth/methods", providers.length ? "ready" : "offline"))));
 });
 
-const MANAGED_BY_PLATFORM: Record<"fabric" | "runtimes" | "security" | "terminal", {
+const MANAGED_BY_PLATFORM: Record<"fabric" | "isolation" | "security" | "terminal", {
   readonly title: string;
   readonly summary: string;
   readonly detail: string;
@@ -152,11 +152,11 @@ const MANAGED_BY_PLATFORM: Record<"fabric" | "runtimes" | "security" | "terminal
     platformPath: "/server/fabric",
     projectAction: (base) => ({ label: "Open Project Shards", path: `${base}/database/shards` }),
   },
-  runtimes: {
-    title: "Deployment backends",
+  isolation: {
+    title: "Isolation",
     summary: "Managed by Platform",
-    detail: "Runtime drivers and isolation backends (native process, container, or remote node) are configured by the host Platform. Choose this Project's engine release under Settings.",
-    platformPath: "/server/runtimes",
+    detail: "The Platform records isolation at creation. Changing the server policy leaves this assignment in place.",
+    platformPath: "/server/isolation",
     projectAction: (base) => ({ label: "Open Project Settings", path: `${base}/settings` }),
   },
   security: {
@@ -178,10 +178,47 @@ const MANAGED_BY_PLATFORM: Record<"fabric" | "runtimes" | "security" | "terminal
 function managedByPlatformScreen(
   context: ScreenContext,
   project: Project,
-  section: "fabric" | "runtimes" | "security" | "terminal",
+  section: "fabric" | "isolation" | "security" | "terminal",
   base: string,
 ) {
   const spec = MANAGED_BY_PLATFORM[section];
+  if (section === "isolation") {
+    const modes: Record<string, string> = { process: "Standard process", "hardened-os": "Hardened Linux sandbox", microvm: "Firecracker microVM", container: "Docker image" };
+    const mode = modes[project.isolationMode ?? ""] ?? "Unknown";
+    const recipe = object(project.recipe);
+    const install = object(recipe.install);
+    const docker = project.isolationMode === "container";
+    const persistent = docker && install.persistent === true;
+    const manage = canAccess(context.config.access, { permissions: ["server.isolation.manage"] }) &&
+      canAccess(context.config.access, { permissions: ["project.runtime.manage"], scope: { type: "project", projectId: project.id } });
+    const maintain = (action: "snapshot" | "restore") => {
+      const restore = action === "restore";
+      if (!window.confirm(restore
+        ? `Replace ${project.name}'s data with the last local snapshot? This discards changes made since the snapshot.`
+        : `Save a local snapshot of ${project.name}? This replaces the previous snapshot.`)) return;
+      context.run(request(`${context.config.api.basePath}/runtime/isolation/storage`, "POST", {
+        projectId: project.id, action, ...(restore ? { confirm: project.id } : {}),
+      }), () => {
+        setFlash(restore ? "Local data restored." : "Local snapshot saved.");
+        context.refresh();
+      });
+    };
+    const stopped = project.runtime.status === "stopped" && !project.deletion;
+    return page(rowsCard("Project isolation", dataRow(project.name, spec.detail, badge(mode)),
+      ...(docker ? [
+        dataRow("Network", install.outbound === true ? "Dedicated bridge with outbound access." : "Private loopback only. Outbound connections are blocked."),
+        dataRow("HTTP replicas", `${project.runtime.readyReplicas ?? 0} of ${Number(install.replicas ?? 1)} ready on this host.`),
+        dataRow("Storage", persistent ? "One writer at /data. A local snapshot is lost with this host or Project." : "Temporary files are discarded on replacement."),
+      ] : []),
+      ...(persistent && manage ? [
+        dataRow("Local snapshot", stopped ? "Save the current data on this host." : "Stop the Project before saving or restoring a snapshot.",
+          stopped ? button("Save snapshot", () => maintain("snapshot")) : undefined),
+        ...(stopped ? [dataRow("Restore data", "Replace /data with the last local snapshot.",
+          button("Restore snapshot", () => maintain("restore"), { class: "danger" }))] : []),
+      ] : []),
+      ...(canAccess(context.config.access, { permissions: ["server.isolation.view"] })
+        ? [dataRow("Host policy", "View requirements for new Projects.", link("Open isolation", spec.platformPath))] : [])));
+  }
   const canOpenPlatform = canAccess(context.config.access, { permissions: ["server.manage"], scope: { type: "system" } });
   const projectLink = spec.projectAction?.(base);
   return page(

@@ -69,6 +69,204 @@ fixed intent or Project-level load, within declared limits. A runtime driver tha
 does not advertise stateless replicas stays single-replica. Replicas never imply
 more than one writer.
 
+### HTTP workers
+
+[Stateless HTTP pools](/architecture/isolation/#http-replicas) use the
+same planner for Hardened Linux modules and optional Docker images.
+The coordinator runs slot zero and owns ingress. Other slots can move
+between it and ready workers advertising the locked artifact. A fixed
+pool requires every slot. If an extra slot cannot fit, an automatic pool
+can retain its current count while Fabric reports the shortfall.
+
+1. Enable `projects.remoteDispatch` and [enroll a worker](/architecture/node-enrollment/).
+   Use a dedicated Linux worker with the matching installed release. This
+   HTTP runtime requires the default system installation on the coordinator
+   and is unavailable with App writer leases or App shard channels enabled.
+2. Install the module or load the exact image on the worker. Run a separate
+   root operation-only Agent with the root-owned `zelavis.http-project`
+   and/or `zelavis.docker-project` manifests, group-restricted socket and
+   delegation configured as for the local host Agent. Set its
+   `--platform-authority` to the worker's
+   `<data-dir>/replica-authority/platform-authority.json`. The unprivileged
+   worker creates that key pair on startup. Keep its private key local.
+3. Add the following field to the existing remote Project Agent JSON and
+   restart that Agent. Use the directory containing the operation Agent's
+   socket and up to 16 bare SHA-256 digests. Omit the field to opt out.
+
+```json
+{
+  "httpReplicas": {
+    "endpoint": "/run/zelavis-replica-agent/agent",
+    "artifacts": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+  }
+}
+```
+
+The Platform sends signed, single-use commands and opens authenticated TLS
+streams through that worker's Project Agent. The worker resolves ingress
+from its own operation result. No Project filesystem or Docker socket is
+transferred. A worker grant expires after 60 seconds without renewal.
+The running Agent checks for expired slots every five seconds and retries
+cleanup after restart. A stopped Agent cannot reap a running process.
+After a node leaves the ready set, Fabric can replace its slots on
+remaining eligible capacity.
+
+### HTTP coordinator failover
+
+A normal installation has one coordinator. Adding a worker adds capacity.
+An embedded Node deployment can prepare a second coordinator and choose
+one of two ways to keep the site's HTTPS address stable during takeover.
+
+| Placement authority | Entry points | Failure behavior |
+|---|---|---|
+| Dedicated SQLite witness | One HTTPS listener on a third host | A coordinator can fail. Losing the witness interrupts service until its disk and listener return. |
+| Three-member etcd cluster | Three HTTPS listeners behind health-checked routing | Any one host can fail. Two voters must agree to issue a claim or return a response. |
+
+Both layouts support interchangeable stateless HTTP modules or private
+Docker images. Each coordinator must be able to run the entire minimum
+pool. Both must prepare the same locked recipe and artifact. Persistent
+volumes, outbound Docker bridges, bundled App writers, singleton tasks and
+owned Projects are excluded. Dedicated private identities are required.
+
+| Participant | Responsibility |
+|---|---|
+| Witness | Persist the deployment and its ownership epochs. Forward verified public requests to the current owner. |
+| Active coordinator | Hold the lease, run slot zero, assign additional slots through Fabric and renew worker grants. |
+| Standby | Keep the local recipe ready and reconcile against the same authority. Take over after fencing and lease expiry. |
+
+The SQLite layout uses a 60-second lease and renews it every 20 seconds.
+When a coordinator vanishes, requests may receive HTTP 503 until the lease
+expires, reconciliation grants the next epoch and the replacement pool
+becomes ready. A worker can also fail independently. Fabric then replaces
+its slots on eligible capacity. Existing connections may break. The
+witness never replays requests on a second coordinator.
+
+The witness pins each coordinator's certificate and connects only to its
+configured private HTTPS origin. It checks the current placement before
+forwarding and checks the epoch again before returning the buffered response. The coordinator's
+pool validates new connections and periodically rechecks open streams.
+Routing revocation stops traffic through this ingress. It cannot prove a
+process has stopped or undo side effects. Keep every other path to the
+coordinators private. Database writers require their own fencing protocol.
+
+#### Configure a single witness
+
+Use `createHttpPoolWitness`, `createHttpPoolPeer` and
+`createHttpProjectRuntime` from `zelavis/adapters/node`. The following
+sequence describes one immutable deployment. The three-guest harness in `distribution/scripts/qualify-http-failover.mjs`
+exercises this setup.
+
+1. Prepare a dedicated, persistent local directory on the witness. Provide
+   a separate `{ key, cert }` PEM identity per host with the private DNS SAN
+   `zelavis-pool.internal`. Pin the exact peer certificates, using an
+   isolated network for control and private ingress. Keep the public site's
+   TLS certificate separate.
+2. On the witness, await `createHttpPoolWitness` with `directory`, `identity`,
+   `projectId`, `artifact` (the bare SHA-256), `domainBindings` from the
+   Platform and `peers` keyed by Fabric Node ID. Each entry supplies its
+   private `origin` and pinned `cert`. Set `initialize: true` for first
+   enrollment only. Normal startup refuses missing or mismatched state.
+   One process holds the directory's ownership lock. A second opener fails.
+3. Listen on `witness.control` privately. Route the site's public HTTPS
+   requests to `witness.forward(request)`, building the Request from the
+   actual TLS connection and Host. Only a verified Project binding is served.
+   Preserve the Platform root path and protected cookie names. The existing
+   public site forwarder strips Platform authority and reserves control paths.
+4. On each coordinator, create a peer with its `identity`, `projectId`,
+   `nodeId`, local `store` and the witness's pinned `{ origin, cert }`.
+   Connect `localPoolUrl` to the HTTP runtime's method and `observeTraffic`
+   to the manager's `observeProjectTraffic`. Listen on `peer.ingress` at the
+   private address configured on the witness. Use `peer.authority` for
+   both the runtime's `placementAuthority` and the Project manager's
+   `authoritativePlacement`. Use the same Node ID in Fabric and the runtime.
+5. Prepare a stopped Project through normal admission on each host. Await
+   `peer.follow()` and `manager.reconcile()` on the initial owner, then on
+   the standby. The first accepted recipe binds the deployment. A different
+   lock cannot join. The local managers retain separate runtime snapshots.
+   Keep the reconciliation loops running. A local stop may transfer ownership.
+6. For deployment-wide maintenance, await `witness.setEnabled(false)`
+   before stopping both managers. This revokes ingress and persists the
+   disabled state. Re-enable with `witness.setEnabled(true)`. Shut down the
+   public listener before awaiting `witness.close()`.
+
+After a coordinator power loss, bring it back as a standby. Keep the new
+owner in place while you prepare the returning peer. Docker may retain
+exited containers across a reboot. The three-guest example rebuilds a
+fresh local store for a fixed two-slot pool and calls `runtime.stop(id)`
+on the local isolation runtime before joining. Its signed operations
+retire only those local slots. A deployment with a persistent assignment
+journal must preserve that journal for recovery. Keep the operation Agent
+running until the manager and runtime have finished shutting down.
+
+The SQLite witness is a single point of availability. Its failure stops
+public service and new grants until it returns. Keep its database on
+persistent local storage. Never duplicate a live witness or reset it to an
+older epoch. Protect and back up the deployment directory separately.
+A witness restart with its intact database preserves the placement epoch.
+This is a dedicated HTTP authority. It does not replicate the Platform
+System Store, move a data writer, provide WebSocket failover or automate DNS.
+
+#### Configure replicated authority and redundant ingress
+
+Use three independent Linux hosts on a low-latency network. Run one
+etcd voter and one Zelavis HTTPS ingress on each. Two hosts also run
+coordinators. A coordinator can host worker slots for its peer. Allow
+enough capacity to run the replacement pool alongside unexpired worker
+grants. A grant can live for 60 seconds after its issuer fails.
+
+1. Provision a dedicated persistent three-voter etcd cluster. Enable mutual
+   TLS on peer and client connections and the v3 JSON gateway. Use a
+   dedicated client trust root, keep the gateway private and restrict access
+   to trusted ingress processes. Provision each gateway certificate with
+   the DNS SAN `zelavis-etcd.internal`. Supply the decimal cluster ID as a
+   string from a trusted enrollment record. Keep the cluster identity and
+   quorum intact during recovery. Never replace a live cluster with a copy
+   of its data or bootstrap from an older ownership epoch.
+2. On each host call `createReplicatedHttpPoolWitness` from
+   `zelavis/adapters/node` with the single-witness options above, omitting
+   `directory`. Supply `etcd: { origin, clusterId, ca, cert, key }` for that
+   host's HTTPS gateway and `ingressCertificates` with all three dedicated
+   private ingress certificates. The origin has no trailing slash. Each
+   witness uses its own private `identity`. Keep coordinator credentials
+   distinct. Use `initialize: true` only for first enrollment on one host.
+   Startup checks cluster identity and membership, peer origins and pins,
+   deployment identity and artifact. Use the same verified site bindings
+   and protected cookies on every ingress.
+3. Follow steps 3–6 above. On each coordinator pass its local witness as
+   `witness` and the same three `ingressCertificates` to
+   `createHttpPoolPeer`. Use a dedicated manager per deployment. Set
+   the same `leaseMs` on all replicated witnesses and peers before
+   enrollment. The default is 3000 ms. Choose 2000 ms on a qualified
+   low-latency cluster or 5000 or 10000 ms for more scheduling margin.
+   The deployment lock includes this value. Mismatched peers cannot join.
+4. Serve the same hostname and valid public TLS credentials at all three
+   ingresses. Route the hostname through redundant load balancers or an
+   equivalent health-checked network service. Probe each listener over
+   HTTPS. Have its private readiness check return success only when
+   `await witness.current()` yields an active owner. A failed quorum read
+   must make the listener unhealthy. A TCP check alone misses a live
+   listener whose local voter has failed. Keep the private control
+   endpoint off the public network. Zelavis does not allocate a public IP
+   or configure external DNS or load balancers.
+
+The replicated layout keeps the highest ownership epoch in a permanent
+record and a separate live marker on an etcd lease. The manager requests
+renewal every third of the lease duration. The standby checks every 350 ms.
+The two-second setting leaves little room for CPU or disk stalls. A busy
+machine that misses renewal can lose ownership while it is still running.
+Each change compares both revisions in one transaction. If the marker
+expires, a delayed renewal cannot recreate it. The next coordinator must
+acquire a higher epoch. Every ingress performs a linearizable read
+before forwarding and again before returning the buffered response.
+A failed read, missing marker or changed epoch blocks the response.
+These reads add latency and load to etcd. Size and test the cluster
+under the traffic and disk latency of the intended deployment.
+
+Recovery includes detection, consensus, startup and readiness checks.
+A leader election can extend the wait. Existing connections can break.
+This mode covers stateless site requests only. Platform data, database
+writers and singleton jobs retain their existing placement and lease rules.
+
 ## What is not operational
 
 - **A replicated System Store.** Shard grants still depend on the Platform. Lease-guarded Projects also require a separate
@@ -153,5 +351,5 @@ only records what is allowed; it places nothing by itself.
 ## Related
 
 - [Project Model](/architecture/project-model/) and [Platform OS and Project Recipes](/architecture/platform-project-recipes/)
-- [Execution Backends and Traffic](/architecture/execution-backends/) for how workloads run and how traffic reaches them
+- [Project Isolation and Traffic](/architecture/isolation/) for how workloads run and how traffic reaches them
 - [Zelavis Edge](/architecture/edge/) for ingress

@@ -1,6 +1,6 @@
 <!-- plan-writer supplement
-verified-at: dd30bb6489
-verified-on: 2026-12-09
+verified-at: ed75d3eac3
+verified-on: 2026-12-12
 sources:
   - AGENTS.md
   - .agents/skills/zelavis-plan/SKILL.md
@@ -83,10 +83,10 @@ Workspaces: `packages/**`, `zelavis-services/**`, `examples/*` and `website`
 
 ## 4. Rules every decision is held to
 
-- **No runtime compatibility shims**: no aliases, fallbacks or legacy branches. Data in a
-  published Project database layout migrates only through the explicit Project upgrade (a
-  `CURRENT_FORMAT` bump ships the packaged migrator); development Projects from unreleased layouts
-  are recreated (`AGENTS.md § Code Change Expectations`, `§ Database Architecture Rules`).
+- **No runtime compatibility shims.** For a published API or format break, plan the packaged
+  automatic upgrader and release tests for the current major and ten preceding published majors
+  under the [upgrade policy](../../AGENTS.md#upgrade-policy). Include the separate ten-layout
+  minimum for Project data. Preserve Project locks until explicit Project upgrade.
 - **No workarounds** around `check:tigerstyle`, `check:effect-usage`, repo rules or the parity
   test. Migrate touched legacy code and add its file to `migratedFiles` (`AGENTS.md § Effect Version`).
 - **Authority comes first**: principal, permission or grant, scope (system, Project, service,
@@ -97,7 +97,7 @@ Workspaces: `packages/**`, `zelavis-services/**`, `examples/*` and `website`
   - System Store vs Project database;
   - control plane vs data plane;
   - runtime-neutral core (no `node:` imports) vs `adapters`;
-  - Fabric is the one placement authority;
+  - Fabric is the one placement authority. Project defaults apply at creation. Qualify changes to Linux sandboxing on systemd and guest changes on KVM;
   - the dashboard is a client.
 - **JS, HTTP and CLI parity**: one domain operation exposed through the SDK, `/zelavis/api/v1/`
   and the CLI together. Plugin APIs use `plugins.<namespace>`

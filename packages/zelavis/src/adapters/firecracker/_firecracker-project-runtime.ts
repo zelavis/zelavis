@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { evaluate, integration, present, type TaggedFailure } from "../../core/runtime/effect-boundary.js";
-import type { ZelavisMicroVmQualification } from "../../backends/native/index.js";
-import type { FirecrackerMigrationHost } from "../../backends/firecracker/migration-policy.js";
+import type { ZelavisMicroVmQualification } from "../../isolation/native/index.js";
+import type { FirecrackerMigrationHost } from "../../isolation/firecracker/migration-policy.js";
 import type { ZelavisProjectDriverCapabilities } from "../../core/workload/index.js";
 import { ZelavisProjectRuntimeError, type ZelavisProjectDescriptor, type ZelavisProjectLogEntry, type ZelavisProjectRecipeLock, type ZelavisProjectRuntimeSnapshot } from "../../project.js";
 import { ZELAVIS_VERSION } from "../../version.js";
@@ -51,9 +51,9 @@ export function createFirecrackerProjectRuntime(options: {
   });
   const qualificationPermit = Semaphore.makeUnsafe(1);
   let qualification: { release: string; expiresAt: number; ready: boolean; appVersion?: string; error?: string } | undefined;
-  const qualify = Effect.fn("Firecracker.qualify")(function* (release: string) {
+  const qualify = Effect.fn("Firecracker.qualify")(function* (release: string, refresh = false) {
     const cached = qualification;
-    if (cached && cached.release === release && Date.now() < cached.expiresAt) return cached;
+    if (!refresh && cached && cached.release === release && Date.now() < cached.expiresAt) return cached;
     const result = yield* probe(release).pipe(Effect.orElseSucceed(() => ({ ready: false, error: "Firecracker host qualification is unavailable." })));
     const checked: NonNullable<typeof qualification> = { ...result, release, expiresAt: Date.now() + 30_000 };
     qualification = checked;
@@ -137,6 +137,12 @@ export function createFirecrackerProjectRuntime(options: {
       }
       return { engineVersion: ZELAVIS_VERSION, recipe: project.recipe };
     }),
+    preflight: Effect.fn("Firecracker.preflight")(function* (project) {
+      const release = yield* assertProject(project);
+      const profile = yield* probe(release);
+      if (!profile.ready || profile.appVersion !== project.recipe.version) return yield* Effect.fail(new ZelavisProjectRuntimeError("The locked Firecracker guest profile is unavailable."));
+      yield* command(project.storageReady ? "verify" : "check", project.id, release);
+    }),
     prepare: Effect.fn("Firecracker.prepare")(function* (project) {
       const release = yield* assertProject(project);
       const available = yield* qualify(release);
@@ -155,7 +161,7 @@ export function createFirecrackerProjectRuntime(options: {
       if (!available.ready) return yield* Effect.fail(new ZelavisProjectRuntimeError(available.error ?? "Firecracker is unavailable."));
       if (available.appVersion !== project.recipe.version) return yield* Effect.fail(new ZelavisProjectRuntimeError("The Firecracker profile does not contain the Project's locked App recipe."));
       return yield* Effect.gen(function* () {
-        yield* command("start", project.id, release);
+        yield* command(project.storageReady ? "resume" : "start", project.id, release);
         yield* waitForGuest(project.id, release, project.recipe.version);
         return yield* configureGuest(project, release);
       }).pipe(Effect.onExit((exit) => Exit.isSuccess(exit) ? Effect.void : stop(project.id).pipe(
@@ -186,7 +192,7 @@ export function createFirecrackerProjectRuntime(options: {
   });
   const qualificationApi: ZelavisMicroVmQualification = {
     supports: (recipe) => supports(recipe) && recipe.version === options.bundledAppVersion,
-    probe: () => present(qualify(ZELAVIS_VERSION).pipe(Effect.map((result) =>
+    probe: () => present(qualify(ZELAVIS_VERSION, true).pipe(Effect.map((result) =>
       result.ready && (!options.bundledAppVersion || result.appVersion !== options.bundledAppVersion)
         ? { ready: false, error: "The Firecracker profile does not contain the Platform's bundled App version." }
         : result))),
@@ -195,7 +201,7 @@ export function createFirecrackerProjectRuntime(options: {
   const migration: FirecrackerMigrationHost | undefined = options.execute && projectsDirectory ? {
     candidate: (project) => present(Effect.gen(function* () {
       const release = project.engineVersion;
-      if (project.runtimeKind !== "native" || (project.isolationMode ?? "process") !== "process" || !isExactVersion(release) || !supports(project.recipe)) {
+      if (project.runtimeKind !== "native" || project.isolationMode !== "process" || !isExactVersion(release) || !supports(project.recipe)) {
         return yield* Effect.fail(new ZelavisProjectRuntimeError("Firecracker migration requires a process-mode bundled App with an exact engine lock."));
       }
       const profile = yield* qualify(release);

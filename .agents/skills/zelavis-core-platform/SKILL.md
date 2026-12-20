@@ -8,7 +8,7 @@ description: Use when changing the unified Zelavis package, its core runtime/Fab
 Use this skill for changes in:
 
 - `packages/zelavis/src/core`, `src/app`, `src/db`, `src/auth`, `src/platform`,
-  `src/backends`, `src/adapters` and `src/sdk`
+  `src/isolation`, `src/adapters` and `src/sdk`
 - `packages/zelavis/services/*` (the first-party product services)
 - `zelavis-services/*` when an officially maintained optional service consumes the
   unified package's public contracts
@@ -19,6 +19,11 @@ there, and how to check the work. Where the two seem to differ, `AGENTS.md` wins
 this skill is the one to fix.
 
 ## Read first, by area
+
+For any API or format change, apply the [upgrade policy](../../../AGENTS.md#upgrade-policy).
+Keep the runtime current-only. Ship automatic upgrades for published breaking changes across
+the current major and ten preceding published majors, plus the separate Project layout minimum.
+Test the packaged upgrade against published inputs before release.
 
 | You are changing | Read in `AGENTS.md` | And |
 |---|---|---|
@@ -34,7 +39,7 @@ this skill is the one to fix.
 | Cloud capacity, providers | Cloud Capacity And Alchemy | [Alchemy architecture brief](../../references/alchemy-architecture-brief.md) |
 | Installer, uninstall, worker role, distribution | Distribution Trust Model; Repo Structure | `distribution/README.md` |
 | The Assistant | Endpoint-Backed Capability Rule (Assistant rules) | `src/assistant*.ts` |
-| Host and runtime bindings | Runtime Independence Rule; Platform And App Service Boundary (adapters and backends) | |
+| Host and runtime bindings | Runtime Independence Rule; Platform And App Service Boundary (adapters and isolation) | |
 
 ## Where a change belongs
 
@@ -44,8 +49,25 @@ this skill is the one to fix.
 2. **Platform** (`src/platform`): trusted control-plane and product behavior.
 3. **App stack** (`src/app`, `src/db`, `src/auth`): reuses the core implementation; never an
    App-private dispatcher or server contract.
-4. **Backends** (`src/backends/<id>`): backend policy, capability and intent, with no `node:`
-   imports. **Adapters** (`src/adapters`): every host filesystem, process, socket, native,
+4. **Zelavis Isolation** (`src/isolation`) owns admission and locked mode dispatch.
+   Prefer qualified Firecracker, then Hardened Linux, then trusted process. Enforce
+   the server minimum and required recipe controls. Docker images are opt-in
+   through the signed local Agent operation. Keep outbound access opt-in and
+   snapshots limited to stopped single writers. Explicitly interchangeable
+   HTTP modules and OCI replicas share one Fabric plan and a budget divided by the
+   maximum count. Reserve slot zero on the coordinator, authorize workers by locked
+   digest, sign every command and stream, and retire expired worker grants. Use Project
+   connection pressure and optional request rates within the Fabric count bound
+   and operator budget. Coordinator takeover needs a shared authority and confirmed
+   fencing. Use one SQLite witness or three pinned ingresses sharing a
+   three-voter etcd cluster. Persist epochs independently of the short
+   replicated HTTP lease (3 seconds by default). Compare the deployment and live marker together.
+   Require a majority before forwarding and again before returning the buffered
+   response. Qualify loss of a voter, ingress and coordinator on the three
+   disposable guests. This route fence never authorizes writer promotion. Keep all data writers single.
+   Check the effective empty systemd root and run the Linux qualification harness
+   after changing hardened operations. Fabric alone owns scheduling.
+   Keep isolation free of `node:` imports. **Adapters** (`src/adapters`): every host filesystem, process, socket, native,
    command and virtualization effect. Group private bindings by responsibility. The
    Node HTTP transport belongs in `adapters/network/`. Preserve public entry points
    and root adapter paths used across installed releases.
@@ -108,8 +130,8 @@ Each of these cost a real bug or a long detour.
 Keep these green, and read them before changing what they guard:
 
 - `test/capability-parity.test.mjs`: every route has an SDK method and a CLI command.
-- `test/backends-host-boundary.test.mjs`: `zelavis/backends` imports no `node:` module (host
-  probes come from `src/adapters/runtime/_node-backend-host.ts`).
+- `test/isolation-host-boundary.test.mjs`: `zelavis/isolation` imports no `node:` module (host
+  probes come from `src/adapters/runtime/_node-isolation-host.ts`).
 - `test/provider-adapter-boundary.test.mjs`: Alchemy is imported only from the capacity adapter.
 - `test/project-host-footprint.test.mjs`: a persistent Project host loads only supervision and
   handover.

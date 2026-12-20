@@ -104,9 +104,9 @@
       "types": "./dist/core/capabilities/index.d.ts",
       "import": "./dist/core/capabilities/index.js"
     },
-    "./backends": {
-      "types": "./dist/backends/index.d.ts",
-      "import": "./dist/backends/index.js"
+    "./isolation": {
+      "types": "./dist/isolation/index.d.ts",
+      "import": "./dist/isolation/index.js"
     },
     "./agent": {
       "types": "./dist/agent/index.d.ts",
@@ -195,6 +195,7 @@
     "bench:cold": "node scripts/bench-cold.mjs",
     "bench:commits": "node scripts/bench-commits.mjs",
     "bench:engines": "node scripts/bench-engines.mjs",
+    "bench:fields": "node scripts/bench-fields.mjs",
     "bench:ordered": "node scripts/bench-ordered.mjs",
     "bench:related": "node scripts/bench-related.mjs",
     "bench:scatter": "node scripts/bench-scatter.mjs",

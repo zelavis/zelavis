@@ -36,11 +36,17 @@ Threads belong to the principal that made them; a change the Assistant proposes 
 | Read the reply as it is written | `POST threads/:threadId/messages/stream` (`text/event-stream`: `text`, `tool`, `done`, `error`) | `streamMessage(id, content)`, an async iterable of `{ event, data }` | `stream ID TEXT` |
 | Decide an approval | `POST threads/:threadId/approvals/:approvalId` with `{ decision, confirm? }` | `decide(id, approvalId, { decision, confirm? })` | `decide ID APPROVAL --decision approve\|deny [--confirm ID]` |
 
-## Deployment backends and the Agent
+## Project isolation and the Agent
+
+`server.isolation.view` reads the policy. `server.isolation.manage` refreshes
+host probes and edits the policy for new Projects. Send one or both fields
+in `{ "minimum": "auto", "docker": false }` to update the policy.
+See [Project isolation](/architecture/isolation/) for qualification requirements.
 
 | What | HTTP (`runtime/…`) | SDK | CLI |
 |---|---|---|---|
-| Where Projects may run | `GET deployment-backends`, `POST deployment-backends/detect`, `POST deployment-backends/:id/enable\|disable\|default` | `client.deploymentBackends.list\|detect\|enable\|disable\|setDefault` | `zelavis backends list\|detect\|enable\|disable\|default [ID]` |
+| Policy and availability | `GET isolation`, `POST isolation/detect` | `client.isolation.list()`, `client.isolation.detect()` | `zelavis isolation list\|detect` |
+| Minimum and Docker | `POST isolation/policy` | `client.isolation.setPolicy(patch)` | `zelavis isolation minimum auto\|hardened-os\|microvm`, `zelavis isolation docker on\|off` |
 | What the Agent reports | `GET agent`, `GET agent/operations[/:operationId]` | `client.agent.status\|operations\|operation` | `zelavis agent status\|operations\|operation [ID]` |
 
 With none of those words, `zelavis agent` runs the Agent itself.

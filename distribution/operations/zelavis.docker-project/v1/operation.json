@@ -1,0 +1,19 @@
+{
+  "id": "zelavis.docker-project",
+  "version": "v1",
+  "interpreter": "/bin/sh",
+  "authorization": { "scope": "system", "permission": "server.isolation.manage" },
+  "arguments": {
+    "action": { "required": true, "pattern": "^(probe|verify|check|start|status|stop|destroy|snapshot|restore)$", "maxLength": 8 },
+    "cpu": { "required": true, "pattern": "^[1-9][0-9]{0,3}$", "maxLength": 4 },
+    "image": { "required": true, "pattern": "^(none|[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64})$", "maxLength": 512 },
+    "memory": { "required": true, "pattern": "^[1-9][0-9]{0,2}$", "maxLength": 3 },
+    "network": { "required": true, "pattern": "^(none|bridge)$", "maxLength": 6 },
+    "pids": { "required": true, "pattern": "^[1-9][0-9]?$", "maxLength": 2 },
+    "port": { "required": true, "pattern": "^[1-9][0-9]{3,4}$", "maxLength": 5 },
+    "project": { "required": true, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 256 },
+    "slot": { "required": true, "pattern": "^(0|[1-9][0-9]{0,2})$", "maxLength": 3 },
+    "storage": { "required": true, "pattern": "^(none|create|resume)$", "maxLength": 6 }
+  },
+  "result": { "format": "json", "maxBytes": 1024 }
+}

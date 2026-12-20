@@ -9,12 +9,17 @@ import { spawnSync } from "node:child_process";
  * catch a process that dies. The child absorbs that, and its exit status is
  * the answer.
  *
- * Answers for the three states that matter and cannot otherwise be told apart:
- * not installed, installed but unusable, and working.
+ * RocksDB is optional for consumers, but required in the development workspace.
+ * A missing or broken binding must fail qualification before tests can skip it.
  */
-export const engineAvailable = (specifier) =>
-  spawnSync(
+export const engineAvailable = (specifier) => {
+  const probe = spawnSync(
     process.execPath,
     ["-e", `import(${JSON.stringify(specifier)}).then(() => process.exit(0), () => process.exit(1))`],
     { cwd: new URL("../", import.meta.url), stdio: "ignore", timeout: 30_000 },
-  ).status === 0;
+  );
+  if (specifier === "@harperfast/rocksdb-js" && probe.status !== 0) {
+    throw new Error(`The database tests require ${specifier}. Import failed with ${probe.error?.message ?? probe.signal ?? probe.status}.`);
+  }
+  return probe.status === 0;
+};

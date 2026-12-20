@@ -201,9 +201,8 @@ recipe driver: `parseRecipeManifest`, `defineRecipe`, `RecipeHost`, and
 `parseProcessPlan`. It validates contract 1 metadata, independent software
 versions, digest-pinned OCI declarations and supervised process plans.
 `selectRecipeMethod` selects an available named method at creation and refuses
-an unavailable explicit choice. Driver integration, persisting that choice in
-Project locks, and OCI execution remain planned; existing Projects still use
-`zelavis/adapters/project-runtime`.
+an unavailable explicit choice. Projects lock the method and software version.
+An OCI method also locks its image digest and HTTP port.
 WordPress remains a managed app with hosting-style controls; it does not mount
 Zelavis App database/auth/content services. Maintainers can refresh the recipe
 pin from the official WordPress version API with:
@@ -212,44 +211,36 @@ pin from the official WordPress version API with:
 pnpm --filter @zelavis/wordpress update:wordpress
 ```
 
-The recipe is intentionally independent of its native execution strategy so a
-future OCI driver can run the same Project kind without changing the creation
-API or dashboard model.
+### Zelavis Isolation
 
-Project records nevertheless own an explicit runtime assignment. Current App
-recipes and the local driver advertise only `native`; server policy selects the
-assignment for a new Project, and a request-level `docker` override is rejected
-before Zelavis claims the Project ID. A future Docker capability can therefore
-be enabled without changing existing Projects or silently migrating them.
+Open **Server → Isolation**, run `zelavis isolation list` or read
+`GET /zelavis/api/v1/runtime/isolation`. New bundled Apps prefer a qualified
+Firecracker guest, then Hardened Linux, then a trusted process. The minimum
+can exclude processes or require a guest. Each Project keeps its assigned
+mode until an explicit, verified migration. Isolated storage cannot be cloned
+or upgraded in place through a process driver.
 
-Deployment backend policy is server-owned. Administrators can inspect it under
-`/zelavis/server/runtimes` or through
-`GET /zelavis/api/v1/runtime/deployment-backends`. The Node adapter currently
-reports Zelavis Native plus a read-only Docker probe. Native is the enabled
-default; Docker cannot be enabled until a Docker Project driver and privileged
-Agent path exist. Ordinary Project creation does not accept a backend override.
+Docker defaults off. With a qualified local Agent, `zelavis isolation docker on`
+admits stateless HTTP recipes with a locally available digest-pinned OCI image.
+The Agent runs one read-only, resource-limited container on a dedicated bridge.
+Its port is published on loopback. Outbound traffic is unrestricted.
+Fabric controls placement. See [Project isolation](https://zelavis.com/architecture/isolation/).
 
 A Project recipe may declare isolation intent under
 `zelavis.project.isolation`: a minimum `boundary` (`process`, `os-container`,
 or `microvm`), `filesystem`, `process` and `network` requirements, and
 `resources` ceilings (`cpuMillicores`, `memoryMiB`, `pids`, `diskMiB`, each
-`{ limit, enforcement }`), each `required` or `advisory`. Backends advertise
+`{ limit, enforcement }`), each `required` or `advisory`. Drivers advertise
 per-resource `resourceControls`. The intent is validated when the
 package loads (unknown keys are refused) and locked with the exact recipe
-version. Only a backend capability reported as `available` satisfies a
+version. Only a driver capability reported as `available` satisfies a
 dimension; `planned` does not. A `required` shortfall refuses creation before
 the Project ID is claimed (HTTP 409, `ZelavisProjectIsolationError`) and
-refuses start and restart; Zelavis never falls back to weaker isolation. When
-the default backend falls short of a required item, creation selects the first
-other backend in the administrator's enabled order that is healthy, executable
-and satisfies it; existing Projects are never moved. Advisory shortfalls are
-reported in the Project record's
-`isolation` assessment. The assessment compares advertised capability, not
-enforcement proof; no shipped backend currently advertises hardened isolation,
-so required intent is refused everywhere today. The refusal body carries
-`code: "project.isolation.unsatisfied"` and the `isolation` assessment.
+refuses start and restart. Advisory shortfalls appear in the Project's
+`isolation` assessment. Required shortfalls return the same assessment with
+`code: "project.isolation.unsatisfied"`.
 
-Native Zelavis Apps upgrade their complete engine through the same live handover
+Process-mode Zelavis Apps upgrade their complete engine through the same live handover
 as the Platform. Managed app recipe updates refresh the Zelavis integration while
 the app keeps serving and owns its software updates. They stage and commit the
 verified recipe without provisioning, rewriting runtime configuration, or
@@ -281,19 +272,9 @@ context propagation, loads stay serialized with no deadline. Service setup
 hooks each have a 60-second deadline (`setupTimeoutMs`); a timeout fails
 composition naming the service and refuses its later `addEndpointGroup` calls.
 
-The current native driver is still intended for trusted applications on local
-or small self-hosted installations. Its capability report does not claim
-hardened filesystem, process, network, or resource isolation. The planned
-production-native backend adds per-Project Unix identities, Linux namespace/
-filesystem views, cgroup v2 limits, systemd supervision, and policy confinement
-behind a separately supervised Agent.
-
-Deployment backends are centralized under `zelavis/backends`, with built-in
-`native` and `docker` adapters and a shared registry/policy contract. That
-subpath is runtime-neutral: detection reads through injected
-`ZelavisBackendHostProbes`, which the Node adapter supplies. Lifecycle calls
-that carry only a Project ID route by the stored backend assignment and refuse
-a missing or malformed one instead of assuming native. The
+The runtime-neutral `zelavis/isolation` subpath uses injected
+`ZelavisIsolationHostProbes`. Lifecycle calls dispatch by the stored mode
+and refuse a missing or malformed assignment. The
 `zelavis/agent` surface provides stable Agent identity, operation-bound signed
 authority, and a durable lease-based operation journal. Agent records can be
 read through `/zelavis/api/v1/runtime/agent`. There is no general
@@ -931,6 +912,18 @@ overlay remain within that operation; transactions remain shard-local.
 | LMDB | Checks and writes inside an abortable child transaction; local independent connections and process takeover are tested. Queued ordinary transaction callbacks alone do not guarantee rollback on callback failure. |
 | RocksDB bindings | Native exclusive process/file ownership plus a scoped permit around checks and batches. The evaluated binding shares permits across local handles for the same resolved directory. Concurrent process owners, shared filesystems, and remote takeover are unsupported. |
 
+SQLite is the default. RocksDB remains an optional runtime peer. Workspace tests
+require both engines, including ordered scans over long keys and backup drills
+on a second host. A RocksDB scan can visit extra entries when long keys share
+the first 4 KiB. For large text you never filter or order by, declare the
+collection's indexed columns explicitly to avoid storing that text in keys.
+
+After building, run `pnpm --filter zelavis bench:fields` to measure selective
+reads, full reads, batched writes and encoded sizes on SQLite and RocksDB.
+The benchmark compares the current JSON payload with a field offset table
+and a layout that puts one large field last. Both alternatives live only in
+the benchmark. They speed up skipping a large field at a cost on small records.
+
 Tenant document queries use bounded local memory and share encrypted results
 through Fabric Agents by default in clusters. After a local miss, Zelavis learns
 which query shapes cost less to read directly and temporarily skips shared
@@ -965,8 +958,9 @@ them with 2,048 direct reads before and 2,048 after the trial. The benchmark
 removes the delay on the active connection and verifies that sharing resumes.
 
 Generations are eight bytes and remain safe integers; activation refuses
-exhaustion at `Number.MAX_SAFE_INTEGER` or malformed state. A store written by
-another layout is refused, never upgraded: recreate it. Recovery must retain the
+exhaustion at `Number.MAX_SAFE_INTEGER` or malformed state. The engine refuses
+other layouts. Use the explicit Project upgrade to migrate published layouts
+or recreate development stores from unreleased layouts. Recovery must retain the
 current generation/session metadata; restoring an old authority snapshot is not
 a supported takeover procedure.
 

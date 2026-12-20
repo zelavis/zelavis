@@ -1,12 +1,12 @@
 import { Effect } from "effect";
-import { present } from "../../core/runtime/effect-boundary.js";
+import { IntegrationFailure, present } from "../../core/runtime/effect-boundary.js";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 
 /** Native ingress transport preserves the visitor Host when dialing a private target. */
-export function fetchNodeSite(url: URL, init: RequestInit, tls?: { servername: string; rejectUnauthorized?: boolean }): Promise<Response> {
-  return present(Effect.callback<Response, Error>((resume) => {
+export function fetchNodeSite(url: URL, init: RequestInit, tls?: { servername: string; rejectUnauthorized?: boolean; ca?: string; cert?: string; key?: string; checkServerIdentity?: typeof import("node:tls").checkServerIdentity }): Promise<Response> {
+  return present(Effect.callback<Response, IntegrationFailure>((resume) => {
     const headers: Record<string, string> = {};
     new Headers(init.headers).forEach((value, name) => { headers[name] = value; });
     const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
@@ -25,7 +25,14 @@ export function fetchNodeSite(url: URL, init: RequestInit, tls?: { servername: s
         status, headers: responseHeaders,
       })));
     });
-    request.once("error", (error) => resume(Effect.fail(error)));
+    if (tls?.cert) {
+      // The public response deadline also covers the application. Do not spend
+      // it on TCP retries to a former coordinator that disappeared silently.
+      const timer = setTimeout(() => request.destroy(new Error("HTTP pool peer unavailable.")), 3000);
+      request.once("close", () => clearTimeout(timer));
+      request.once("socket", socket => socket.once("secureConnect", () => clearTimeout(timer)));
+    }
+    request.once("error", (error) => resume(Effect.fail(new IntegrationFailure(error))));
     request.end(init.body);
   }));
 }

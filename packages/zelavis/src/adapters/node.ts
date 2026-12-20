@@ -43,7 +43,7 @@ import { provisionableRequirements } from "../project-host-packages.js";
 import { composeCloudCapacity } from "../platform/cloud-engine.js";
 import type { CloudCapacityController } from "../platform/cloud-capacity.js";
 import { loadRemoteNodeSources } from "../platform/remote-node-sources.js";
-import { createHttpsProjectDispatcher, probeProjectAgent } from "./agent/_project-dispatch-https.js";
+import { createReplicaTransport, createHttpsProjectDispatcher, probeProjectAgent } from "./agent/_project-dispatch-https.js";
 import type { ZelavisProjectDispatcher } from "../project.js";
 import type { FabricNode } from "../core/fabric/index.js";
 import { createLocalAgentProcessRunner } from "./agent/_agent-process-runner.js";
@@ -55,6 +55,9 @@ export {
   createProjectDispatchHttpsServer,
   type ProjectDispatchHttpsServer,
 } from "./agent/_project-dispatch-https.js";
+export { createReplicatedHttpPoolWitness, createHttpPoolWitness, createHttpPoolPeer } from "./network/_http-pool-witness.js";
+export { createHttpProjectRuntime } from "./projects/_http-project-runtime.js";
+export { createReplicaTransport } from "./agent/_project-dispatch-https.js";
 export { createRemoteProjectAgent } from "./agent/_remote-project-agent.js";
 import { createLocalSqliteSystemStore } from "./storage/_sqlite-system-store.js";
 import {
@@ -74,11 +77,13 @@ import {
 } from "./services/local-services.js";
 import type { LocalRuntimeServiceOptions } from "./services/local-service-options.js";
 import { createLocalRuntimeServicePackageInstaller } from "./services/package-installer.js";
-import { createBuiltinDeploymentBackends } from "../backends/index.js";
+import { ZELAVIS_VERSION } from "../version.js";
+import { createHttpProjectRuntime, DOCKER_PROJECT_OPERATION, HTTP_PROJECT_OPERATION } from "./projects/_http-project-runtime.js";
+import { createIsolationHost } from "../isolation/index.js";
 import { createFirecrackerProjectRuntime, FIRECRACKER_PROJECT_OPERATION } from "./firecracker/_firecracker-project-runtime.js";
 import { createHardenedProjectRuntime, HARDENED_PROJECT_OPERATION } from "./projects/_hardened-project-runtime.js";
-import { createNodeBackendHostProbes } from "./runtime/_node-backend-host.js";
-export { createNodeBackendHostProbes } from "./runtime/_node-backend-host.js";
+import { createNodeIsolationHostProbes } from "./runtime/_node-isolation-host.js";
+export { createNodeIsolationHostProbes } from "./runtime/_node-isolation-host.js";
 export {
   ZelavisConfinementError,
   assertNoSymlinkOrHardlinkEscape,
@@ -204,6 +209,8 @@ export interface NodeAdapterProjectOptions {
    * has no handles to them, so it reclaims them and starts fresh.
    */
   agentEndpoint?: string;
+  /** Aggregate HTTP pool ceilings. Defaults to 1 CPU, 768 MiB and 96 tasks. */
+  httpPoolBudget?: { cpuMillicores: number; memoryMiB: number; pids: number };
   /** Remote Node Agents reached over pinned TLS with signed Project grants. */
   remoteDispatch?: {
     readonly localNodeId: string;
@@ -466,6 +473,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
       let agentClient: Awaited<ReturnType<typeof createAgentProcessClient>> | undefined;
       let agentRunner: ZelavisAgentProcessRunner | undefined;
       let platformAuthority: Awaited<ReturnType<typeof readOrCreatePlatformAuthorityKey>> | undefined;
+      let remoteReplicas: ReturnType<typeof createReplicaTransport> | undefined;
       let projectDispatcher: ZelavisProjectDispatcher | undefined;
       let appShardNodes: (() => Promise<readonly AppShardPlacementNode[]>) | undefined;
       let hostAgentClient: Awaited<ReturnType<typeof createAgentProcessClient>> | undefined;
@@ -603,6 +611,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
               discoverCache: cluster.issue(JSON.stringify(["platform", remote.localNodeId])),
             };
           }
+          remoteReplicas = createReplicaTransport(dispatchOptions);
           // Only remote Nodes can host a shard: the local Node has no Agent listener for shard storage.
           appShardNodes = () => present(sources.inventoryNodes().pipe(Effect.map((nodes) => nodes.flatMap((node): AppShardPlacementNode[] =>
             node.status === "ready" && node.capacity?.cpuCores && node.capacity.memoryBytes && node.capacity.diskBytes
@@ -650,29 +659,30 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
           agent: operationAgent,
           signer: platformAuthority.signer,
           store: systemStore,
-          allowsOperation: (id) => id !== FIRECRACKER_PROJECT_OPERATION && id !== HARDENED_PROJECT_OPERATION,
+          allowsOperation: (id) => id !== FIRECRACKER_PROJECT_OPERATION && id !== HARDENED_PROJECT_OPERATION && id !== DOCKER_PROJECT_OPERATION && id !== HTTP_PROJECT_OPERATION,
         });
       }
 
       // These privileged operations are only reachable from Project lifecycle
       // code. The installed manifest is deliberately absent from the public
       // host-operation catalogue and accepts no caller-supplied paths.
-      const firecrackerAgent = hostAgentClient && platformAuthority && systemStore &&
+      const isolationAgent = hostAgentClient && platformAuthority && systemStore &&
         options.installation?.instance === "default"
         ? hostAgentClient : undefined;
-      const firecrackerOperations = firecrackerAgent ? createHostOperationBroker({
-        agent: firecrackerAgent,
-        signer: platformAuthority!.signer,
-        store: systemStore!,
-        allowsOperation: (id) => id === FIRECRACKER_PROJECT_OPERATION,
-        rateLimit: false,
-      }) : undefined;
-      const firecrackerInvoker = firecrackerAgent && firecrackerOperations ? createAgentHostOperationInvoker({
-        broker: { submit: (input, principal) => firecrackerOperations.submit({ ...input, deadlineMs: 120_000 }, principal) },
-        agent: firecrackerAgent,
-        principal: { id: "system:platform:firecracker", type: "system", permissions: ["server.backends.manage"] },
-        timeoutMs: 120_000,
-      }) : undefined;
+      const isolationInvoker = (operation: string, timeoutMs: number) => {
+        if (!isolationAgent) return undefined;
+        const broker = createHostOperationBroker({
+          agent: isolationAgent, signer: platformAuthority!.signer, store: systemStore!, rateLimit: false,
+          allowsOperation: id => id === operation,
+        });
+        return createAgentHostOperationInvoker({
+          broker: { submit: (input, principal) => broker.submit({ ...input, deadlineMs: timeoutMs }, principal) },
+          agent: isolationAgent,
+          principal: { id: `system:platform:${operation}`, type: "system", permissions: ["server.isolation.manage"] },
+          timeoutMs,
+        });
+      };
+      const firecrackerInvoker = isolationInvoker(FIRECRACKER_PROJECT_OPERATION, 120_000);
       const bundledApp = firecrackerInvoker && resolveBundledServiceDirectory("@zelavis/app");
       const bundledAppVersion = bundledApp
         ? yield* integration(() => readFile(join(bundledApp, "package.json"), "utf8")).pipe(Effect.map((body) =>
@@ -684,17 +694,15 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
       const firecrackerQualification = firecracker && (projectOptions?.remoteDispatch || projectLeases || appShards
         ? { ...firecracker.qualification, probe: () => Promise.resolve({ ready: false, error: "New Firecracker Projects require a single-node installation with local App data." }) }
         : firecracker.qualification);
-      const hardenedAgent = firecrackerAgent;
-      const hardenedOperations = hardenedAgent ? createHostOperationBroker({
-        agent: hardenedAgent, signer: platformAuthority!.signer, store: systemStore!, rateLimit: false,
-        allowsOperation: id => id === HARDENED_PROJECT_OPERATION,
-      }) : undefined;
-      const hardenedInvoker = hardenedAgent && hardenedOperations ? createAgentHostOperationInvoker({
-        broker: { submit: (input, principal) => hardenedOperations.submit({ ...input, deadlineMs: 60_000 }, principal) },
-        agent: hardenedAgent,
-        principal: { id: "system:platform:hardened-linux", type: "system", permissions: ["server.backends.manage"] },
-        timeoutMs: 60_000,
-      }) : undefined;
+      const hardenedInvoker = isolationInvoker(HARDENED_PROJECT_OPERATION, 60_000);
+      const dockerInvoker = isolationInvoker(DOCKER_PROJECT_OPERATION, 60_000);
+      const httpInvoker = isolationInvoker(HTTP_PROJECT_OPERATION, 60_000);
+      const http = projectsEnabled && !isProjectRuntime && dockerInvoker && httpInvoker && !projectLeases && !appShards
+        ? createHttpProjectRuntime({
+            httpPoolBudget: projectOptions?.httpPoolBudget,
+            remote: remoteReplicas, localNodeId: projectOptions?.remoteDispatch?.localNodeId, store: systemStore!,
+            execute: (operation, args) => (operation === HTTP_PROJECT_OPERATION ? httpInvoker : dockerInvoker).execute(operation, args),
+          }) : undefined;
       const hardened = projectsEnabled && !isProjectRuntime && hardenedInvoker ? createHardenedProjectRuntime({
         execute: hardenedInvoker.execute,
         supportsLocalProjects: !projectOptions?.remoteDispatch && !projectLeases && !appShards,
@@ -826,25 +834,32 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
               : firecracker.migration!.candidate(project),
             cleanupSource: (project) => projectRuntime!.destroy(project.id),
           } } : {}),
-          deploymentBackends: isProjectRuntime
+          isolationHost: isProjectRuntime
             ? undefined
-            : createBuiltinDeploymentBackends({
-                host: createNodeBackendHostProbes(),
-                nativeProjectRuntime: projectsEnabled ? projectRuntime : undefined,
-                nativeHardenedProjectRuntime: hardened?.driver,
-                nativeHardenedQualification: hardened ? {
+            : createIsolationHost({
+                host: createNodeIsolationHostProbes(),
+                engineVersion: ZELAVIS_VERSION,
+                dockerRuntime: http?.driver,
+                httpRuntime: http?.driver,
+                sampleReplicaLoad: http?.sample,
+                remoteHttpReplicas: !!remoteReplicas && !!http,
+                dockerProbe: http?.probe,
+                storage: http?.storage,
+                projectRuntime: projectsEnabled ? projectRuntime : undefined,
+                hardenedProjectRuntime: hardened?.driver,
+                hardenedQualification: hardened ? {
                   probe: hardened.probe,
                   supports: (recipe) => recipe.name === "@zelavis/app" && recipe.version === bundledAppVersion && !recipe.managed && !recipe.install,
                 } : undefined,
-                nativeMicroVmProjectRuntime: firecracker?.driver,
-                nativeMicroVmQualification: firecrackerQualification,
+                microVmProjectRuntime: firecracker?.driver,
+                microVmQualification: firecrackerQualification,
               }),
           ...(hostOperations ? { hostOperations } : {}),
           ...(cloudCapacity ? { cloudCapacity } : {}),
           // What recipes can be installed here: the tools already present, plus what an approved package
           // set (with the operation Agent) or Homebrew could add. Checked when a Project is created or started.
           ...(!isProjectRuntime ? { projectInstallHost: () => present(availableRequirements(provisionableRequirements(hostOperations !== undefined)).pipe(
-            Effect.map((requirements) => ({ drivers: ["js" as const], requirements, ...(runtimePlatform() ? { platform: runtimePlatform()! } : {}) })))) } : {}),
+            Effect.map((requirements) => ({ drivers: http ? ["js" as const, "oci" as const] : ["js" as const], requirements, ...(runtimePlatform() ? { platform: runtimePlatform()! } : {}) })))) } : {}),
           ...(remoteEnvironment ? { remoteEnvironment } : {}),
           ...(!isProjectRuntime && systemStore ? { edgeDnsProviders: [cloudflareDnsProvider], edgeRegistrars: [namecheapRegistrar], edgeAuthoritativeTxt: authoritativeDns } : {}),
           ...(!isProjectRuntime && systemStore ? { projectDomainIngress: {

@@ -224,12 +224,12 @@ export const serverNavigationMenu = {
       ]
     },
     {
-      "title": "Deployment backends",
-      "path": "/server/runtimes",
-      "pageLabel": "Deployment backends",
+      "title": "Isolation",
+      "path": "/server/isolation",
+      "pageLabel": "Isolation",
       "access": {
         "permissions": [
-          "server.backends.view"
+          "server.isolation.view"
         ],
         "scope": {
           "type": "system"

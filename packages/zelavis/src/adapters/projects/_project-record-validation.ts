@@ -20,7 +20,8 @@ const recipe = objectFields<ZelavisProjectRecipeLock>({ name: isString, title: i
   isolation: optional(isolation), managed: optional(objectFields<{ adminTitle?: string; adminPath?: string }>({
     adminTitle: optional(isString), adminPath: optional(isString) })),
   install: optional(objectFields<ZelavisProjectInstallLock>({
-    method: isString, driver: literal("js", "oci"), requires: arrayOf(isString), software: isString })),
+    method: isString, driver: literal("js", "oci"), image: optional(isString), httpPort: optional(isFiniteNumber), persistent: optional(isBoolean), outbound: optional(isBoolean), replicas: optional(isFiniteNumber),
+    maxReplicas: optional(isFiniteNumber), connectionsPerReplica: optional(isFiniteNumber), requestsPerSecondPerReplica: optional(isFiniteNumber), httpModule: optional(isString), requires: arrayOf(isString), software: isString })),
   artifact: optional(objectFields<{ digest: string }>({ digest: runtimeReleaseRecordDigest })),
 });
 function runtimeReleaseRecordDigest(value: unknown): value is string {
@@ -29,10 +30,11 @@ function runtimeReleaseRecordDigest(value: unknown): value is string {
 /** Frozen host files carry a descriptor, not live registry/runtime state. */
 export const projectDescriptorRecord = objectFields<ZelavisProjectDescriptor>({
   id: isString, name: isString, kind: isString, recipe, runtimeKind: isString,
-  engineVersion: optional(isString), ownerProjectId: optional(isString), isolationMode: optional(isProjectIsolationMode),
+  engineVersion: optional(isString), ownerProjectId: optional(isString), isolationMode: optional(isProjectIsolationMode), storageReady: optional((value): value is true => value === true),
 });
 
-const capabilities = objectFields<ZelavisProjectDriverCapabilities>({ movable: isBoolean, liveMigration: isBoolean,
+const capabilities = objectFields<ZelavisProjectDriverCapabilities>({
+    unavailableReason: optional(isString), movable: isBoolean, liveMigration: isBoolean,
   persistentFilesystem: isBoolean, resourceLimits: isBoolean, statelessRuntimeReplicas: isBoolean,
   managedStorage: isBoolean, managedDatabase: isBoolean, databaseReplication: isBoolean,
   tenantPlacement: isBoolean, databaseSharding: isBoolean, independentRuntimeVersion: isBoolean,
@@ -44,7 +46,7 @@ type PreparedProject = ZelavisProjectDescriptor & Pick<ZelavisProjectRecord, "cr
 };
 export const preparedProjectRecord = objectFields<PreparedProject>({
   id: isString, name: isString, kind: isString, recipe, runtimeKind: isString,
-  engineVersion: optional(isString), ownerProjectId: optional(isString), isolationMode: optional(isProjectIsolationMode),
+  engineVersion: optional(isString), ownerProjectId: optional(isString), isolationMode: optional(isProjectIsolationMode), storageReady: optional((value): value is true => value === true),
   createdAt: isTimestamp, updatedAt: isTimestamp, desiredState: literal("running", "stopped"),
   runtime: objectFields<PreparedProject["runtime"]>({ driver: isString, capabilities }),
 });

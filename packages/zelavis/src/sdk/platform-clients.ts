@@ -1,10 +1,10 @@
-// Clients for the Platform's own operations that were HTTP-only: the Fabric, the Assistant, deployment backends and the
+// Clients for the Platform's own operations that were HTTP-only: the Fabric, the Assistant, Project isolation and the
 // Agent's status. Each is a thin, typed map of method to route, over the SDK's `json` helper; bodies and answers are the
 // Platform's own JSON, passed through, so the three forms (route, SDK, CLI) cannot say different things.
 import { Data, Effect } from "effect";
 import { integration, present } from "../core/runtime/effect-boundary.js";
 import type { FabricMigration, FabricNode, FabricPlacementPlan, FabricProjectPlacement, FabricProjectPlacementRequest, FabricSnapshot } from "../core/fabric/index.js";
-import type { ZelavisDeploymentBackendPolicy, ZelavisDeploymentBackendSnapshot } from "../backends/registry.js";
+import type { ZelavisIsolationPolicy, ZelavisIsolationSnapshot } from "../isolation/registry.js";
 import type { ZelavisAgentIdentity, ZelavisAgentOperationSummary } from "../core/agent/index.js";
 import type { AssistantProviderStatus } from "../assistant-provider.js";
 import type { ZelavisServiceActivationResult } from "../index.js";
@@ -236,29 +236,22 @@ export function createServicesClient(json: Json): ZelavisServicesClient {
   };
 }
 
-/** Where the Platform may run Projects: Native (with optional isolation modes) and Docker, over `/runtime/deployment-backends`. Same contract as `zelavis backends`. */
-export interface ZelavisDeploymentBackendsClient {
-  list(): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy; readonly backends: readonly ZelavisDeploymentBackendSnapshot[] }>;
-  /** Look again for what this host can run. */
-  detect(): Promise<{ readonly backends: readonly ZelavisDeploymentBackendSnapshot[] }>;
-  enable(backendId: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }>;
-  disable(backendId: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }>;
-  /** Make a backend the one new Projects start on. */
-  setDefault(backendId: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }>;
-  /** Choose the mode for new Projects, or use `auto` to restore host-detected selection on Native. */
-  setIsolation(backendId: string, mode: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }>;
+export interface ZelavisIsolationClient {
+  snapshot(projectId: string): Promise<{ projectId: string; action: "snapshot"; completed: true }>;
+  restore(projectId: string, confirm: string): Promise<{ projectId: string; action: "restore"; completed: true }>;
+  list(): Promise<ZelavisIsolationSnapshot>;
+  detect(): Promise<ZelavisIsolationSnapshot>;
+  setPolicy(policy: Partial<ZelavisIsolationPolicy>): Promise<{ readonly policy: ZelavisIsolationPolicy }>;
 }
 
-export function createDeploymentBackendsClient(json: Json): ZelavisDeploymentBackendsClient {
-  const base = "/runtime/deployment-backends";
-  const act = (backendId: string, action: string, body: Record<string, unknown> = {}): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }> => json<{ readonly policy: ZelavisDeploymentBackendPolicy }>(`${base}/${segment(backendId, "backend id")}/${action}`, { method: "POST", body });
+export function createIsolationClient(json: Json): ZelavisIsolationClient {
+  const base = "/runtime/isolation";
   return {
     list: () => json(base),
     detect: () => json(`${base}/detect`, { method: "POST", body: {} }),
-    enable: (backendId) => act(backendId, "enable"),
-    disable: (backendId) => act(backendId, "disable"),
-    setDefault: (backendId) => act(backendId, "default"),
-    setIsolation: (backendId, mode) => act(backendId, "isolation", { mode }),
+    snapshot: projectId => json(`${base}/storage`, { method: "POST", body: { action: "snapshot", projectId } }),
+    restore: (projectId, confirm) => json(`${base}/storage`, { method: "POST", body: { action: "restore", projectId, confirm } }),
+    setPolicy: policy => json(`${base}/policy`, { method: "POST", body: { ...policy } }),
   };
 }
 

@@ -33,7 +33,7 @@ ready() {
     grep -qw "$controller" /sys/fs/cgroup/cgroup.controllers || return 1
   done
   systemctl --version | grep -q '+SECCOMP' && command -v useradd >/dev/null && command -v groupadd >/dev/null || return 1
-  for entry in /opt /opt/zelavis /opt/zelavis/releases "$engine" "$engine/runtime" "$engine/runtime/node" "$engine/runtime/node/bin" \
+  for entry in /opt /opt/zelavis /opt/zelavis/releases "$engine" "$engine/runtime-artifact.json" "$engine/runtime" "$engine/runtime/node" "$engine/runtime/node/bin" \
       "$engine/runtime/node/bin/node" "$engine/platform" "$engine/platform/dist" "$engine/platform/dist/adapters" \
       "$engine/platform/dist/adapters/firecracker" "$engine/$runner"; do
     root_entry "$entry" || return 1
@@ -43,7 +43,7 @@ ready() {
 }
 case "$action" in
   probe) if ready; then printf '{"ready":true}\n'; else printf '{"ready":false}\n'; fi; exit 0 ;;
-  start|stop|destroy) ;;
+  start|resume|check|stop|destroy) ;;
   *) die 'Invalid Hardened Linux operation.' ;;
 esac
 [ "$(id -u)" = 0 ] || die 'Hardened Linux lifecycle requires the root host Agent.'
@@ -57,7 +57,11 @@ identity=$state/$key.identity
 data=$state/$key.data
 sockets=$run/$key
 
-if [ "$action" = start ]; then
+if [ "$action" = resume ] || [ "$action" = check ]; then
+  ready && root_entry "$state" || die 'The locked Hardened Linux installation is unavailable.'
+  [ -f "$identity" ] && [ -d "$data" ] && [ ! -L "$data" ] || die 'Hardened Linux storage is missing. Restore the Project before starting.'
+fi
+if [ "$action" = start ] || [ "$action" = resume ]; then
   ready || die 'Hardened Linux requires systemd 257 or newer with seccomp, cgroup v2 controllers and an immutable engine release.'
   mkdir -p -m 0700 "$state"
   mkdir -p -m 0755 "$run"
@@ -108,22 +112,30 @@ case "$action" in
   stop|destroy)
     stop_unit || die 'Hardened Linux Project failed to stop.'
     if [ "$action" = destroy ]; then
-      rm -rf --one-file-system -- "$data"
+      rm -rf --one-file-system -- "$data" "$run/$key.root"
       [ -z "$existing_user" ] || userdel "$account"
       if getent group "$account" >/dev/null; then groupdel "$account"; fi
     fi
     if [ -d "$sockets" ]; then rmdir "$sockets"; fi
-    if [ "$action" = destroy ]; then rm -- "$identity"; fi
+    if [ "$action" = destroy ]; then rm -f -- "$identity.ready" "$identity"; fi
     printf '{}\n'; exit 0 ;;
 esac
 
 [ "$(sed -n '2p' "$identity")" = "$release" ] || die 'Sandbox data is locked to another engine release.'
+if [ "$action" = check ]; then
+  [ -n "$existing_user" ] && [ -n "$existing_group" ] && [ "$(stat -c '%u:%g' "$data")" = "$uid:$uid" ] || die 'Invalid sandbox storage or identity.'
+  printf '{}\n'; exit 0
+fi
 if [ -z "$existing_group" ]; then groupadd --system --gid "$uid" "$account"; fi
 if [ -z "$existing_user" ]; then
   useradd --system --uid "$uid" --gid "$uid" --no-create-home --no-log-init --home-dir /nonexistent --shell /usr/sbin/nologin "$account"
 fi
-if [ ! -e "$data" ]; then install -d -o "$uid" -g "$uid" -m 0700 "$data"; fi
+if [ ! -e "$data" ]; then
+  [ "$action" = start ] && [ ! -e "$identity.ready" ] || die 'Missing sandbox storage. Restore from backup.'
+  install -d -o "$uid" -g "$uid" -m 0700 "$data"
+fi
 [ -d "$data" ] && [ ! -L "$data" ] && [ "$(stat -c '%u:%g' "$data")" = "$uid:$uid" ] || die 'Invalid sandbox data directory ownership.'
+if [ ! -e "$identity.ready" ]; then touch "$identity.ready"; sync -f "$state"; fi
 root_entry "$run" || die 'Invalid sandbox socket directory.'
 if [ ! -e "$sockets" ]; then install -d -o root -g zelavis -m 0750 "$sockets"; fi
 root_entry "$sockets" || die 'Invalid Project socket directory.'
@@ -131,11 +143,13 @@ if ! systemctl is-active --quiet "$unit.socket"; then
   stop_unit || die 'A stale sandbox service could not be retired.'
   # Use private tmpfs mounts directly so the transient unit works on managers
   # whose D-Bus PrivateTmp property accepts only a boolean.
+  install -d -o root -g root -m 0755 "$run/$key.root"
+  root_entry "$run/$key.root" || die 'Invalid sandbox root.'
   systemd-run --quiet --collect --unit="$unit" \
     "--socket-property=ListenStream=$sockets/control" "--socket-property=ListenStream=$sockets/ingress" \
     --socket-property=SocketMode=0660 --socket-property=SocketGroup=zelavis --socket-property=RemoveOnStop=yes \
     -p Type=exec "-pUser=$account" "-pGroup=$account" \
-    -p 'TemporaryFileSystem=/:ro /tmp:rw,nosuid,nodev,mode=1777 /var/tmp:rw,nosuid,nodev,mode=1777' \
+    -p "RootDirectory=$run/$key.root" -p MountAPIVFS=yes -p 'TemporaryFileSystem=/tmp:rw,nosuid,nodev,mode=1777 /var/tmp:rw,nosuid,nodev,mode=1777' \
     -p PrivateNetwork=yes -p PrivateDevices=yes \
     -p PrivatePIDs=yes -p PrivateIPC=yes -p ProtectHostname=yes -p ProtectProc=invisible -p ProcSubset=pid \
     -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes -p ProtectControlGroups=yes \

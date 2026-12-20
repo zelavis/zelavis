@@ -42,7 +42,7 @@ import { runFabricCommand } from "./fabric.js";
 import { runRuntimeCommand } from "./runtime.js";
 import { runEnvironmentCommand } from "./environment.js";
 import { runAssistantCommand } from "./assistant.js";
-import { runBackendsCommand } from "./backends.js";
+import { runIsolationCommand } from "./isolation.js";
 import { runAgentStatusCommand } from "./agent-status.js";
 import { runWorkloadsCommand } from "./workloads.js";
 import { runEdgeCommand } from "./edge.js";
@@ -189,7 +189,7 @@ Usage:
   zelavis shard-placement <get|set-allocation> <project-id> [--nodes a,b --cpu N --memory BYTES --disk BYTES --expected-generation N] [--url <url>] [--token <token>] [--json]
   zelavis fabric <snapshot|health|nodes|node|placements|placement|plan|migrations> [id] [--data JSON] [--url <url>] [--token <token>] [--json]
   zelavis assistant <audit|provider|set-provider|clear-provider|project-provider|set-project-provider|clear-project-provider|threads|create-thread|thread|delete-thread|send|stream|decide> [id] [text|approval-id] [--data JSON] [--project ID] [--decision approve|deny] [--confirm ID] [--url <url>] [--token <token>] [--json]
-  zelavis backends <list|detect|enable|disable|default> [backend-id] [--url <url>] [--token <token>] [--json]
+  zelavis isolation <list|detect|minimum|docker> [value] [--url <url>] [--token <token>] [--json]
   zelavis agent <status|operations|operation> [operation-id] [--url <url>] [--token <token>] [--json]
   zelavis storage <list|metadata|get|put|delete> --project <id> [path|prefix] [--file FILE | --text TEXT] [--output FILE] [--content-type T] [--metadata JSON] [--url <url>] [--token <token>] [--json]
   zelavis cross-tenant-indexes <list|get|define|drop|refresh|query> --project <id> [name] [--definition JSON] [--where JSON] [--order-by JSON] [--tenants A,B] [--search TEXT] [--limit N] [--after CURSOR] [--url <url>] [--token <token>] [--json]
@@ -756,8 +756,8 @@ const runCliProgram = Effect.fn("CLI.dispatch")(function* (
       (yield* integration(() => runAssistantCommand(args.slice(1))));
       return;
     }
-    if (args[0] === "backends") {
-      (yield* integration(() => runBackendsCommand(args.slice(1))));
+    if (args[0] === "isolation") {
+      (yield* integration(() => runIsolationCommand(args.slice(1))));
       return;
     }
     if (args[0] === "storage") {

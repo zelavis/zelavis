@@ -391,8 +391,8 @@ test("privileged project control routes declare explicit access requirements", a
   assert.deepEqual(routes.get("runtime.service-page-asset.read")?.access, {
     authenticated: true,
   });
-  assert.deepEqual(routes.get("runtime.deployment-backends.list")?.access, {
-    permissions: ["server.backends.view"],
+  assert.deepEqual(routes.get("runtime.isolation.list")?.access, {
+    permissions: ["server.isolation.view"],
   });
   assert.deepEqual(routes.get("runtime.projects.update")?.access, {
     permissions: ["project.settings.manage"],
@@ -407,9 +407,9 @@ test("privileged project control routes declare explicit access requirements", a
       permissions: ["server.agents.view"],
     });
   }
-  for (const action of ["detect", "enable", "disable", "default", "isolation"]) {
-    assert.deepEqual(routes.get(`runtime.deployment-backends.${action}`)?.access, {
-      permissions: ["server.backends.manage"],
+  for (const action of ["detect", "policy"]) {
+    assert.deepEqual(routes.get(`runtime.isolation.${action}`)?.access, {
+      permissions: ["server.isolation.manage"],
     });
   }
   assert.deepEqual(routes.get("runtime.edge.read")?.access, {
@@ -1435,12 +1435,10 @@ test("zelavis keeps the Platform server control plane when optional mounted serv
       "runtime.edge.onboard",
       "runtime.edge.certificates.list",
       "runtime.edge.certificates.renew",
-      "runtime.deployment-backends.list",
-      "runtime.deployment-backends.detect",
-      "runtime.deployment-backends.enable",
-      "runtime.deployment-backends.disable",
-      "runtime.deployment-backends.default",
-      "runtime.deployment-backends.isolation",
+      "runtime.isolation.list",
+      "runtime.isolation.detect",
+      "runtime.isolation.storage",
+      "runtime.isolation.policy",
       "runtime.access",
       "runtime.project-recipes.list",
       "runtime.assistant.audit.list",

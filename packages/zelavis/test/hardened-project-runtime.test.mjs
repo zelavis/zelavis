@@ -19,7 +19,9 @@ test("Hardened Linux assigns the signed operation's resource ceilings and separa
   const directory = join(root, createHash("sha256").update(project.id).digest("hex").slice(0, 24));
   await mkdir(directory);
   let running = false;
+  let missed = false;
   const control = createServer((request, response) => {
+    if (request.url === "/health" && missed) { request.socket.destroy(); return; }
     let state = {};
     if (request.url === "/start") running = true;
     if (request.url === "/health") state = { running, projectId: project.id, appVersion: project.recipe.version, version: ZELAVIS_VERSION };
@@ -59,6 +61,10 @@ test("Hardened Linux assigns the signed operation's resource ceilings and separa
   assert.equal(await driver.signGatewayAuthority(project.id, { projectId: project.id }), "from-management");
   assert.equal(await driver.signGatewayAuthority(project.id, { projectId: "another" }), undefined);
   assert.equal(actions.find(args => args.action === "start").memory, "384");
+  missed = true;
+  await assert.rejects(driver.status(project.id), /temporarily unknown/);
+  assert.equal(await fetch(started.url + "/still-serving").then(response => response.text()), "/still-serving");
+  missed = false;
   await driver.detach();
   const retainedProxyPort = async () => Number(new URL(started.url).port);
   const { driver: successor } = createHardenedProjectRuntime({ ...options, retainedProxyPort });
@@ -78,4 +84,17 @@ test("Hardened Linux refuses remote placement configurations and required persis
   const local = createHardenedProjectRuntime({ execute, supportsLocalProjects: true });
   const recipe = { ...project.recipe, isolation: { resources: { diskMiB: { limit: 200, enforcement: "required" } } } };
   await assert.rejects(local.driver.prepare({ ...project, recipe }), /disk quota/);
+});
+
+test("a hardened restart checks the locked storage and cannot initialize a missing disk", async () => {
+  const calls = [];
+  const { driver } = createHardenedProjectRuntime({ supportsLocalProjects: true, async execute(_, args) {
+    calls.push(args.action);
+    if (args.action === "stop") return {};
+    throw new Error("Missing storage");
+  } });
+  const serving = { ...project, storageReady: true };
+  await assert.rejects(driver.preflight(serving), /Missing storage/);
+  await assert.rejects(driver.start(serving), /Missing storage/);
+  assert.deepEqual(calls, ["check", "resume", "stop"]);
 });

@@ -9,6 +9,7 @@ const PROBE_CONCURRENCY = 8;
 export interface ProjectAgentProbe {
   readonly ready: boolean;
   /** What the Agent measured of its host, when usable. */
+  readonly replicaArtifacts?: readonly string[];
   readonly capacity?: Required<FabricNodeCapacity>;
 }
 
@@ -60,6 +61,8 @@ export const loadRemoteNodeSources = Effect.fn("RemoteNodeSources.load")(functio
       ([nodeId, target]) => options.probe(target, nodeId).pipe(Effect.map((probe): FabricNode => ({
         id: nodeId,
         status: probe.ready ? "ready" : "unavailable",
+        ...(probe.replicaArtifacts?.length ? { labels: Object.fromEntries(
+          probe.replicaArtifacts.map(digest => ["zelavis.http." + digest, "ready"])) } : {}),
         ...(probe.capacity ? { capacity: probe.capacity } : {}),
         roles: ["worker"],
         ...options.workerRuntime,

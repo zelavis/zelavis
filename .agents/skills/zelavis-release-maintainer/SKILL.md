@@ -65,7 +65,8 @@ long steps in the background, and keep the machine awake (lid open) while they r
    release changes registrars, domain automation or the hosting service (each script's header
    names what it needs). Nothing else may build in the
    worktree meanwhile: two builds there delete each other's `dist`. It must end green and print
-   `Qualified <sha>`. A change to `CURRENT_FORMAT` also requires the
+   `Qualified <sha>`. Check [API and format upgrades](#api-and-format-upgrades) for the candidate.
+   A change to `CURRENT_FORMAT` also requires the
    [storage layout checks](#storage-layout-releases) on that candidate before publishing.
    A red run is fixed on `dev` (commit, push when the owner agrees),
    the worktree is re-versioned from `dev`, and qualification starts again. Never publish
@@ -137,11 +138,27 @@ long steps in the background, and keep the machine awake (lid open) while they r
   access URLs and rollback guarantees through the existing trusted updater authority,
   without permanent legacy paths.
 
+## API and format upgrades
+
+Follow the [upgrade policy](../../../AGENTS.md#upgrade-policy). Inventory published contracts
+and formats affected by the candidate, including prereleases. Cover earlier releases of the
+target major plus the last ten preceding published Zelavis majors (all if fewer). Retain
+converters while their sources remain covered. Never carry old shapes into normal runtime paths.
+
+For each distinct affected source shape, record its published versions and a representative
+fixture from a published package. Check that the packed candidate contains the executable
+upgrader. Exercise it through the ordinary update, explicit Project upgrade, import or restore
+as appropriate. For external clients run the shipped source migration on a disposable caller
+and test the result against the current API. Check validation, rejection of ambiguous inputs,
+interruption, retry and recovery of originals. Record the results against the candidate commit.
+Missing coverage, a missing program or a manual rewrite step blocks publication.
+
 ## Storage layout releases
 
 When `CURRENT_FORMAT` changes, identify the ten most recent distinct layouts written
 by published Zelavis App engines. Cover every prior layout if fewer than ten have
-shipped. Use each release artifact's `metadata.dataFormat` and the runtime catalog's
+shipped. Also include every layout within the [major-version window](#api-and-format-upgrades),
+even if more than ten layouts qualify. Use each release artifact's `metadata.dataFormat` and the runtime catalog's
 documented format for artifacts predating that field. Multiple releases writing the
 same layout count once.
 
@@ -159,7 +176,7 @@ report, verify the recreated data, and prove that failure leaves the source data
 and engine available for recovery. Record each source layout, the exact engine
 tested, and the result with the candidate commit. Document the covered layouts,
 operator steps, downtime, and data that must be rebuilt in the
-[owner checklist](../../../website/src/content/docs/architecture/updates.md#data-layout-changes).
+[owner checklist](../../../website/pages/architecture/updates/index.md#data-layout-changes).
 
 ## Useful commands
 
