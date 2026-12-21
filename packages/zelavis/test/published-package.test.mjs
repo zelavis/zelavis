@@ -179,10 +179,7 @@ test("the package loads from the tarball in a bare consumer", async () => {
 });
 
 test("runtime-neutral subpaths load without the optional engines", async () => {
-  // These must not drag in a peer dependency. The DB engine subpaths
-  // deliberately are not listed: `lmdb`, `rocksdb` and friends are
-  // peer dependencies, so a consumer that has not installed them should fail
-  // to import those, and that is correct behaviour rather than a defect.
+  // Runtime-neutral imports must work without the optional RocksDB binding.
   for (const subpath of ["zelavis/core", "zelavis/sdk", "zelavis/sdk/browser", "zelavis/service"]) {
     await execFileAsync(
       process.execPath,

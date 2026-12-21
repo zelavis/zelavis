@@ -32,7 +32,8 @@ import { probeFileStorageGuarantees } from "../storage/conditions.js";
 import type { DatabaseApi } from "./database.js";
 import { InvalidBackup } from "./errors.js";
 import { loadSqliteOpener } from "./engines/node-sqlite.js";
-import { destinationEngine, IMAGE_ENGINES, type ImageEngine } from "./node-images.js";
+import { destinationEngine } from "./node-images.js";
+import { isStorageEngine, type EngineName } from "./storage-engine.js";
 import { BACKUP_ENGINE, upgradeBackupComponent } from "./node-backup-upgrade.js";
 
 export type BackupTarget =
@@ -229,7 +230,7 @@ export interface DatabaseBackupsHost {
 }
 
 /** A database's component: an image of every shard in `engine`, which is what a restore opens. */
-export const databaseComponent = (database: DatabaseApi, engine: ImageEngine, name = "database"): BackupComponent => ({
+export const databaseComponent = (database: DatabaseApi, engine: EngineName, name = "database"): BackupComponent => ({
   name,
   stage: (into) => Effect.gen(function* () {
     yield* database.maintenance.image(destinationEngine(engine, into)).pipe(Effect.mapError(failed("backup.image")));
@@ -538,9 +539,8 @@ export const backupsHost = (
       const database = join(into, "database");
       const components = yield* io("backup.drill", () => readdir(into));
       if (components.includes("database")) {
-        const label = yield* io("backup.drill", () => readFile(join(database, BACKUP_ENGINE), "utf8"));
-        const name = IMAGE_ENGINES.find((engine) => engine === label);
-        if (name === undefined) return yield* refuse("The restored database names an unknown storage engine.");
+        const name = yield* io("backup.drill", () => readFile(join(database, BACKUP_ENGINE), "utf8"));
+        if (!isStorageEngine(name)) return yield* refuse("The restored database names an unknown storage engine.");
         const { openNodeDatabase } = yield* io("backup.drill", () => import("./node-host.js"));
         const opened = yield* io("backup.drill", () => openNodeDatabase({
           directory: database, engine: { name }, backups: false, crossTenantRefresh: false,

@@ -8,6 +8,7 @@ import {
   type ZelavisEndpointGroup,
   type ZelavisRuntimeService,
 } from "../core/index.js";
+import { STORAGE_ENGINES } from "./storage-engine.js";
 import { RESTORE_MODES } from "./backup.js";
 import { followerFailureBody } from "./leader.js";
 import { APP_TENANT_ID, AUTH_TENANT_ID, LEGACY_AUTH_SETTINGS_TENANT_ID, SERVICE_TENANT_PREFIX } from "./naming.js";
@@ -1498,7 +1499,7 @@ function defineDatabaseRootService(
             operationId: "createDatabaseImage",
             summary: "Make a physical backup of the whole database",
             description:
-              "Copies every shard, byte for byte through the ordered key-value interface and from one snapshot per shard, into a new image `name` on the host: an ordinary shard directory of a local engine (`sqlite`, `lmdb`, `rocksdb`; the database's own when `engine` is omitted, so any engine images into any other). It is quick because nothing is decoded and holds a read snapshot only for the copy; writers carry on, and each partition in the image is as of one moment. The image is opened by pointing a database at its directory with the engine it was written in; restoring one replaces the live database, which the operator does with the Project stopped, so there is no route for it. For a Tenant as of one log position without any snapshot, or for a portable backup, use the export stream.",
+              "Copies every shard, byte for byte through the ordered key-value interface and from one snapshot per shard, into a new image `name` on the host: an ordinary shard directory of a local engine (`sqlite` or `rocksdb`). Omitting `engine` uses the database's own engine. It is quick because nothing is decoded and holds a read snapshot only for the copy; writers carry on, and each partition in the image is as of one moment. The image is opened by pointing a database at its directory with the engine it was written in; restoring one replaces the live database, which the operator does with the Project stopped, so there is no route for it. For a Tenant as of one log position without any snapshot, or for a portable backup, use the export stream.",
             tags: ["database"],
             requestBody: {
               required: true,
@@ -1507,7 +1508,7 @@ function defineDatabaseRootService(
                 required: ["name"],
                 properties: {
                   name: { type: "string", description: "The image's name: 1 to 64 letters, digits, dots, dashes or underscores" },
-                  engine: { type: "string", enum: ["sqlite", "lmdb", "rocksdb"], description: "The engine to write it in" },
+                  engine: { type: "string", enum: [...STORAGE_ENGINES], description: "The engine to write it in" },
                 },
               },
             },
@@ -1722,7 +1723,7 @@ function defineDatabaseRootService(
         },
         {
           id: "database.storage.set",
-          spec: { operationId: "setDatabaseStorage", summary: "Choose the database's storage durability", description: "Records `durability` (crash or power) for the database's next start: a Project uses it from its next start. Refused for an engine that cannot keep it (rocksdb and power).", tags: ["database"], requestBody: { required: true, schema: { type: "object", required: ["durability"], properties: { durability: { type: "string", enum: ["crash", "power"] } } } }, responses: { 200: { description: "{ engine, durability, pending? }" }, 400: { description: "Refused, with the reason" } } },
+          spec: { operationId: "setDatabaseStorage", summary: "Choose the database's storage durability", description: "Records `durability` (crash or power) for the database's next start: a Project uses it from its next start. An engine that cannot keep the selected durability refuses to open.", tags: ["database"], requestBody: { required: true, schema: { type: "object", required: ["durability"], properties: { durability: { type: "string", enum: ["crash", "power"] } } } }, responses: { 200: { description: "{ engine, durability, pending? }" }, 400: { description: "Refused, with the reason" } } },
           method: "PUT",
           access: { permissions: ["database.define"] },
           path: "/maintenance/storage",

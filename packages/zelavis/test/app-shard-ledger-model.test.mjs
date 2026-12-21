@@ -9,7 +9,7 @@ import { createMemorySystemStore } from "../dist/system-store.js";
 // A failure names its seed and the last operations so it can be replayed.
 
 const allocation = { projectId: "p", generation: 1, allowedNodeIds: ["n1", "n2"], cpuCores: 3, memoryBytes: 300, diskBytes: 300 };
-const nodes = ["n1", "n2"].map((id) => ({ id, ready: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 }));
+const nodes = ["n1", "n2"].map((id) => ({ id, ready: true, rocksdb: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 }));
 const SHARDS = ["s0", "s1", "s2", "s3"];
 const REPLICA_KEYS = SHARDS.map((shard) => `${shard}.replica`);
 const SHARD_KEYS = [...SHARDS, ...REPLICA_KEYS];

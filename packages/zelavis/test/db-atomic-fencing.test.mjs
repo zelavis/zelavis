@@ -11,8 +11,6 @@ import { partitionKeys, shardMetaKey } from "../dist/db/keys.js";
 import { StoreError } from "../dist/db/errors.js";
 import { memoryKvEngine } from "../dist/db/engines/memory-kv.js";
 import { makeNodeSqliteEngine } from "../dist/db/engines/node-sqlite.js";
-import { makeLmdbEngine } from "../dist/db/engines/lmdb.js";
-import { engineAvailable } from "./_engine-available.mjs";
 import { makeRocksdbJsEngine } from "../dist/db/engines/rocksdb-js.js";
 
 const enc = new TextEncoder();
@@ -32,7 +30,6 @@ const directory = body => {
 const makers = [
   ["memory", () => Effect.succeed(memoryKvEngine())],
   ["node-sqlite", dir => makeNodeSqliteEngine("acme", dir)],
-  ["lmdb", dir => makeLmdbEngine("acme", dir)],
   ["rocksdb-js exclusive process", dir => makeRocksdbJsEngine("acme", dir)],
 ];
 
@@ -182,27 +179,6 @@ test("SQLite: competing real processes never claim the same generation", () => d
     promisify(execFile)(process.execPath, ["--input-type=module", "-e", code, dir], { cwd: new URL("..", import.meta.url) }))));
   const generations = children.flatMap(child => JSON.parse(child.stdout));
   assert.deepEqual(generations.sort((a,b) => a-b), Array.from({ length: 32 }, (_,i) => i+1));
-}))));
-
-
-test("LMDB: another process fences a transaction prepared by the previous session", () => directory(dir => run(Effect.gen(function* () {
-  const engine = yield* makeLmdbEngine("acme", dir);
-  const stale = yield* openPartitionOver("acme", engine);
-  let before;
-  const outcome = yield* error(stale.transact(txn => Effect.gen(function* () {
-    yield* txn.put(1, enc.encode("late"), manifest);
-    const code = `import { Effect } from 'effect';
-      import { makeLmdbStore } from './dist/db/engines/lmdb.js';
-      await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-        const store = yield* makeLmdbStore('acme', process.argv[1]);
-        process.stdout.write(String(store.generation));
-      })));`;
-    const child = yield* Effect.promise(() => promisify(execFile)(process.execPath, ["--input-type=module", "-e", code, dir], { cwd: new URL("..", import.meta.url) }));
-    assert.equal(child.stdout.trim(), "2");
-    before = yield* state(engine);
-  })));
-  assert.equal(outcome?._tag, "WriterFenced");
-  assert.deepEqual(yield* state(engine), before);
 }))));
 
 for (const [name, make] of makers) {

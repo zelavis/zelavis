@@ -22,14 +22,14 @@ manage in one self-hosted platform — and self-hosting a team's tickets, roadma
 a stronger ownership claim than self-hosting a database alone. No implementation exists yet. Do not
 describe either as available in docs, README, dashboard, or marketing copy until it ships.
 
-The difference from Firebase/Supabase is depth and ownership: Zelavis is fully self-hostable, runtime-neutral, and built to scale beyond a single database engine. The database layer is the deepest differentiator — `zelavis/db` is a multi-model object store (event-sourced, tenant-aware, one payload projected through document, column, measure, and graph lenses) on a swappable storage engine. SQLite, RocksDB and LMDB drivers ship today, all over the same store logic through an ordered key-value interface. Official Zelavis Apps are locally physically sharded from creation: one logical App database routes stable virtual shard ranges across several SQLite files even when every placement is on one Node. Tenant placement, replication, failover, shard movement, and exceptional Tenant subdivision build on that same topology instead of introducing a second distributed architecture later. The event log is the natural replication stream and `tenant_id` is the normal first partition key. That is the same role Vitess plays for MySQL, but Zelavis is not coupled to any single SQL engine. Replicas do not imply multiple writable owners; multi-writer consistency requires a separate explicit data specification.
+The difference from Firebase/Supabase is depth and ownership: Zelavis is fully self-hostable, runtime-neutral, and built to scale beyond a single database engine. The database layer is the deepest differentiator — `zelavis/db` is a multi-model object store (event-sourced, tenant-aware, one payload projected through document, column, measure, and graph lenses) on a swappable storage engine. SQLite and RocksDB share the same store logic through an ordered key-value interface. Official Zelavis Apps are locally physically sharded from creation: one logical App database routes stable virtual shard ranges across several SQLite files even when every placement is on one Node. Tenant placement, replication, failover, shard movement, and exceptional Tenant subdivision build on that same topology instead of introducing a second distributed architecture later. The event log is the natural replication stream and `tenant_id` is the normal first partition key. That is the same role Vitess plays for MySQL, but Zelavis is not coupled to any single SQL engine. Replicas do not imply multiple writable owners; multi-writer consistency requires a separate explicit data specification.
 
 Zelavis should be able to host websites itself on user-controlled infrastructure. Managed deployment providers may be optional targets through plugins, but they are not the default hosting model and must not replace native Zelavis website hosting.
 
 ## Product Positioning
 
 Supported storage engines follow [the owner decision](.agents/references/storage-engine-policy.md):
-SQLite by default, optional LMDB and RocksDB. Both libSQL targets are retired;
+SQLite by default and RocksDB for scale-out. Both libSQL targets are retired;
 do not restore aliases or silently replace them with Turso Database.
 
 The canonical public tagline is:
@@ -1234,17 +1234,28 @@ Key rules:
 - Storage is an ordered key-value engine. Lenses are key ranges, a posting is a
   key with no value, and a transaction is one atomic batch with reads overlaying
   it. An engine implements `get`, `scan`, `write` and `close`; nothing above it
-  knows which engine it is. SQLite (default), RocksDB and LMDB ship today; all but SQLite are optional peer dependencies, selected with `engine` when a database is opened. SQLite is the default because it is the only one needing no native build; LMDB is fastest while the working set fits in memory, and RocksDB stores roughly six times more per byte and barely slows when it does not.
+  knows which engine it is. SQLite and RocksDB are the only supported
+  persistent engines. SQLite ships with Node and is the default. RocksDB
+  is an optional runtime peer. Test both in the workspace. Reject unknown
+  engine names without aliases or fallback.
+- The original native App shards use SQLite. Fabric pins every additional
+  placement's engine in its ledger and starts the Project's RocksDB policy
+  when it reserves a new primary on another Node. Later new primaries use
+  RocksDB, and replicas inherit their primary's engine. The Agent persists
+  the grant's engine and acquires the fixed prebuilt binding on first use
+  under its own data directory. This optional acquisition runs after base
+  installation, using only pinned, digest-checked npm tarballs without
+  lifecycle scripts or a compiler. Existing placements retain their engine.
 - What a returned commit survives is an open-time choice, `durability`:
   `crash` (default) or `power` (a device flush before a commit returns; on
   macOS SQLite needs `fullfsync` for that), reported by
-  health. An engine that cannot keep `power` refuses it at open (RocksDB's
-  binding) rather than giving the weaker promise. Batches ready together
-  share one engine commit (group commit: LMDB's binding, `sqlite-kv.ts` for
-  SQLite), but each stays its own atomic unit: its conditions are checked after
-  the batches ahead of it, a refused or failed batch leaves the others intact,
-  no batch is answered before the commit returns, and a queued batch is always
-  answered. Under Node, SQLite checkpoints run on one process-wide thread
+  health. RocksDB requires a binding with `syncWal` to open in `power`
+  mode. SQLite groups ready batches in one transaction in `sqlite-kv.ts`.
+  RocksDB commits each batch separately and shares a WAL sync in `power`
+  mode. Keep each batch atomic and check its conditions after the preceding
+  batches. A refused or failed batch leaves the others intact. Always answer
+  every queued batch and wait for the required durability before reporting
+  success. Under Node, SQLite checkpoints run on one process-wide thread
   (`sqlite-checkpointer.ts`), never inside a commit; SQLite's own checkpoint stays
   on as a raised backstop, never off, so the log is bounded without that thread.
   A test that needs commits still in the log opens its shard with
@@ -1280,11 +1291,9 @@ Key rules:
   second writer on the same claim is caught by the revision, never trusted.
   Reject unsupported coordination; do not emulate shared-writer fencing with
   a read followed by an unconditional write. RocksDB's exclusive-file mode
-  is local single-process ownership, not concurrent takeover. LMDB batches use
-  abortable child transactions: queued transaction callbacks alone can commit
-  earlier mutations when the callback throws. Keep current ownership metadata
-  through recovery; restoring an old authority snapshot requires a separate
-  disaster-recovery protocol.
+  provides local single-process ownership only. Keep current ownership
+  metadata through recovery. Restoring an old authority snapshot requires a
+  separate disaster-recovery protocol.
 - A partition admits one writer at a time. Every partition write reads state
   and writes it back changed, so two in flight on an asynchronous engine read
   the same value and one is lost. Writers to different partitions on one shard
@@ -1457,8 +1466,8 @@ Key rules:
   its last batch, so the copy can still `rebuildLenses`.
 - A read of several steps — resolving a query, then reading what it named —
   answers from one snapshot of its shard (`store.reading`; every engine's
-  `snapshot`: a read transaction on a second connection for the SQLite
-  family, LMDB's read transaction, a RocksDB transaction, an array the memory
+  `snapshot`: a read transaction on a second connection for SQLite,
+  a RocksDB transaction, an array the memory
   engine never mutates). Document, KV, event, time-series reads and a backup
   export each run in one. Writes, upkeep and the beliefs a partition handle
   keeps (its revision, lens state, fence and relocation) never read a snapshot: a stale

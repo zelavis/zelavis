@@ -72,7 +72,7 @@ export const platformTabs: readonly PlatformTab[] = [
 		highlights: [
 			'Single payload projected into 4 data models',
 			'Deterministic event-log replication stream',
-			'Pluggable engines: SQLite, RocksDB, LMDB',
+			'Pluggable engines: SQLite and RocksDB',
 		],
 	},
 	{

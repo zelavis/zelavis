@@ -171,6 +171,7 @@ export function createProjectDispatchHttpsServer(options: {
       const measured = options.capacity ? yield* Effect.result(integration(() => options.capacity!())) : undefined;
       reply(response, 200, JSON.stringify({ agentId: options.agentId, nodeId: options.nodeId, ready: options.isReady?.() ?? true,
         ...(options.httpReplicas ? { replicaArtifacts: options.httpReplicas.artifacts } : {}),
+        ...(options.shards?.rocksdb ? { rocksdb: true } : {}),
         ...(measured && Result.isSuccess(measured) ? { capacity: measured.success } : {}) }));
       return;
     }
@@ -417,12 +418,14 @@ export function probeProjectAgent(destination: NodeDestination,
       response.once("end", () => {
         try {
           const body = parseJson(Buffer.concat(chunks).toString("utf8"), objectFields<{
-            agentId?: unknown; nodeId?: unknown; ready?: unknown; capacity?: unknown; replicaArtifacts?: unknown;
-          }>({agentId: optional(isUnknown), nodeId: optional(isUnknown), ready: optional(isUnknown), replicaArtifacts: optional(isUnknown), capacity: optional(isUnknown)}));
+            agentId?: unknown; nodeId?: unknown; ready?: unknown; capacity?: unknown; replicaArtifacts?: unknown; rocksdb?: unknown;
+          }>({agentId: optional(isUnknown), nodeId: optional(isUnknown), ready: optional(isUnknown), replicaArtifacts: optional(isUnknown),
+            capacity: optional(isUnknown), rocksdb: optional(isUnknown)}));
           const ready = response.statusCode === 200 && body.agentId === destination.agentId &&
             body.nodeId === nodeId && body.ready === true;
           const capacity = ready ? capacityOf(body.capacity) : undefined;
-          resolve({ ready, ...(capacity ? { capacity } : {}), ...(ready && validArtifacts(body.replicaArtifacts) ?
+          resolve({ ready, ...(capacity ? { capacity } : {}), ...(ready && body.rocksdb === true ? { rocksdb: true } : {}),
+            ...(ready && validArtifacts(body.replicaArtifacts) ?
             { replicaArtifacts: body.replicaArtifacts } : {}) });
         } catch { resolve({ ready: false }); }
       });
@@ -675,16 +678,16 @@ export function createHttpsProjectDispatcher(options: {
       const grant = yield* integration(() => signAppShardGrant(options.privateKey, {
         keyId: options.keyId, agentId: target.agentId, nodeId: request.nodeId, projectId: request.projectId,
         incarnation: request.incarnation, shardId: request.shardId, epoch: request.epoch, state: request.state,
-        durability: request.durability, issuedAt, expiresAt: issuedAt + APP_SHARD_GRANT_MAX_MS,
+        durability: request.durability, engine: request.engine, issuedAt, expiresAt: issuedAt + APP_SHARD_GRANT_MAX_MS,
       }));
       const cache = request.state === "committed" ? yield* issuer.forShard(
         JSON.stringify(["shard", request.projectId, request.incarnation, request.shardId, request.epoch]),
         grant, { agentId: target.agentId, nodeId: request.nodeId }) : undefined;
       const answered = yield* postJson(target, "/v1/shards/grants", { grant, cache });
-      if (typeof answered.state !== "string" || typeof answered.epoch !== "number") {
+      if (answered.state !== request.state || answered.epoch !== request.epoch) {
         return yield* new IntegrationFailure(new Error("The Agent answered a shard grant with something that is not an acknowledgement."));
       }
-      return { state: answered.state, epoch: answered.epoch };
+      return { state: request.state, epoch: request.epoch };
     })),
     authorizeAppShardAccess: (request) => presentProtocol(Effect.gen(function* () {
       const target = yield* destination(request.nodeId);

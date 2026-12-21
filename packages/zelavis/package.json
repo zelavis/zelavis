@@ -88,10 +88,6 @@
       "types": "./dist/db/node-host.d.ts",
       "import": "./dist/db/node-host.js"
     },
-    "./db/lmdb": {
-      "types": "./dist/db/engines/lmdb.d.ts",
-      "import": "./dist/db/engines/lmdb.js"
-    },
     "./db/schema": {
       "types": "./dist/db/schema/index.d.ts",
       "import": "./dist/db/schema/index.js"
@@ -252,7 +248,6 @@
     "@zelavis/marketplace": "workspace:*",
     "@zelavis/ui": "workspace:*",
     "h3-js": "^4.5.0",
-    "lmdb": "^3.5.9",
     "typescript": "^7.0.2",
     "usearch": "^2.26.4",
     "alchemy": "2.0.0-beta.81",
@@ -273,7 +268,6 @@
     "@harperfast/rocksdb-js": "^2.9.1",
     "@redis/client": "^6.3.0",
     "h3-js": "^4.5.0",
-    "lmdb": "^3.5.9",
     "usearch": "^2.15.0"
   },
   "peerDependenciesMeta": {
@@ -281,9 +275,6 @@
       "optional": true
     },
     "@redis/client": {
-      "optional": true
-    },
-    "lmdb": {
       "optional": true
     },
     "h3-js": {

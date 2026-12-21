@@ -365,6 +365,7 @@ test("the channel carries replica intent and rejects a ledger entry without a ro
   const { channel, seen } = channelWith((n) => ({
     status: 200,
     body: [{ placement: replica }, { revision: 1, callerNodeId: "node-a", placements: [replica] },
+      { revision: 1, callerNodeId: "node-a", placements: [{ ...replica, engine: "rocksdb" }] },
       { revision: 2, callerNodeId: "node-a", placements: [entry({ role: undefined })] }][n - 1],
   }));
   const proposal = {
@@ -374,6 +375,7 @@ test("the channel carries replica intent and rejects a ledger entry without a ro
   assert.deepEqual(await run(channel.request(proposal)), { nodeId: replica.nodeId });
   assert.deepEqual(seen[0].body, { ...proposal, protocolVersion: 1, projectId: "p 1" });
   assert.deepEqual((await run(channel.list)).placements, [replica]);
+  assert.deepEqual((await run(channel.list)).placements, [{ ...replica, engine: "rocksdb" }]);
   assert.match((await run(Effect.flip(channel.list))).reason, /malformed ledger/);
 });
 

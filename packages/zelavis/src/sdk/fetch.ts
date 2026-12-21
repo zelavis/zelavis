@@ -1,5 +1,6 @@
 import { createAppClient, createMcpSubclient, type ZelavisAppClient, type ZelavisAppClientOptions, type ZelavisAppClientShape, type ZelavisTypedAppConnection } from "./app-client.js";
 export type * from "./app-client.js";
+import type { EngineName } from "../db/storage-engine.js";
 import type {
   ZelavisDrDrillRecord,
   ZelavisProjectUsageSummary,
@@ -972,6 +973,7 @@ export interface ZelavisShardReplica {
   readonly nodeId?: string;
   readonly epoch?: number;
   readonly state?: string;
+  readonly engine?: "sqlite" | "rocksdb";
   readonly status: "seeding" | "following" | "behind" | "unavailable";
   readonly heldAsOf?: string;
   readonly lagMillis?: number;
@@ -985,6 +987,7 @@ export interface ZelavisShardDescription {
   readonly nodeId?: string;
   readonly epoch?: number;
   readonly state?: string;
+  readonly engine?: "sqlite" | "rocksdb";
   /** False for a remote shard the Project could not open because its Node is not answering; it is tried again in the background. */
   readonly available?: boolean;
   readonly replica?: ZelavisShardReplica;
@@ -1567,6 +1570,7 @@ export interface ZelavisShardPlacement {
   readonly virtualRanges: readonly number[];
   readonly resources: ZelavisShardPlacementResources;
   readonly durability: "crash" | "power";
+  readonly engine?: "sqlite" | "rocksdb";
   readonly revision: number;
   readonly requestFingerprint: string;
   readonly epoch: number;
@@ -1812,7 +1816,7 @@ export interface ZelavisProjectsClient {
    * database, which the operator does with the Project stopped, so there is no SDK operation for it. Needs
    * `database.backup`. Same contract as `zelavis projects create-image`.
    */
-  createDatabaseImage(projectId: string, input: { readonly name: string; readonly engine?: "sqlite" | "lmdb" | "rocksdb" }): Promise<ZelavisDatabaseImage>;
+  createDatabaseImage(projectId: string, input: { readonly name: string; readonly engine?: EngineName }): Promise<ZelavisDatabaseImage>;
   /** The images the host holds. Needs `database.backup`. Same contract as `zelavis projects images`. */
   databaseImages(projectId: string): Promise<readonly ZelavisDatabaseImage[]>;
   /** Remove an image for good; `confirm` repeats its name. Needs `database.backup`. Same contract as `zelavis projects delete-image`. */

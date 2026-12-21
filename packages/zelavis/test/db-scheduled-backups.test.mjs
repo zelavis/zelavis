@@ -6,7 +6,6 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { engineAvailable } from "./_engine-available.mjs";
 import { openNodeDatabase } from "../dist/db/node-host.js";
 import { defineDatabaseService } from "../dist/db/index.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
@@ -203,9 +202,8 @@ test("a restore drill restores the newest run into a fresh directory, opens it, 
   assert.match(failed.drill.error, /decrypt/);
 });
 
-for (const name of ["sqlite", "rocksdb", "lmdb"]) {
+for (const name of ["sqlite", "rocksdb"]) {
   test(`${name}: local and foreign drills read the backed-up engine, including an empty database`, async (t) => {
-    if (name === "lmdb" && !engineAvailable("lmdb")) return t.skip("lmdb is not installed");
     const root = scratch(t, "zv-drill-engine-");
     const target = { kind: "directory", path: join(root, "offsite") };
     const source = await openNodeDatabase({ directory: join(root, "source", "shards"), engine: { name }, crossTenantRefresh: false });

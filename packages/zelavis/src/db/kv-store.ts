@@ -471,8 +471,8 @@ const openPartition = (
    * commit reads the log's head, `nextSeq` the identifier counter, a seal the
    * blobs it folds into. On an engine whose reads and writes are asynchronous,
    * two of those in flight at once read the same value and the second write
-   * replaces the first — a commit that returned and left no trace. LMDB and
-   * RocksDB each lost 31 of 32 concurrent commits that way.
+   * replaces the first — a commit that returned and left no trace. RocksDB
+   * lost 31 of 32 concurrent commits that way.
    *
    * The permit is the partition's, so writes to different partitions on one
    * shard do not wait for each other; the engine still applies each batch

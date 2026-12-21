@@ -9,7 +9,6 @@ import { compareKeys, partitionKeys, seqOf } from "../dist/db/keys.js";
 const { term: termKey, termPrefix } = partitionKeys("kv");
 import { memoryKvEngine } from "../dist/db/engines/memory-kv.js";
 import { makeNodeSqliteEngine } from "../dist/db/engines/node-sqlite.js";
-import { makeLmdbEngine } from "../dist/db/engines/lmdb.js";
 import { makeRocksdbJsEngine } from "../dist/db/engines/rocksdb-js.js";
 import { engineAvailable } from "./_engine-available.mjs";
 import { startRemoteShardAgent } from "./_remote-shard-fixture.mjs";
@@ -24,7 +23,6 @@ const remote = await startRemoteShardAgent();
 const engines = [
   ["memory", () => Effect.succeed(memoryKvEngine()), true],
   ["sqlite", (dir) => makeNodeSqliteEngine("kv", dir), true],
-  ["lmdb", (dir) => makeLmdbEngine("kv", dir), engineAvailable("lmdb")],
   ["rocksdb-js", (dir) => makeRocksdbJsEngine("kv", dir), engineAvailable("@harperfast/rocksdb-js")],
   ["remote", () => remote.freshEngine(), true],
 ];

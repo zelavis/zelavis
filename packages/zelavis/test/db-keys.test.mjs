@@ -201,7 +201,7 @@ test("equal values tie-break by identifier, and the lens keeps to its own range"
 });
 
 test("decoding a key held in a shared buffer reads the key and leaves it alone", () => {
-  // LMDB returns keys as Buffers that view a larger pool. A decoder that copied
+  // A key can be a Buffer backed by a larger pool. A decoder that copied
   // with `slice` would get a view instead, read the pool's first bytes, and
   // write its bit flips back into the caller's key.
   for (const value of [-2.5, 0, 7, 1e21, "a", null, true]) {

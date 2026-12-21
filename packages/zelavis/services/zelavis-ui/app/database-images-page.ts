@@ -38,7 +38,7 @@ export const databaseImagesScreen = Effect.fn("ui.databaseImages")(function*(con
   const nameInput = node("input", { name: "name", placeholder: "nightly-2026-10-30", "aria-label": "Image name", autocomplete: "off", required: "", maxlength: "64" });
   const engine = node("select", { name: "engine", "aria-label": "Image engine" },
     node("option", { value: "" }, "The database's own engine"), node("option", { value: "sqlite" }, "sqlite"),
-    node("option", { value: "lmdb" }, "lmdb"), node("option", { value: "rocksdb" }, "rocksdb"));
+    node("option", { value: "rocksdb" }, "rocksdb"));
   const create = node("form", { class: "form" },
     node("label", {}, node("span", {}, "Name"), nameInput), node("label", {}, node("span", {}, "Engine"), engine),
     node("button", { type: "submit", class: "primary" }, "Create image"));

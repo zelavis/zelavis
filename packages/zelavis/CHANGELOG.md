@@ -95,7 +95,7 @@
   Time series are not carried (their points are derived from the restarted event log; register the series again and rebuild it). The kept data is listed and removed from each Project card, over
   HTTP (`GET|DELETE /runtime/projects/:id/retained-data`), the SDK (`projects.retainedData`, `removeRetainedData`) and the CLI (`zelavis projects retained-data|remove-retained-data`).
 - 0f0457f: Database images record a SHA-256 digest per shard and can be verified, deleted and pruned to the newest N, through HTTP, the SDK (`verifyDatabaseImage`, `deleteDatabaseImage`, `pruneDatabaseImages`), the CLI (`verify-image`, `delete-image`, `prune-images`) and a new Database → Images dashboard page.
-- 4f6719c: Add database images: a physical backup of the whole database made through the ordered key-value interface alone, so any engine images into any other. `db.maintenance.image(destination)` copies every shard (topology and global included) from one snapshot each into an empty engine; on a Node host `POST database/maintenance/images` (`{ name, engine? }`), `GET database/maintenance/images`, `client.projects.createDatabaseImage` and `databaseImages`, and `zelavis projects create-image <id> <name> [--storage sqlite|lmdb|rocksdb|libsql]` and `images <id>` write it as an ordinary shard directory under the database's `images/` folder, named, renamed into place only once whole. An image opens as a database in the engine it was written in. There is deliberately no restore route: replacing the live database is the operator's, with the Project stopped. All need `database.backup`.
+- 4f6719c: Add database images: a physical backup of the whole database made through the ordered key-value interface alone, so any engine images into any other. `db.maintenance.image(destination)` copies every shard (topology and global included) from one snapshot each into an empty engine; on a Node host `POST database/maintenance/images` (`{ name, engine? }`), `GET database/maintenance/images`, `client.projects.createDatabaseImage` and `databaseImages`, and `zelavis projects create-image <id> <name> [--storage sqlite|rocksdb|libsql]` and `images <id>` write it as an ordinary shard directory under the database's `images/` folder, named, renamed into place only once whole. An image opens as a database in the engine it was written in. There is deliberately no restore route: replacing the live database is the operator's, with the Project stopped. All need `database.backup`.
 - 0f0457f: Sagas across Tenants run on Effect's workflow model with a durable engine recorded in the database (`db.workflowEngine`): each completed step is recorded and never run again, compensations run on failure, unfinished executions resume after a restart, `tenantWriteActivity` writes each Tenant exactly once and `startFromOutbox` starts executions from a Tenant's outbox. Recorded executions are listed through `GET …/database/workflows/executions`, `client.projects.workflowExecutions` and `zelavis projects workflows`.
 - 4326e6b: Give every Tenant its own storage partition in `zelavis/db`. Everything a Tenant stores (records, postings, its event log, identities, counters) now lives in one key range of its shard, with its own identifiers, its own log positions and its own writer. Isolation follows from the key layout rather than from each lens remembering to scope itself, and a transaction cannot touch another Tenant's keys. Shards written by earlier builds are refused with a format error: delete and recreate development databases.
   
@@ -122,7 +122,7 @@
   Resume an interrupted move from where it stopped: a seed marks itself unfinished until its last batch (`stats.seeding`), so a resume carries a finished copy on from the target's head and copies again only when the seed was cut off or the source has compacted past it. Restore an empty or purged tenant under the backup's own identifiers, reserving them first (`reserve`) so nothing written meanwhile can take one; a merge, or a tenant where live records hold some of them, still remaps. A backup no longer carries time-series state, which is a position in the old log, and applying an event marks its identifier taken. The documents implementation is split by concern into `document-*.ts` modules behind the unchanged `documents.ts` surface.
 - f88cb26: Emit messages with a write. `documents.write({ emit })` records each message in the Tenant's outbox in the same transaction as the batch's changes, so a message exists exactly when the change it describes does, and `outbox.emit` emits one on its own. `outbox.read({ after, limit, topic })` returns messages in commit order with the same `{ messages, cursor, more }` paging as event reads; delivery is at least once, so consumers deduplicate by message id and `outbox.remove({ ids })` what they have handled. An id the outbox holds is refused (`MessageExists`, 409) and a malformed message (`InvalidMessage`, 400). The same through HTTP (`…/database/outbox/messages`, `emit` on `…/documents/write`), the SDK (`client.data(id).outbox`, `emit` on `documents.write`) and the CLI (`zelavis data outbox`, `outbox-emit`, `outbox-remove`, `--emit`). Reading needs only data-read authority.
   
-  Read several steps from one moment. Every engine now takes snapshots (a read transaction on a second connection for SQLite and libSQL, LMDB's read transaction, a RocksDB transaction, remote libSQL's read transaction, an immutable array in memory), and document, KV, event and time-series reads and backup exports each answer from one, so a query no longer sees a write that landed between resolving its matches and reading them. Writes and a partition's own beliefs always read the shard as it is. SQLite and libSQL engines must be files: an in-memory database has no second connection to read a snapshot from, and is refused.
+  Read several steps from one moment. Every engine now takes snapshots (a read transaction on a second connection for SQLite and libSQL, a RocksDB transaction, remote libSQL's read transaction, an immutable array in memory), and document, KV, event and time-series reads and backup exports each answer from one, so a query no longer sees a write that landed between resolving its matches and reading them. Writes and a partition's own beliefs always read the shard as it is. SQLite and libSQL engines must be files: an in-memory database has no second connection to read a snapshot from, and is refused.
   
   Stop binding a Tenant handle to a shard. Each operation now runs against the placement routing names as it starts, under an in-process lease, so a handle taken before a move works after it (it used to keep writing to the old shard, refused for ever, and reading it empty), and no operation spans two placements. Once routing moves, a move waits for operations still using the old shard (`drainTimeout`, default 30 seconds; past it `PlacementInUse` with routing moved, finished by `resume`) and then removes the Tenant from the old shard entirely, fence included, instead of leaving a fence there for ever.
   
@@ -224,7 +224,7 @@
   (the change feed) so a follower wakes on a write instead of polling. Log holds move with a partition: a move carries the
   live holds to the target. Cross-Tenant indexes take `crossTenantRefresh.notifications`, so a write they did not see is
   read without waiting for the sweep.
-- 0f0457f: Remove the libSQL and remote libSQL storage adapters, public subpaths, optional peers and configuration. SQLite remains the default; LMDB and RocksDB remain optional. Unsupported engine names are refused explicitly rather than falling back to another engine. Replication continues through Zelavis's engine-neutral event log.
+- 0f0457f: Remove the libSQL and remote libSQL storage adapters, public subpaths, optional peers and configuration. SQLite remains the default. RocksDB remains optional. Unsupported engine names are refused explicitly rather than falling back to another engine. Replication continues through Zelavis's engine-neutral event log.
 - 0f0457f: Backup restore drills: restore a schedule's newest run into a fresh directory, open it, and record what it held with measured RTO and RPO, for Projects (`drillBackup`, `zelavis projects drill-backup`) and the Platform (`client.runtime.backups.drill`, `zelavis backups drill`), with a Drill button in the dashboard.
 - 0f0457f: Scheduled, encrypted, off-site backups: cron schedules (Effect `Cron`) that image the whole database, seal it with AES-256-GCM per part under a per-schedule key answered once as `recoveryKey`, and write it to an S3-compatible bucket or directory that passed the conditional-write probe, manifest last; retention, recorded runs, verification and restore through HTTP, the SDK, the CLI and the dashboard's Database → Images.
 - 0f0457f: Activating a schema version now declares what it implies, safely: prose fields become searchable, numeric fields measures, a single reference an edge, and the new `GeometryField` (`coordinates: "wgs84"`, `resolution`) and `VectorField` (`model`, `modelVersion`, `dimension`, `metric`) the spatial index and the embedding. Nothing is inferred from a field that does not state it, hand-made declarations are kept, and the next activation replaces only what the previous one derived. Activation is a durable workflow: intent, apply and re-derive postings, publish in one transaction; one whose declarations stored documents break is refused (`SchemaActivationRefused`, 400) and leaves the collection as it was, and one cut off by a crash finishes when the database opens. The answer carries `activation: { applied, skipped, documents }`. Pending activations are listed and resumed through `tenant.schemas.pendingActivations`/`resumeActivations`, `GET|POST data/schemas/collections/activations[/resume]`, `client.data(p).schemas.activations()`/`resumeActivations()` and `zelavis data schema-activations`/`resume-schema-activations`. The dashboard's content-type builder and schema editor offer Geometry and Vector fields and report what an activation declared.
@@ -235,7 +235,7 @@
 - 0f0457f: Require explicit `--project-permission` grants when creating a Project-scoped service account. Naming a Project no longer silently adds operator, settings, identity or data authority; Platform-wide `--permission` grants remain separate.
 - 0f0457f: The SDK client gains deadlines (`timeoutMs`), cancellation (`signal`), opt-in retries that repeat only idempotent requests or writes carrying an idempotency key (Effect `Schedule`, exponential backoff with jitter), typed failures (`ZelavisClientHttpError` with `code`, `operation` and `retryable`; `ZelavisClientTransportError`; `ZelavisClientAbortError`) and `pages()` for every cursor-paged operation.
 - 0f0457f: Add phrase-pair postings, query-time synonyms, globally comparable scatter text ranking and bounded text/vector reciprocal-rank fusion. Expose typed search statistics, hybrid queries and operator scatter through HTTP, SDK and CLI with validation and parity coverage.
-- 0f0457f: Databases take a `durability` choice when they open: `crash` (default) or `power`, which flushes every commit to the device on SQLite and LMDB and is refused by RocksDB. Database health reports the engine and durability. Followers can acknowledge the positions they hold, and `writeAcknowledged` waits for a number of them before a write is treated as kept, failing with `FollowersNotAcknowledged` without undoing it.
+- 0f0457f: Databases take a `durability` choice when they open: `crash` (default) or `power`, which flushes every commit to the device on SQLite and is refused by RocksDB. Database health reports the engine and durability. Followers can acknowledge the positions they hold, and `writeAcknowledged` waits for a number of them before a write is treated as kept, failing with `FollowersNotAcknowledged` without undoing it.
 - 0f0457f: Project storage gains quotas (total and per-file bytes, enforced on every write, import and upload) and signed, single-use direct uploads: an HMAC-bound link a browser sends bytes to without credentials, staged with their SHA-256 until an authorized caller confirms them, with abandoned uploads cleaned up. Available through `storage/quota`, `storage/uploads*`, the Platform's public `runtime/projects/:id/uploads/:token`, the SDK storage client, `zelavis storage quota|set-quota|create-upload|upload|confirm-upload|cleanup-uploads`, and the dashboard's storage page.
 - b7e5333: Back up and restore a Tenant from the SDK and the CLI, and choose the restore mode over HTTP. `client.projects.exportTenant(projectId, { tenantId? })` and `client.projects.restoreTenant(projectId, backup, { into?, tenantId? })`, and `zelavis projects export-tenant <id> [--tenant T] [--output FILE]` and `zelavis projects restore-tenant <id> --file FILE [--into empty|purge|merge]`, reach the database's backup routes through the Project proxy and need `project.runtime.manage`. The restore route now takes `into` (`empty`, `purge`, `merge`); it used to ignore it and always restore as `empty`, so a purge or merge restore could only be run in-process. A restore mode that is not one of the three is refused with `InvalidRestoreMode` (400) before anything is written, where the JS API used to replay the backup over live data without checking that the Tenant was empty. The runtime API's `restoreTenant` takes the same options and returns the whole result (`tenantId`, `events`, `removed`, `superseded`).
 - 362ae43: Branch a Tenant: `db.branchTenant(tenant, into, { outbox })` makes `into` a new Tenant holding a copy of `tenant` as of one position of its log (records, history, definitions, projection and time-series state and idempotency receipts), taken while the source keeps taking writes and while it may be moved: only the branch is leased for the copy, the source is read a page at a time. The source's undelivered outbox messages stay with it by default (`outbox: "leave"`, retracted in the branch's own log after the branch point) or are copied with `outbox: "copy"`. The branch keeps the source's identifiers and log positions and records its lineage, so a cursor or checkpoint from before the branch point carries on in it. A divided Tenant branches into one divided the same way, part by part, each part as of its own position (per-part consistency only; there is no one moment across parts). Until a copy is whole it answers `TenantBranching`; running the branch again, or opening the database again, finishes one that was cut off. Also `POST database/tenants/:tenantId/branch` (needs `database.restore`), `client.projects.branchTenant`, `zelavis projects branch-tenant --tenant T --to NEW [--outbox leave|copy]` and a Branch action on the dashboard's Database → Tenants page. Merging a branch back is not supported.
@@ -1242,11 +1242,7 @@
   optional peer dependencies and say which package is missing when one is asked
   for and absent.
 
-  Which to pick is a question about the working set rather than about speed. LMDB
-  is three to four times faster than everything else while the data fits in
-  memory, which on a 64 GB machine is roughly forty million objects. RocksDB holds
-  the same data in about a sixth of the space and barely slows when the cache goes
-  cold, so it is the engine that keeps working once the data outgrows the machine.
+  RocksDB performed well on larger working sets with a cold cache.
   libSQL is for replicating from a remote primary rather than for local speed.
 
   `openLibsqlDatabase` and `makeLibsqlDatabase` are removed. They existed only
@@ -1289,27 +1285,6 @@
   Verified against a real Turso database, and the contract tests skip when
   `TURSO_URL` and `TURSO_TOKEN` are unset. Prefer an embedded replica wherever a
   local file is possible: here every read is a round trip.
-- 48dbb58: Add an LMDB storage engine.
-
-  A memory-mapped B+tree, so a third shape beside the SQL b-trees and the LSM
-  tree — and the one that answers reads without decoding anything. It is the
-  fastest engine on every measured axis: six times SQLite on the cross-model
-  query, nearly five times on posting scans, three times on point reads, and it
-  ingests fastest as well. It pays in space, taking more disk than SQLite and five
-  times more than RocksDB.
-
-  Adding it took one file and no changes above it, which is the clearest evidence
-  so far that the key-value interface is the right seam. It joins the conformance
-  suite and the object-store contract like every other engine.
-
-  It also corrects an earlier reading of the benchmark. Building the measure
-  vector looked storage-independent because three engines all took about the same
-  time; LMDB does it in a third of that, so the work was in the read path after
-  all rather than in the JavaScript above it.
-
-  `lmdb` is an optional peer dependency. Whether it should displace SQLite as the
-  default is left open: it is faster everywhere measured, but SQLite ships inside
-  Node and needs no native build.
 - 7e5cc15: Aggregate a collection without reading its documents.
 
   A collection can declare a `MeasureDefinition`: a name and the field holding a
@@ -2559,10 +2534,9 @@
   `nextSeq`, sealing, compaction and both lens rebuilds read state and write it
   back the same way. On an engine whose reads and writes are asynchronous, two
   of those in flight at once read the same value, and the second write replaced
-  the first. With LMDB and RocksDB, 31 of 32 concurrent commits returned
-  successfully and left no event behind, and on LMDB concurrent `nextSeq` calls
-  handed one identifier to two objects. SQLite and libSQL were unaffected only because their drivers
-  never interleaved.
+  the first. On RocksDB, 31 of 32 concurrent commits returned successfully
+  and left no event behind. SQLite and libSQL were unaffected only because
+  their drivers never interleaved.
 
   Each store now admits one writer at a time. Reads take no permit and still see
   committed state, and nothing holding the permit waits on another write, so

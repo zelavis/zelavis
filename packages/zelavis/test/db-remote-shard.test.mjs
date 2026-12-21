@@ -5,10 +5,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { Deferred, Effect, Fiber } from "effect";
 import { makeDatabase, partitionMapFor } from "../dist/db/index.js";
-import { makeNodeSqliteStore } from "../dist/db/engines/node-sqlite.js";
+import { makeNodeSqliteEngine, makeNodeSqliteStore } from "../dist/db/engines/node-sqlite.js";
+import { makeBoundedRocksdbJsEngine, makeRocksdbJsEngine } from "../dist/db/engines/rocksdb-js.js";
 import { remoteShardAccess } from "../dist/db/engines/remote-kv.js";
 import { ReadBudgetExceeded } from "../dist/db/errors.js";
 import { openShardOverKv } from "../dist/db/kv-store.js";
+import { engineAvailable } from "./_engine-available.mjs";
 import { startRemoteShardAgent } from "./_remote-shard-fixture.mjs";
 
 const remote = await startRemoteShardAgent();
@@ -94,6 +96,103 @@ test("a rebalance moves tenants onto the remote shard and back", async (t) => {
       assert.deepEqual(yield* titles(db, tenant), expected(tenant));
     }
   })));
+});
+
+test("tenants move between local SQLite and a remote RocksDB shard and survive an Agent restart",
+  { skip: engineAvailable("@harperfast/rocksdb-js") ? false : "rocksdb is not installed" }, async (t) => {
+    const dir = withDirectory(t);
+    const host = await startRemoteShardAgent({ autoClose: false, shards: { openEngine: makeBoundedRocksdbJsEngine } });
+    t.after(() => host.close());
+    await host.commit("rocks");
+    const open = (reads) => databaseOn(dir, "rocks", () => host.engine("rocks"), reads);
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const db = yield* open(yield* host.reads("rocks"));
+      yield* seed(db, tenantsNames);
+      yield* db.movement.rebalance(allOn("s1", 2));
+      for (const tenant of tenantsNames) assert.deepEqual(yield* titles(db, tenant), expected(tenant));
+      yield* db.movement.rebalance(allOn("s0", 3));
+      for (const tenant of tenantsNames) assert.deepEqual(yield* titles(db, tenant), expected(tenant));
+      yield* db.movement.rebalance(allOn("s1", 4));
+    })));
+    await host.restart();
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const db = yield* open(yield* host.reads("rocks"));
+      const before = host.agent.shardReadsServed();
+      for (const tenant of tenantsNames) assert.deepEqual(yield* titles(db, tenant), expected(tenant));
+      assert.equal(host.agent.shardReadsServed(), before + tenantsNames.length);
+    })));
+  });
+
+test("an unbounded remote RocksDB engine refuses pushed-down reads without a writer fallback",
+  { skip: engineAvailable("@harperfast/rocksdb-js") ? false : "rocksdb is not installed" }, async (t) => {
+    const dir = withDirectory(t);
+    const host = await startRemoteShardAgent({ autoClose: false, shards: { openEngine: makeRocksdbJsEngine } });
+    t.after(() => host.close());
+    await host.commit("rocks");
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      let calls = 0;
+      const engineFor = () => Effect.map(host.engine("rocks"), engine => ({ ...engine,
+        get: key => { calls++; return engine.get(key); },
+        scan: (prefix, options) => { calls++; return engine.scan(prefix, options); },
+        snapshot: Effect.map(engine.snapshot, reader => ({
+          get: key => { calls++; return reader.get(key); },
+          scan: (prefix, options) => { calls++; return reader.scan(prefix, options); },
+        })) }));
+      const reads = yield* host.reads("rocks");
+      const db = yield* databaseOn(dir, "rocks", engineFor, reads);
+      const tenant = tenantsNames.find(name => db.shardOf(name) === "s1");
+      yield* seed(db, [tenant]);
+      calls = 0;
+      const failure = yield* storeFailure(db.forTenant(tenant).documents.findMany({ collection: "posts" }));
+      assert.match(String(failure.cause), /unbounded-engine/);
+      assert.equal(calls, 0, "the failed read was not retried through remote KV on the writer");
+    })));
+  });
+
+test("a bounded RocksDB shard returns a typed byte refusal over the Agent transport",
+  { skip: engineAvailable("@harperfast/rocksdb-js") ? false : "rocksdb is not installed" }, async (t) => {
+    const dir = withDirectory(t);
+    const host = await startRemoteShardAgent({
+      shards: { openEngine: makeBoundedRocksdbJsEngine, readLimits: { bytes: 8192 } },
+    });
+    await host.commit("rocks");
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const db = yield* databaseOn(dir, "rocks", () => host.engine("rocks"), yield* host.reads("rocks"));
+      const tenant = tenantsNames.find(name => db.shardOf(name) === "s1");
+      yield* seed(db, [tenant]);
+      const docs = db.forTenant(tenant).documents;
+      yield* docs.insert({ collection: "posts", id: "large", data: { title: "x".repeat(32 * 1024) } });
+      const before = host.agent.shardReadsServed();
+      const exit = yield* Effect.exit(docs.findById({ collection: "posts", id: "large" }));
+      assert.equal(exit._tag, "Failure");
+      const defect = exit.cause.reasons.find(reason => reason._tag === "Die")?.defect;
+      assert.ok(defect instanceof ReadBudgetExceeded, String(defect));
+      assert.equal(defect.limit, "bytes");
+      assert.equal(defect.max, 8192);
+      assert.equal((yield* docs.findById({ collection: "posts", id: "p1" })).id, "p1");
+      assert.equal(host.agent.shardReadsServed(), before + 2);
+    })));
+  });
+
+test("a failed remote shard engine open releases its partially acquired resources", async (t) => {
+  let closed = 0;
+  let failing = true;
+  const openEngine = (...args) => failing ? Effect.gen(function* () {
+    yield* Effect.acquireRelease(Effect.void, () => Effect.sync(() => { closed++; }));
+    return yield* Effect.fail(new Error("engine initialization failed"));
+  }) : makeNodeSqliteEngine(...args);
+  const host = await startRemoteShardAgent({ autoClose: false, shards: { openEngine } });
+  t.after(() => host.close());
+  await assert.rejects(host.commit("failed-open"));
+  assert.equal(closed, 1);
+  failing = false;
+  await host.commit("failed-open");
+  await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+    const engine = yield* host.engine("failed-open");
+    yield* engine.write([{ op: "put", key: Uint8Array.of(1), value: Uint8Array.of(2) }]);
+    assert.deepEqual(yield* engine.get(Uint8Array.of(1)), Uint8Array.of(2));
+  })));
+  assert.equal(closed, 1);
 });
 
 test("a lost Agent fails writes without applying them, and the data is intact after it restarts", async (t) => {
@@ -305,39 +404,43 @@ test("similarity and hybrid queries stay on the writer", async (t) => {
   })));
 });
 
-test("a read past the Agent's work budget dies as itself, is not an unavailable shard, and is never retried on the writer", async (t) => {
-  const dir = withDirectory(t);
-  const limited = await startRemoteShardAgent({ shards: { readLimits: { entries: 150 } } });
-  const id = "s1-budget";
-  await limited.commit(id, { epoch: 1 });
-  await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-    let calls = 0;
-    const engineFor = () => Effect.map(limited.engine(id), engine => ({ ...engine,
-      get: key => { calls++; return engine.get(key); }, scan: (prefix, options) => { calls++; return engine.scan(prefix, options); },
-      snapshot: Effect.map(engine.snapshot, reader => ({ get: key => { calls++; return reader.get(key); },
-        scan: (prefix, options) => { calls++; return reader.scan(prefix, options); } })) }));
-    const reads = yield* limited.reads(id);
-    const db = yield* databaseOn(dir, id, engineFor, reads);
-    const tenant = tenantsNames.find(name => db.shardOf(name) === "s1");
-    const local = tenantsNames.find(name => db.shardOf(name) === "s0");
-    const api = db.forTenant(tenant);
-    yield* api.documents.createCollection({ name: "posts" });
-    for (let from = 0; from < 300; from += 100) {
-      yield* api.documents.write({ operations: Array.from({ length: 100 }, (_, i) => ({ _tag: "Insert", collection: "posts", id: `p${from + i}`, data: { title: `post ${from + i}` } })) });
-    }
-    const before = limited.agent.shardReadsServed(); calls = 0;
-    const exit = yield* Effect.exit(api.documents.findMany({ collection: "posts" }));
-    assert.equal(exit._tag, "Failure");
-    const defect = exit.cause.reasons.find(reason => reason._tag === "Die")?.defect;
-    assert.ok(defect instanceof ReadBudgetExceeded, `a defect naming the budget, not a store failure: ${String(defect)}`);
-    assert.equal(defect.limit, "entries");
-    assert.equal(defect.max, 150);
-    assert.equal(limited.agent.shardReadsServed(), before + 1, "the Agent answered it");
-    assert.equal(calls, 0, "nothing was read on the writer instead");
-    // The Agent is fine: a read that fits is answered there, and a Tenant on the writer's own shard is untouched.
-    assert.equal((yield* api.documents.findById({ collection: "posts", id: "p7" })).id, "p7");
-    assert.equal(calls, 0);
-    yield* seed(db, [local]);
-    assert.equal((yield* db.forTenant(local).documents.findMany({ collection: "posts" })).length, 3);
-  })));
-});
+for (const [engineName, openEngine] of [["SQLite", makeNodeSqliteEngine], ["RocksDB", makeBoundedRocksdbJsEngine]]) {
+  test(`${engineName}: a read over the Agent's work budget fails without a writer retry`, {
+    skip: engineName === "RocksDB" && !engineAvailable("@harperfast/rocksdb-js"),
+  }, async (t) => {
+    const dir = withDirectory(t);
+    const limited = await startRemoteShardAgent({ shards: { openEngine, readLimits: { entries: 150 } } });
+    const id = "s1-budget";
+    await limited.commit(id, { epoch: 1 });
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      let calls = 0;
+      const engineFor = () => Effect.map(limited.engine(id), engine => ({ ...engine,
+        get: key => { calls++; return engine.get(key); }, scan: (prefix, options) => { calls++; return engine.scan(prefix, options); },
+        snapshot: Effect.map(engine.snapshot, reader => ({ get: key => { calls++; return reader.get(key); },
+          scan: (prefix, options) => { calls++; return reader.scan(prefix, options); } })) }));
+      const reads = yield* limited.reads(id);
+      const db = yield* databaseOn(dir, id, engineFor, reads);
+      const tenant = tenantsNames.find(name => db.shardOf(name) === "s1");
+      const local = tenantsNames.find(name => db.shardOf(name) === "s0");
+      const api = db.forTenant(tenant);
+      yield* api.documents.createCollection({ name: "posts" });
+      for (let from = 0; from < 300; from += 100) {
+        yield* api.documents.write({ operations: Array.from({ length: 100 }, (_, i) => ({ _tag: "Insert", collection: "posts", id: `p${from + i}`, data: { title: `post ${from + i}` } })) });
+      }
+      const before = limited.agent.shardReadsServed(); calls = 0;
+      const exit = yield* Effect.exit(api.documents.findMany({ collection: "posts" }));
+      assert.equal(exit._tag, "Failure");
+      const defect = exit.cause.reasons.find(reason => reason._tag === "Die")?.defect;
+      assert.ok(defect instanceof ReadBudgetExceeded, `a defect naming the budget, not a store failure: ${String(defect)}`);
+      assert.equal(defect.limit, "entries");
+      assert.equal(defect.max, 150);
+      assert.equal(limited.agent.shardReadsServed(), before + 1, "the Agent answered it");
+      assert.equal(calls, 0, "nothing was read on the writer instead");
+      // The Agent is fine: a read that fits is answered there, and a Tenant on the writer's own shard is untouched.
+      assert.equal((yield* api.documents.findById({ collection: "posts", id: "p7" })).id, "p7");
+      assert.equal(calls, 0);
+      yield* seed(db, [local]);
+      assert.equal((yield* db.forTenant(local).documents.findMany({ collection: "posts" })).length, 3);
+    })));
+  });
+}

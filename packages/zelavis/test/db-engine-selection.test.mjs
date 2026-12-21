@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { openNodeDatabase, shardFilePath, DEFAULT_LOCAL_SHARDS } from "../dist/db/node-host.js";
-import { engineAvailable } from "./_engine-available.mjs";
 
 const tempDir = (t) => {
   const dir = mkdtempSync(join(tmpdir(), "zv-engine-"));
@@ -28,6 +27,8 @@ test("retired engine names and options fail before creating storage", async (t) 
   const directory = join(dir, "obsolete-options");
   await assert.rejects(openNodeDatabase({ directory, engine: { name: "sqlite", syncUrl: "https://example.invalid" } }), /Unknown storage engine option/);
   assert.equal(existsSync(directory), false);
+  const { STORAGE_ENGINES } = await import("../dist/db/storage-engine.js");
+  assert.deepEqual(STORAGE_ENGINES, ["sqlite", "rocksdb"]);
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   for (const name of ["./db/libsql", "./db/libsql-remote"]) assert.equal(Object.hasOwn(manifest.exports, name), false);
   for (const name of ["libsql", "@libsql/client"]) {
@@ -65,15 +66,8 @@ test("the default engine is sqlite, and needs nothing installed", async (t) => {
   assert.ok(existsSync(shardFilePath(dir, DEFAULT_LOCAL_SHARDS[0])));
 });
 
-// Only LMDB may be absent from the workspace test matrix.
-const specifiers = { rocksdb: "@harperfast/rocksdb-js" };
-const engines = ["sqlite", "rocksdb", "lmdb"].map((name) => [
-  name,
-  name === "sqlite" || engineAvailable(specifiers[name] ?? name),
-]);
-
-for (const [name, installed] of engines) {
-  test(`the host opens on ${name}`, { skip: installed ? false : `${name} is not installed` }, async (t) => {
+for (const name of ["sqlite", "rocksdb"]) {
+  test(`the host opens on ${name}`, async (t) => {
     const { dir, track } = tempDir(t);
     const opened = await openNodeDatabase({ directory: dir, engine: { name } });
     track(opened);
@@ -82,16 +76,17 @@ for (const [name, installed] of engines) {
   });
 }
 
-test("an engine choice survives a close and reopen", async (t) => {
+test("the RocksDB engine choice survives a close and reopen", async (t) => {
   const { dir, track } = tempDir(t);
-  const first = await openNodeDatabase({ directory: dir, engine: { name: "lmdb" } });
+  const first = await openNodeDatabase({ directory: dir, engine: { name: "rocksdb" } });
   track(first);
   const home = first.api.shardOf("acme");
   await exercise(first);
   await first.close();
 
-  const again = await openNodeDatabase({ directory: dir, engine: { name: "lmdb" } });
+  const again = await openNodeDatabase({ directory: dir, engine: { name: "rocksdb" } });
   track(again);
+  assert.equal(again.engine, "rocksdb");
   assert.equal(again.api.shardOf("acme"), home, "the stored map still places the tenant");
   const found = await again.api.forTenant("acme").documents.findById({
     collection: "posts", id: "p1",

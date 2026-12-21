@@ -1,4 +1,5 @@
 import { Duration, Effect, Schema, Semaphore, type Scope } from "effect";
+import type { AppShardEngine } from "../core/agent/app-shard-grant.js";
 import {
   arrayOf, isFiniteNumber, isPositiveInteger, isString, isTimestamp, literal, objectFields, optional, parseJson,
 } from "../core/json-validation.js";
@@ -62,6 +63,7 @@ export interface ShardPlacementView {
     readonly state: string;
     readonly nodeId: string;
     readonly epoch: number;
+    readonly engine?: AppShardEngine;
     readonly virtualRanges: ReadonlyArray<number>;
   }>;
 }
@@ -103,6 +105,7 @@ export interface ShardReplicaDescription {
   readonly nodeId?: string;
   readonly epoch?: number;
   readonly state?: string;
+  readonly engine?: AppShardEngine;
   readonly status: "seeding" | "following" | "behind" | "unavailable";
   readonly heldAsOf?: string;
   readonly lagMillis?: number;
@@ -117,6 +120,7 @@ export interface ShardDescription {
   readonly nodeId?: string;
   readonly epoch?: number;
   readonly state?: string;
+  readonly engine?: AppShardEngine;
   /** False for a remote shard this database could not open (its Node is not answering); tried again in the background. */
   readonly available?: boolean;
   readonly replica?: ShardReplicaDescription;
@@ -623,7 +627,7 @@ export const shardPlacementOver = (options: {
         const replicaEntry = replicaIn(ledger, shardId);
         const replica = copy === undefined && replicaEntry === undefined ? undefined : {
           ...(copy ?? { shardId: replicaEntry!.shardId, status: "unavailable" as const }),
-          ...(replicaEntry === undefined ? {} : { nodeId: replicaEntry.nodeId, epoch: replicaEntry.epoch, state: replicaEntry.state }),
+          ...(replicaEntry === undefined ? {} : { nodeId: replicaEntry.nodeId, epoch: replicaEntry.epoch, state: replicaEntry.state, engine: replicaEntry.engine ?? "sqlite" }),
           ...(replicaEntry !== undefined && replicaEntry.nodeId === ledger?.callerNodeId ? { colocated: true as const } : {}),
         };
         if (!remote.has(shardId)) {
@@ -634,7 +638,7 @@ export const shardPlacementOver = (options: {
         out.push({
           shardId, location: "remote", virtualRanges: count, available: open.has(shardId),
           ...(replica === undefined ? {} : { replica }),
-          ...(entry === undefined ? {} : { nodeId: entry.nodeId, epoch: entry.epoch, state: entry.state }),
+          ...(entry === undefined ? {} : { nodeId: entry.nodeId, epoch: entry.epoch, state: entry.state, engine: entry.engine ?? "sqlite" }),
         });
       }
       return out;

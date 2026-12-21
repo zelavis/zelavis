@@ -12,12 +12,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { Effect, Stream } from "effect";
+import { Cause, Effect, Exit, Stream } from "effect";
 import { and, asSeq, equals, term } from "../dist/db/index.js";
 import { compareKeys, MAX_SEQ, partitionKeys } from "../dist/db/keys.js";
 
 const { event: eventKey, ordered: orderedKey, record: recordKey, term: termKey } = partitionKeys("acme");
-import { FORMAT_FILE, makeRocksdbJsEngine, makeRocksdbJsStore } from "../dist/db/engines/rocksdb-js.js";
+import { FORMAT_FILE, makeBoundedRocksdbJsEngine, makeRocksdbJsEngine, makeRocksdbJsStore } from "../dist/db/engines/rocksdb-js.js";
+import { makeReadBudget } from "../dist/db/read-budget.js";
+import { ReadBudgetExceeded } from "../dist/db/errors.js";
 import { engineAvailable } from "./_engine-available.mjs";
 
 const skip = engineAvailable("@harperfast/rocksdb-js") ? false : "@harperfast/rocksdb-js is not installed";
@@ -56,6 +58,99 @@ const writeFlushed = async (dir, writes) => {
   db.flushSync();
   db.close();
 };
+
+test("rocksdb-js: bounded point and scan reads refuse an oversized value before its native read", { skip }, async (t) => {
+  const dir = tempDir(t, "sized");
+  const { RocksDatabase, Transaction } = await import("@harperfast/rocksdb-js");
+  const small = enc.encode("a");
+  const large = enc.encode("b");
+  const budgetFault = (effect, limit) => Effect.map(Effect.exit(effect), (exit) => {
+    assert.ok(Exit.isFailure(exit));
+    const reason = exit.cause.reasons.find(Cause.isDieReason)?.defect;
+    assert.ok(reason instanceof ReadBudgetExceeded, String(reason));
+    assert.equal(reason.limit, limit);
+  });
+  const run = (body) => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+    return yield* body(yield* makeBoundedRocksdbJsEngine("kv", dir, "power"));
+  })));
+  await run((engine) => engine.write([
+    { op: "put", key: small, value: enc.encode("abc") },
+    { op: "put", key: large, value: new Uint8Array(8 * 1024 * 1024) },
+  ]));
+  const native = new RocksDatabase(join(dir, "kv"), { keyEncoding: "binary", encoding: "binary" });
+  native.open();
+  try { native.flushSync(); }
+  finally { native.close(); }
+  assert.ok(readdirSync(join(dir, "kv")).some(file => file.endsWith(".blob")), "the large value is in a native blob");
+
+  const get = t.mock.method(Transaction.prototype, "getSync");
+  await run((engine) => Effect.gen(function* () {
+    const point = makeReadBudget({ bytes: 32 });
+    yield* budgetFault(engine.bounded(point).get(large), "bytes");
+    assert.equal(get.mock.callCount(), 0, "the native payload was never requested");
+    assert.equal(point.used().bytes, 0);
+
+    const snapshot = yield* engine.snapshot;
+    const scan = makeReadBudget({ bytes: 32 });
+    const seen = [];
+    yield* budgetFault(Stream.runForEach(snapshot.bounded(scan).scan(EMPTY), (row) =>
+      Effect.sync(() => seen.push([...row.key]))), "bytes");
+    assert.deepEqual(seen, [[...small]]);
+    assert.deepEqual(get.mock.calls.map(({ arguments: args }) => [...args[0]]), [[...small]]);
+
+    const noEntries = makeReadBudget({ entries: 0 });
+    yield* budgetFault(collect(snapshot.bounded(noEntries).scan(large)), "entries");
+    assert.equal(get.mock.callCount(), 1);
+    assert.deepEqual((yield* collect(snapshot.bounded(makeReadBudget({ entries: 1, bytes: 4 })).scan(EMPTY, { limit: 1 })))
+      .map(({ key }) => [...key]), [[...small]]);
+  }));
+});
+
+test("rocksdb-js: the size index shares the payload snapshot and survives conditional writes and reopen", { skip }, async (t) => {
+  const dir = tempDir(t, "sized-snapshot");
+  const a = enc.encode("a");
+  const b = enc.encode("b");
+  const c = enc.encode("c");
+  const wide = enc.encode("z".repeat(9000));
+  const old = enc.encode("old");
+  const put = (key, value) => ({ op: "put", key, value });
+  const run = (body) => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+    return yield* body(yield* makeBoundedRocksdbJsEngine("kv", dir, "power"));
+  })));
+
+  await run((engine) => Effect.gen(function* () {
+    yield* engine.write([put(a, old), put(b, EMPTY), put(c, EMPTY), put(wide, old)]);
+    const taken = (yield* engine.snapshot).bounded(makeReadBudget());
+    assert.equal(yield* engine.conditionalWrite([put(a, EMPTY)], [{ key: a, value: undefined }]), false);
+    assert.equal(yield* engine.conditionalWrite([put(a, enc.encode("new value")), { op: "delete", key: b }],
+      [{ key: a, value: old }]), true);
+    assert.deepEqual(yield* taken.get(a), old);
+    assert.deepEqual(yield* taken.get(b), EMPTY);
+    assert.deepEqual(yield* taken.get(wide), old);
+    assert.deepEqual((yield* collect(taken.scan(EMPTY, { from: a, to: c, reverse: true })))
+      .map(({ key, value }) => [[...key], [...value]]), [[[...b], []], [[...a], [...old]]]);
+    assert.deepEqual((yield* collect(taken.scan(wide))).map(({ key }) => key), [wide]);
+    assert.deepEqual((yield* collect(taken.scan(wide, { reverse: true }))).map(({ key }) => key), [wide]);
+    const invalid = yield* Effect.result(engine.write([put(a, EMPTY), put(new Uint8Array(65_537), EMPTY)]));
+    assert.equal(invalid._tag, "Failure");
+    assert.match(String(invalid.failure.cause), /64 KiB/);
+  }));
+  await run((engine) => Effect.gen(function* () {
+    const read = engine.bounded(makeReadBudget());
+    assert.deepEqual(yield* read.get(a), enc.encode("new value"));
+    assert.equal(yield* read.get(b), undefined);
+    assert.deepEqual((yield* collect(read.scan(EMPTY))).map(({ key }) => key), [a, c, wide]);
+    yield* engine.write([{ op: "delete", key: wide }]);
+    assert.equal(yield* read.get(wide), undefined);
+    assert.deepEqual((yield* collect(read.scan(wide))).map(({ key }) => key), []);
+  }));
+  assert.match(String((await openFailure(dir)).cause), /wrong format/);
+  const legacy = tempDir(t, "legacy-rejected");
+  await withEngine(legacy, (engine) => engine.write([put(a, old)]));
+  const refused = await Effect.runPromise(Effect.scoped(Effect.result(makeBoundedRocksdbJsEngine("kv", legacy))));
+  assert.equal(refused._tag, "Failure");
+  assert.match(String(refused.failure.cause), /wrong format/);
+});
 
 test("rocksdb-js: the key shapes the store writes survive byte for byte, in its order", { skip }, async (t) => {
   // Every shape keys.ts produces that an encoding layer could mangle: terms

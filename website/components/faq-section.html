@@ -33,7 +33,7 @@
 					<span class="faq-toggle" aria-hidden="true"><i></i><i></i></span>
 				</summary>
 				<div class="faq-answer">
-					<p>No. The database storage engine operates over an ordered key-value boundary. While SQLite is the zero-config default, RocksDB and LMDB drivers are built in and operate behind the identical logical database API and multi-model projections.</p>
+					<p>No. SQLite is the default. When an App scales out to another Node, new primary shards use RocksDB. Both engines use the same database API and support the same queries.</p>
 				</div>
 			</details>
 

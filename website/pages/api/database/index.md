@@ -71,18 +71,22 @@ What a commit that returned survives is chosen when the database opens, and
 const zv = new Zelavis({ adapter: nodeAdapter({ database: { durability: 'power' } }) });
 ```
 
-SQLite and LMDB offer both. RocksDB's binding has no per-commit log sync, so
-opening it with `power` is refused rather than given the weaker promise. On
-macOS a plain `fsync` leaves data in the drive's cache, so SQLite's `power`
-uses `F_FULLFSYNC` there, which is what makes a flush cost what it does.
+Both engines support `crash` and `power`. In `power` mode, SQLite uses
+`F_FULLFSYNC` on macOS to flush the drive's cache. RocksDB synchronizes
+its write-ahead log (WAL) before acknowledging commits. If the installed
+binding lacks `syncWal`, RocksDB refuses to open in `power` mode.
 
-Both engines commit writes that are ready at the same moment together: Tenants
-writing to one shard at once share one transaction and one flush, while each
-write keeps its own conditions and fails or succeeds alone, and none is answered
-before the flush that makes it durable. LMDB does this in its binding; SQLite in
-`zelavis/db` (at most 64 writes or 16 MiB a group). One Tenant's own writes are
-still committed one at a time, so grouping raises the throughput of many Tenants
-on a shard, not of one. `pnpm --filter zelavis bench:commits` measures both.
+In `power` mode, writes ready at the same time share a flush. SQLite groups
+them in one transaction. RocksDB commits them separately and synchronizes
+the WAL once for the group. Each write keeps its own conditions. If a
+RocksDB WAL sync fails, every committed write in that group reports failure
+even though some or all of those writes may have reached disk.
+
+`zelavis/db` groups up to 64 writes or 16 MiB. Writes from one Tenant are
+serialized, so grouping helps when multiple Tenants share a shard.
+Run `pnpm --filter zelavis bench:commits` to measure SQLite locally or
+`ENGINES=sqlite,rocksdb pnpm --filter zelavis bench:commits` to compare
+both engines at the same durability.
 
 Under Node, SQLite's write-ahead log is folded back into each shard's file by
 one checkpoint thread per process, every 100 ms, with passive checkpoints that
@@ -358,9 +362,8 @@ SQLite filename, or raw SQL connection.
 | `capabilities` | Logical database capabilities such as Tenant routing. |
 | `context` | Runtime configuration and Node identity. |
 
-Below this API, storage is an ordered key-value engine — SQLite by default,
-with RocksDB and LMDB as optional engines — one engine per shard. There
-is no SQL surface: one logical App database spans several shard files, and every
+Each shard uses one ordered key-value engine, SQLite by default or RocksDB
+for scale-out. One logical App database spans several shard files, and every
 write goes through the documents API.
 
 ## Shards on other Nodes
@@ -370,6 +373,15 @@ App proposes, the Platform decides the Node and commits, and the App routes: a s
 Nodes in place. A shard is placed empty and Tenants move into it with the relocation that already copies, fences,
 catches up and moves routing last. Each operation is one durable record in the database's own topology store and
 resumes after any interruption.
+
+The original App shards and their replicas use SQLite. When a Project first
+reserves a new primary on another Node, that shard and later new primaries use
+RocksDB. The destination Agent downloads the pinned prebuilt binding on first
+use and reuses it when more shards are placed or it restarts. A replica
+inherits its primary's engine. Existing shards retain their engine, and the
+shard and placement lists report it. If the allocation has eligible Nodes
+but none can run the prebuild, a RocksDB reservation reports
+`rocksdb-unavailable`.
 
 | Operation | HTTP | SDK | CLI |
 |---|---|---|---|
@@ -415,7 +427,7 @@ primary, and writes complete independently of the copy. Promotion and recovery f
 
 ## Query caching
 
-SQLite, RocksDB and LMDB all cache repeated Tenant document reads in memory on the
+SQLite and RocksDB both cache repeated Tenant document reads in memory on the
 Node executing the query. A local hit avoids a network request. In a cluster, a
 local miss can reuse an encrypted result on another Node. A single Node needs
 no additional service or configuration.
@@ -1338,8 +1350,8 @@ read from starving.
 
 A **database image** is a physical backup of the whole database: every shard, the topology and global shards included,
 copied key by key through the ordered key-value interface that every storage engine implements. Because nothing above
-that interface is involved, **any engine images into any other** (a SQLite database into an LMDB or RocksDB image, or the
-reverse), and the result is an ordinary shard directory that engine opens as a database, with its indexes, log and topology
+that interface is involved, **images can be copied between SQLite and RocksDB in either direction**. The result is
+an ordinary shard directory that the destination engine opens as a database, with its indexes, log and topology
 exactly as they were. It is quick because nothing is decoded or re-derived, and it holds one read snapshot per shard only
 for the copy while writers carry on. Each partition in an image is as of one moment; partitions are independent writers, so
 there is no one moment across them (the export stream gives a Tenant as of one log position per part without any snapshot,
@@ -1349,7 +1361,7 @@ and is the portable form).
 |---|---|---|---|---|---|
 | HTTP | `POST …/database/maintenance/images` with `{ name, engine? }` | `GET …/maintenance/images` | `POST …/maintenance/images/:name/verify` | `DELETE …/maintenance/images/:name` with `{ confirm }` | `POST …/maintenance/images/prune` with `{ keep }` |
 | SDK | `client.projects.createDatabaseImage(projectId, { name, engine? })` | `databaseImages(projectId)` | `verifyDatabaseImage(projectId, name)` | `deleteDatabaseImage(projectId, { name, confirm })` | `pruneDatabaseImages(projectId, { keep })` |
-| CLI | `zelavis projects create-image <id> <name> [--storage sqlite\|lmdb\|rocksdb]` | `images <id>` | `verify-image <id> <name>` | `delete-image <id> <name> --confirm <name>` | `prune-images <id> --keep N` |
+| CLI | `zelavis projects create-image <id> <name> [--storage sqlite\|rocksdb]` | `images <id>` | `verify-image <id> <name>` | `delete-image <id> <name> --confirm <name>` | `prune-images <id> --keep N` |
 | JS | `db.maintenance.image((shard) => engine)` | | | | |
 
 It needs `database.backup`. On a Node host the image is written beside the shards, under `<data>/primary/images/<name>/`,
@@ -1427,7 +1439,7 @@ schedule.recoveryKey; // shown once: keep it off this host
   engine against the topology and global shards after verifying the archive. For older backups without an engine
   label, the upgrader adds it to the unpacked copy and leaves the archive unchanged. Missing, ambiguous or
   conflicting engine information stops recovery. A recovery host needs the matching optional driver to open
-  RocksDB or LMDB databases.
+  RocksDB databases.
 - **Drills on another machine.** A drill proves this host can recover; a machine that has lost it has only the target
   and the recovery key. `drillFrom` drills a run from exactly those — any Zelavis run, a Project's or another
   Platform's — on a fresh Platform holding none of the first host's state, records nothing and keeps nothing:

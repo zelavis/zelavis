@@ -8,14 +8,12 @@ import { aggregatesFor, documentsFor } from "../dist/db/index.js";
 import { covarianceOf, histogramOf } from "../dist/db/measure-statistics.js";
 import { makeMemoryStore } from "../dist/db/engines/memory-kv.js";
 import { makeNodeSqliteStore } from "../dist/db/engines/node-sqlite.js";
-import { makeLmdbStore } from "../dist/db/engines/lmdb.js";
 import { makeRocksdbJsStore } from "../dist/db/engines/rocksdb-js.js";
 import { engineAvailable } from "./_engine-available.mjs";
 
 const engines = [
   ["memory", () => makeMemoryStore("stats"), true],
   ["sqlite", dir => makeNodeSqliteStore("stats", dir), true],
-  ["lmdb", dir => makeLmdbStore("stats", dir), engineAvailable("lmdb")],
   ["rocksdb", dir => makeRocksdbJsStore("stats", dir), engineAvailable("@harperfast/rocksdb-js")],
 ];
 const rows = [["a", { x: 1, y: 2, region: "eu" }], ["b", { x: 2, y: 4, region: "eu" }], ["c", { x: 3, y: 6, region: "us" }], ["d", { y: 5 }], ["e", { x: 4, y: null }], ["f", { x: 0, y: 0 }]];

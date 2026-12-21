@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { FabricNode, FabricNodeCapacity } from "../core/fabric/index.js";
 import { IntegrationFailure } from "../core/runtime/effect-boundary.js";
 import type { NodeDestination, NodeEnrollmentAuthority } from "./node-enrollment.js";
+import { APP_SHARD_ROCKSDB_LABEL } from "../core/agent/app-shard-grant.js";
 
 /** Limit concurrent pin reads and probes across the fleet. */
 const PROBE_CONCURRENCY = 8;
@@ -11,6 +12,7 @@ export interface ProjectAgentProbe {
   /** What the Agent measured of its host, when usable. */
   readonly replicaArtifacts?: readonly string[];
   readonly capacity?: Required<FabricNodeCapacity>;
+  readonly rocksdb?: true;
 }
 
 interface RemoteNodeSources {
@@ -61,8 +63,10 @@ export const loadRemoteNodeSources = Effect.fn("RemoteNodeSources.load")(functio
       ([nodeId, target]) => options.probe(target, nodeId).pipe(Effect.map((probe): FabricNode => ({
         id: nodeId,
         status: probe.ready ? "ready" : "unavailable",
-        ...(probe.replicaArtifacts?.length ? { labels: Object.fromEntries(
-          probe.replicaArtifacts.map(digest => ["zelavis.http." + digest, "ready"])) } : {}),
+        ...(probe.replicaArtifacts?.length || probe.rocksdb ? { labels: {
+          ...Object.fromEntries((probe.replicaArtifacts ?? []).map(digest => ["zelavis.http." + digest, "ready"])),
+          ...(probe.rocksdb ? { [APP_SHARD_ROCKSDB_LABEL]: "ready" } : {}),
+        } } : {}),
         ...(probe.capacity ? { capacity: probe.capacity } : {}),
         roles: ["worker"],
         ...options.workerRuntime,

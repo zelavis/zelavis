@@ -1327,6 +1327,7 @@ export interface ZelavisProjectDispatcher {
     readonly epoch: number;
     readonly state: "preparing" | "committed" | "released";
     readonly durability: "crash" | "power";
+    readonly engine?: import("./core/agent/app-shard-grant.js").AppShardEngine;
   }): Promise<{ readonly state: string; readonly epoch: number }>;
   /** Signs a short-lived bearer for KV calls on one remote shard at one epoch; contacts no Agent. */
   authorizeAppShardAccess?(request: {

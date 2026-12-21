@@ -110,7 +110,7 @@ export function runShardPlacementCommand(args: readonly string[]): Promise<void>
           view.allocation
             ? `allocation ${view.allocation.generation}: nodes ${view.allocation.allowedNodeIds.join(",")} cpu ${view.allocation.cpuCores} memory ${view.allocation.memoryBytes} disk ${view.allocation.diskBytes}`
             : "no allocation",
-          ...view.placements.map((placement) => `${placement.shardId}  ${placement.state}  ${placement.nodeId}  epoch ${placement.epoch}  ranges ${placement.virtualRanges.join(",")}`),
+          ...view.placements.map((placement) => `${placement.shardId}  ${placement.state}  ${placement.nodeId}${placement.engine === undefined ? "" : `  ${placement.engine}`}  epoch ${placement.epoch}  ranges ${placement.virtualRanges.join(",")}`),
         ].join("\n"));
         return;
       }

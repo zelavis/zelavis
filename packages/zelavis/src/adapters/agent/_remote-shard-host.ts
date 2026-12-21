@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Duration, Effect, Exit, Option, Scope, Semaphore, Stream, type Cause } from "effect";
-import { integrationValue, present, type IntegrationFailure } from "../../core/runtime/effect-boundary.js";
+import { integrationValue, present, IntegrationFailure } from "../../core/runtime/effect-boundary.js";
 import type { ZelavisHostOperationTrustStore } from "../../core/deployment/index.js";
 import {
   appShardKey,
@@ -19,6 +19,8 @@ import {
 import type { ZelavisSystemStore } from "../../system-store.js";
 import { scanRange, type KvCondition, type KvEngine, type KvReader, type KvWrite } from "../../db/kv.js";
 import { makeNodeSqliteEngine } from "../../db/engines/node-sqlite.js";
+import { makeBoundedRocksdbJsEngine } from "../../db/engines/rocksdb-js.js";
+import { createAgentRocksdbInstaller } from "./_rocksdb-install.js";
 import { nodeQueryCache, type NodeQueryCacheOptions } from "../../db/node-query-cache.js";
 import type { QueryCache, QueryCacheStats, SharedResults } from "../../db/query-cache.js";
 import { openShardReaderOverKv } from "../../db/kv-store.js";
@@ -38,6 +40,7 @@ const MAX_CONDITIONS = 64;
 const TOKEN_CACHE = 256;
 
 export interface RemoteShardHost {
+  readonly rocksdb: boolean;
   applyGrant(token: string, cache?: unknown): Promise<{ readonly state: AppShardGrantState; readonly epoch: number }>;
   /** One KV request body (already parsed JSON, unknown shape). Never throws: answers a status and a JSON body. */
   kv(body: unknown): Promise<{ readonly status: number; readonly body: Readonly<Record<string, unknown>> }>;
@@ -161,7 +164,7 @@ function parse(body: unknown): Request | undefined {
   }
 }
 
-/** Hosts App shard storage for the Platform's grants: one SQLite engine per committed shard. */
+/** Hosts App shard storage using the engine fixed by each Platform grant. */
 export function createRemoteShardHost(options: {
   readonly dataDirectory: string;
   readonly store: ZelavisSystemStore;
@@ -181,8 +184,10 @@ export function createRemoteShardHost(options: {
   readonly maxReadAnswerBytes?: number;
   /** What one read may spend (see `ReadLimits`); the defaults unless given. Checked before the host starts. */
   readonly readLimits?: Partial<ReadLimits>;
-  /** Override the shard engine opener for an embedded host or deterministic tests. */
+  /** Override the SQLite opener for an embedded host or deterministic tests. */
   readonly openEngine?: typeof makeNodeSqliteEngine;
+  /** A qualified local binding for deterministic integration tests. */
+  readonly rocksdbModule?: URL;
 }): RemoteShardHost {
   for (const value of [options.readsPerShard, options.readsPerAgent, options.readPermitWaitMillis, options.readDeadlineMillis, options.maxReadAnswerBytes]) {
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError("Read limits must be non-negative safe integers.");
@@ -205,6 +210,7 @@ export function createRemoteShardHost(options: {
     return permit;
   };
   const root = join(resolve(options.dataDirectory), "shards");
+  const rocksdb = createAgentRocksdbInstaller(join(resolve(options.dataDirectory), "agent", "storage-engines", "rocksdb"));
   const highWater = createAppShardHighWaterStore(options.store);
   const hostScope = Scope.makeUnsafe();
   const cache = nodeQueryCache(options.cache, hostScope);
@@ -240,19 +246,27 @@ export function createRemoteShardHost(options: {
   });
 
   /** The shard permit is held by the caller. */
-  const openUnderPermit = (key: string, record: Pick<AppShardHighWater, "shardId" | "durability">): Effect.Effect<OpenShard, IntegrationFailure> =>
-    Effect.gen(function* () {
+  const openUnderPermit = (key: string, record: Pick<AppShardHighWater, "shardId" | "durability" | "engine">): Effect.Effect<OpenShard, IntegrationFailure> =>
+    Effect.uninterruptible(Effect.gen(function* () {
       const existing = open.get(key);
       if (existing) return existing;
       const directory = directoryOf(key);
       yield* integrationValue(mkdir(directory, { recursive: true, mode: 0o700 }));
-      const scope = yield* Scope.make();
-      const engine = yield* integrationValue(present(Scope.provide(scope)(
-        (options.openEngine ?? makeNodeSqliteEngine)(record.shardId, directory, record.durability))));
-      const shard: OpenShard = { engine, scope, cursors: new Map(), snapshots: new Map() };
-      open.set(key, shard);
-      return shard;
-    });
+      return yield* Effect.acquireUseRelease(
+        Scope.make(),
+        (scope) => Effect.gen(function* () {
+          const opener = record.engine === "rocksdb"
+            ? makeBoundedRocksdbJsEngine("rocksdb", directory, record.durability,
+              options.rocksdbModule ?? (yield* rocksdb.moduleUrl))
+            : (options.openEngine ?? makeNodeSqliteEngine)(record.shardId, directory, record.durability);
+          const engine = yield* integrationValue(present(Scope.provide(scope)(opener)));
+          const shard: OpenShard = { engine, scope, cursors: new Map(), snapshots: new Map() };
+          open.set(key, shard);
+          return shard;
+        }),
+        (scope, exit) => Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit),
+      );
+    }));
 
   const applyGrant: RemoteShardHost["applyGrant"] = (token, cacheGrant) => present(Effect.gen(function* () {
     const grant = yield* integrationValue(verifyAppShardGrant(options.trust(), token, options.agentId, options.nodeId, now()));
@@ -269,6 +283,14 @@ export function createRemoteShardHost(options: {
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => { pendingGrants.set(key, (pendingGrants.get(key) ?? 0) + 1); }),
       () => readerAdmissionFor(key).withPermit(readPermitFor(key).withPermits(options.readsPerShard ?? 4)(permitFor(key).withPermit(Effect.gen(function* () {
+        if (grant.engine === "rocksdb" && grant.state === "committed") {
+          const previous = yield* integrationValue(highWater.read(key));
+          if (previous?.engine !== "rocksdb" || previous.state === "released" ||
+              (previous.state === "preparing" && previous.epoch !== grant.epoch)) {
+            return yield* new IntegrationFailure(new Error("RocksDB shard requires a prepared grant before commit."));
+          }
+          if (previous.state === "preparing") yield* openUnderPermit(key, previous);
+        }
         const stored = yield* integrationValue(highWater.accept(grant));
         peers.delete(key);
         if (provider && stored.state === "committed" && stored.epoch === grant.epoch) {
@@ -542,6 +564,7 @@ export function createRemoteShardHost(options: {
   })), hostScope));
 
   return {
+    rocksdb: rocksdb.supported || options.rocksdbModule !== undefined,
     applyGrant,
     kv,
     reads,

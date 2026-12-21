@@ -14,11 +14,7 @@ installed — a default that can fail to install is not a default. The others ar
 optional peer dependencies and say which package is missing when one is asked
 for and absent.
 
-Which to pick is a question about the working set rather than about speed. LMDB
-is three to four times faster than everything else while the data fits in
-memory, which on a 64 GB machine is roughly forty million objects. RocksDB holds
-the same data in about a sixth of the space and barely slows when the cache goes
-cold, so it is the engine that keeps working once the data outgrows the machine.
+RocksDB performed well on larger working sets with a cold cache.
 libSQL is for replicating from a remote primary rather than for local speed.
 
 `openLibsqlDatabase` and `makeLibsqlDatabase` are removed. They existed only

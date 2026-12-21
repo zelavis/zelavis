@@ -14,7 +14,6 @@ import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { makeDatabase, partitionMapFor } from "../dist/db/index.js";
 import { makeMemoryStore } from "../dist/db/engines/memory-kv.js";
 import { makeNodeSqliteStore } from "../dist/db/engines/node-sqlite.js";
-import { makeLmdbStore } from "../dist/db/engines/lmdb.js";
 import { makeRocksdbJsStore } from "../dist/db/engines/rocksdb-js.js";
 import { engineAvailable } from "./_engine-available.mjs";
 import { openTemporaryDatabase } from "./_database.mjs";
@@ -22,7 +21,6 @@ import { openTemporaryDatabase } from "./_database.mjs";
 const engines = [
   { name: "memory", open: () => (shard) => makeMemoryStore(shard) },
   { name: "node:sqlite", open: (dir) => (shard) => makeNodeSqliteStore(shard, dir) },
-  ...(engineAvailable("lmdb") ? [{ name: "lmdb", open: (dir) => (shard) => makeLmdbStore(shard, dir) }] : []),
   ...(engineAvailable("@harperfast/rocksdb-js") ? [{ name: "rocksdb", open: (dir) => (shard) => makeRocksdbJsStore(shard, dir) }] : []),
 ];
 

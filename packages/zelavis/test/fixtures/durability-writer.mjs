@@ -36,11 +36,9 @@ const engineCheckpoints = async () => {
 const open = async () => {
   if (engine === "sqlite" && process.env.ZV_ENGINE_CHECKPOINTS === "1") return engineCheckpoints();
   switch (engine) {
-    case "lmdb":
-      return (await import("../../dist/db/engines/lmdb.js")).makeLmdbStore("acme", directory);
     case "rocksdb-js":
       return (await import("../../dist/db/engines/rocksdb-js.js"))
-        .makeRocksdbJsStore("acme", directory);
+        .makeRocksdbJsStore("acme", directory, { durability: process.env.ZV_DURABILITY ?? "crash" });
     default:
       return (await import("../../dist/db/engines/node-sqlite.js"))
         .makeNodeSqliteStore("acme", directory);

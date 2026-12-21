@@ -129,7 +129,7 @@ try {
     servers.push(server);
     console.log(provider, server.version);
   }
-  for (const engine of ["sqlite", "rocksdb", "lmdb"]) await run(engine);
+  for (const engine of ["sqlite", "rocksdb"]) await run(engine);
   console.log("Median µs/op over three rounds. 32 × 4 KiB results. Mixed is 95% reads, 5% updates.");
   console.table(rows);
   await remote();

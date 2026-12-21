@@ -14,7 +14,6 @@ import { openShardOverKv } from "../dist/db/kv-store.js";
 import { openNodeDatabase } from "../dist/db/node-host.js";
 import { makeQueryCache } from "../dist/db/query-cache.js";
 import { binary, cacheServer } from "../scripts/cache-server.mjs";
-import { engineAvailable } from "./_engine-available.mjs";
 
 async function setup(t) {
   const directory = await mkdtemp(join(tmpdir(), "zv-query-cache-"));
@@ -37,9 +36,9 @@ async function seed(db, tenant = "one") {
   await api.insert({ collection, id: "1", data: { tag: "private-tag", body: tenant } });
   return api;
 }
-for (const name of ["sqlite", "rocksdb", "lmdb"]) {
+for (const name of ["sqlite", "rocksdb"]) {
   test(name + " defaults to snapshot-validated results, isolated by Tenant, operation, input and revision",
-    { skip: name === "lmdb" && !engineAvailable("lmdb") }, async t => {
+    async t => {
       const db = await (await setup(t)).reopen(undefined, name);
       const first = await seed(db);
       const second = await seed(db, "two");

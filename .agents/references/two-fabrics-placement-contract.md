@@ -12,7 +12,7 @@ there, a rebalance of the old shard's ranges onto it, and releasing the old one.
   The Node a reservation names is proposed by consistent hashing with bounded loads (`src/core/fabric/bounded-load.ts`).
   The operator's allocation (`fabric.app-data-allocation.v1`) has its routes, SDK and CLI (`runtime/shard-placement`).
 - **A remote shard is a remote key-value engine.** `zelavis/db` reaches storage only through `KvEngine`, so the Agent hosts
-  the shard's SQLite engine (`src/adapters/agent/_remote-shard-host.ts`, under a signed Platform grant, with its own durable
+  the shard's pinned engine (`src/adapters/agent/_remote-shard-host.ts`, under a signed Platform grant, with its own durable
   epoch high-water) and the Project's writer process runs the unchanged store over a client engine
   (`src/db/engines/remote-kv.ts`). The writer claim, partition revisions, fences, `RoutedBy` and `db.movement` run
   unchanged. A remote Tenant-operation transport (a remote `ObjectStoreApi`) was rejected: `transact` takes a closure.
@@ -29,8 +29,9 @@ there, a rebalance of the old shard's ranges onto it, and releasing the old one.
   65,536 of them. Exhaustion refuses the whole read as `ReadBudgetExceeded` (`limit`, `max`) in the read's own exit, so it
   crosses the codec as itself and becomes HTTP 422 `read-budget-exceeded` (the SDK throws it with that `code`); it is not an unavailable
   shard, returns no part of an answer and is never retried on the writer. The answer is sized exactly before it is
-  serialized (413 `answer-too-large`). Only engines that offer `bounded` host remote reads (SQLite, which the Agent runs,
-  and the in-memory engine the tests use); the Agent refuses any other with `unbounded-engine`. Resident memory per read is a small multiple of its
+  serialized (413 `answer-too-large`). Only engines that offer `bounded` host remote reads. The Agent uses the
+  SQLite and bounded RocksDB adapters in production. It refuses any other engine with
+  `unbounded-engine`. Resident memory per read is a small multiple of its
   byte budget (measured about 3.6× with 1 MiB text documents: `test/db-read-budget-memory.test.mjs`), plus one expanded
   segment (up to 65,536 keys) while an ordered read merges; with sixteen reads at once that is the Agent's worst case, and `shards.readLimits` and `shards.readsPerAgent` lower it. It is not a process-wide cap.
   Local reads are unbounded as before. Decoding, set algebra and sorting are not metered themselves: each works on items
@@ -321,7 +322,7 @@ Platform's remote Nodes with the capacity their Agents report. The App opens, pl
 
 ### App shard hosting (Agent side)
 
-An Agent hosts an App shard's storage as one SQLite key-value engine under
+An Agent hosts an App shard's storage with its pinned SQLite or RocksDB engine under
 `<data>/shards/<sha256 of [projectId, incarnation, shardId]>/`. Two routes on the same pinned-CA listener:
 
 - `POST /v1/shards/grants` applies an Ed25519 grant (`preparing`, `committed`, `released` at an epoch; valid 30 s,
@@ -334,6 +335,31 @@ An Agent hosts an App shard's storage as one SQLite key-value engine under
   `unauthorized` (401), `stale-epoch` and `not-committed` (409), `unknown-cursor` (404), `busy` (503, 64 open
   cursors and snapshots per shard), `invalid-request` (400), `storage-failed` (500). Grant and write application for
   one shard share a permit, so a grant that raises the epoch waits for an in-flight write.
+
+The Platform pins the engine at reservation. The first new primary placed off
+the writer's Node sets the Project's RocksDB policy for later new primaries.
+Replicas inherit the primary's engine. The ledger reads pre-existing entries
+without an engine as SQLite and keeps that choice on retry, release and reuse.
+Only Agents advertising a supported prebuild can host new RocksDB placements.
+If suitable Nodes lack the capability, reservation returns `rocksdb-unavailable`.
+
+A verified RocksDB preparation grant installs the pinned binding and its
+platform prebuild on first use, from exact npm tarballs verified before
+extraction. The Agent publishes the complete package tree atomically in its
+private data directory and reuses it across shards and restart. A preparing
+shard must open successfully before commit. RocksDB grants and Agent high-water
+records are distinguishable from SQLite so older Agents refuse them. A higher
+epoch cannot change a shard's engine.
+
+The RocksDB adapter uses a bounded format for fresh shard directories.
+Each native write transaction updates the payload and its four-byte length in
+separate column families. A bounded read consults the size column family first
+and fetches admitted payloads through that same snapshot. Scans probe one size
+entry at a time, with keys capped at 64 KiB. Format 1 directories remain
+readable through the ordinary RocksDB adapter. The bounded opener requires
+format 2 and a 2.x binding at least as recent as 2.13.0. The Agent currently
+pins 2.13.0. The npm acquisition and restart drill can be exercised with
+`ZELAVIS_QUALIFY_ROCKSDB_NPM=1` in the Agent installer and remote shard tests.
 
 Cursors and snapshots are memory-only: an idle one is closed after 30 s and an Agent restart drops them. Health
 reports the Node's `capacity` (cores, memory, free disk).

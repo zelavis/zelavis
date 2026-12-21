@@ -64,7 +64,7 @@ export function createAppShardActivation(options: {
       if (!dispatcher.deliverAppShardGrant) return false;
       const failure = yield* integration(() => dispatcher.deliverAppShardGrant!({
         nodeId: placement.nodeId, projectId: placement.projectId, incarnation: placement.incarnation,
-        shardId: placement.shardId, epoch: placement.epoch, state, durability: placement.durability,
+        shardId: placement.shardId, epoch: placement.epoch, state, durability: placement.durability, engine: placement.engine,
       })).pipe(Effect.as(undefined), Effect.catch((error) => Effect.succeed(error)));
       if (failure === undefined) return true;
       yield* Effect.logWarning(`App shard ${placement.projectId}/${placement.shardId} (${state}, epoch ${placement.epoch}) could not be delivered to ${placement.nodeId}: ${describeFailure(failure)}`);

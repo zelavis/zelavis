@@ -57,11 +57,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * flush anything, or run a shutdown hook, because a process that gets to tidy
  * up proves nothing about a process that does not.
  */
-const killWriterAfter = async (engine, directory, atLeast, { engineCheckpoints = false } = {}) => {
+const killWriterAfter = async (engine, directory, atLeast, { engineCheckpoints = false, durability = "crash" } = {}) => {
   const receiptPath = join(directory, "receipts.log");
   const child = spawn(process.execPath, [WRITER, engine, directory, receiptPath, "100000"], {
     stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, ...(engineCheckpoints ? { ZV_ENGINE_CHECKPOINTS: "1" } : {}) },
+    env: { ...process.env, ZV_DURABILITY: durability, ...(engineCheckpoints ? { ZV_ENGINE_CHECKPOINTS: "1" } : {}) },
   });
   let stderr = "";
   child.stderr.on("data", (chunk) => { stderr += decoder.decode(chunk); });
@@ -133,18 +133,18 @@ const assertCoherent = (store) =>
 
 const engines = [
   ["sqlite", true],
-  ["lmdb", engineAvailable("lmdb")],
   ["rocksdb-js", engineAvailable("@harperfast/rocksdb-js")],
+  ["rocksdb-js", engineAvailable("@harperfast/rocksdb-js"), "power"],
 ];
 
-for (const [engine, available] of engines) {
-  test(`${engine}: a killed writer loses no transaction it had already committed`,
+for (const [engine, available, durability = "crash"] of engines) {
+  test(`${engine} (${durability}): a killed writer loses no transaction it had already committed`,
     { skip: available ? false : `${engine} is not installed` },
     async (t) => {
       const dir = mkdtempSync(join(tmpdir(), `zv-durable-${engine}-`));
       t.after(() => rmSync(dir, { recursive: true, force: true }));
 
-      const committed = await killWriterAfter(engine, dir, 300);
+      const committed = await killWriterAfter(engine, dir, 300, { durability });
 
       // Reopened by a different process than the one that died, which is the
       // situation a restart is actually in.
@@ -152,8 +152,7 @@ for (const [engine, available] of engines) {
         `../dist/db/engines/${engine === "sqlite" ? "node-sqlite" : engine}.js`);
       const reopen =
         engine === "sqlite" ? make.makeNodeSqliteStore("acme", dir)
-        : engine === "rocksdb-js" ? make.makeRocksdbJsStore("acme", dir)
-        : make.makeLmdbStore("acme", dir);
+        : make.makeRocksdbJsStore("acme", dir, { durability });
 
       const present = await Effect.runPromise(
         Effect.scoped(Effect.gen(function* () {

@@ -909,13 +909,18 @@ overlay remain within that operation; transactions remain shard-local.
 | --- | --- |
 | Memory | Synchronous checks and batch within the same engine instance. |
 | Node SQLite | Checks and writes inside `BEGIN IMMEDIATE`; independent local connections and SQLite processes are tested on macOS. |
-| LMDB | Checks and writes inside an abortable child transaction; local independent connections and process takeover are tested. Queued ordinary transaction callbacks alone do not guarantee rollback on callback failure. |
 | RocksDB bindings | Native exclusive process/file ownership plus a scoped permit around checks and batches. The evaluated binding shares permits across local handles for the same resolved directory. Concurrent process owners, shared filesystems, and remote takeover are unsupported. |
 
-SQLite is the default. RocksDB remains an optional runtime peer. Workspace tests
-require both engines, including ordered scans over long keys and backup drills
-on a second host. A RocksDB scan can visit extra entries when long keys share
-the first 4 KiB. For large text you never filter or order by, declare the
+SQLite ships with Node and is the default for local databases. To select
+RocksDB directly, install the optional `@harperfast/rocksdb-js` peer. When
+an App reserves its first new primary on another Node, that primary and
+later new primaries use RocksDB. The Agent installs the pinned binding on
+first use. Existing shards keep their engine and replicas inherit the
+engine of their primary.
+
+Workspace tests require both engines, including ordered scans over long
+keys and backup drills on a second host. A RocksDB scan can visit extra
+entries when long keys share the first 4 KiB. For large text you never filter or order by, declare the
 collection's indexed columns explicitly to avoid storing that text in keys.
 
 After building, run `pnpm --filter zelavis bench:fields` to measure selective
@@ -939,7 +944,7 @@ After building, run `pnpm --filter zelavis bench:cache` with `redis-server` and
 `ZELAVIS_TEST_VALKEY_SERVER` to executable paths to override discovery and
 include live provider tests in `pnpm run verify`. The benchmark starts isolated
 loopback servers and compares warm hits, cold misses and a 95% read workload
-across all three engines with caching off, native, shared only and combined.
+across both engines with caching off, native, shared only and combined.
 `bench:api` disables the query cache for engine comparisons.
 
 Run `pnpm --filter zelavis bench:cache:cluster` for two reader processes and two

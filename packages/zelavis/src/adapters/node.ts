@@ -35,6 +35,7 @@ import { Cause, Effect, Exit, Option, Scope } from "effect";
 import { integration, IntegrationFailure, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
 import { isRecord, isString, objectFields, parseJson } from "../core/json-validation.js";
 import type { AppShardPlacementNode } from "../platform/app-data-placement.js";
+import { APP_SHARD_ROCKSDB_LABEL } from "../core/agent/app-shard-grant.js";
 import { createNodeEnrollmentAuthority } from "../platform/node-enrollment.js";
 import { publishAgentTrust, publishEnrollmentEndpoint } from "../platform/node-routes.js";
 import { availableRequirements } from "./recipes/_recipe-requirements.js";
@@ -615,7 +616,8 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
           // Only remote Nodes can host a shard: the local Node has no Agent listener for shard storage.
           appShardNodes = () => present(sources.inventoryNodes().pipe(Effect.map((nodes) => nodes.flatMap((node): AppShardPlacementNode[] =>
             node.status === "ready" && node.capacity?.cpuCores && node.capacity.memoryBytes && node.capacity.diskBytes
-              ? [{ id: node.id, ready: true, cpuCores: node.capacity.cpuCores, memoryBytes: node.capacity.memoryBytes, diskBytes: node.capacity.diskBytes }]
+              ? [{ id: node.id, ready: true, cpuCores: node.capacity.cpuCores, memoryBytes: node.capacity.memoryBytes, diskBytes: node.capacity.diskBytes,
+                ...(node.labels?.[APP_SHARD_ROCKSDB_LABEL] === "ready" ? { rocksdb: true } : {}) }]
               : []))));
           const localNode = {
             id: remote.localNodeId, status: "ready" as const,

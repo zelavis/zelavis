@@ -23,14 +23,12 @@ import { GLOBAL_TENANT } from "../dist/db/topology.js";
 import { documentsFor, keyValueFor, domainEventsFor, levelFollower, makeDatabase, partitionMapFor } from "../dist/db/index.js";
 import { makeMemoryStore, memoryKvEngine } from "../dist/db/engines/memory-kv.js";
 import { makeNodeSqliteStore, makeNodeSqliteEngine } from "../dist/db/engines/node-sqlite.js";
-import { makeLmdbStore } from "../dist/db/engines/lmdb.js";
 import { makeRocksdbJsStore } from "../dist/db/engines/rocksdb-js.js";
 import { engineAvailable } from "./_engine-available.mjs";
 
 const engines = [
   { name: "memory", engine: () => Effect.sync(memoryKvEngine), open: () => (shard) => makeMemoryStore(shard) },
   { name: "node:sqlite", engine: (shard, dir) => makeNodeSqliteEngine(shard, dir), open: (dir) => (shard) => makeNodeSqliteStore(shard, dir) },
-  ...(engineAvailable("lmdb") ? [{ name: "lmdb", open: (dir) => (shard) => makeLmdbStore(shard, dir) }] : []),
   ...(engineAvailable("@harperfast/rocksdb-js") ? [{ name: "rocksdb", open: (dir) => (shard) => makeRocksdbJsStore(shard, dir) }] : []),
 ];
 
@@ -240,4 +238,57 @@ for (const engine of engines) {
       yield* assertLenses("restored", restored.documents, restored.kv.namespace("items"), model);
     })));
   });
+}
+
+if (engineAvailable("@harperfast/rocksdb-js")) {
+  for (const [source, target] of [
+    ["sqlite", "rocksdb"],
+    ["rocksdb", "sqlite"],
+  ]) {
+    test(`a ${target} follower resumes a ${source} leader across restart`, async (t) => {
+      const dir = mkdtempSync(join(tmpdir(), "zv-cross-engine-follow-"));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const open = {
+        sqlite: (shard) => makeNodeSqliteStore(shard, dir),
+        rocksdb: (shard) => makeRocksdbJsStore(shard, dir),
+      };
+      await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+        let leader;
+        const db = yield* makeDatabase({
+          partitionMap: partitionMapFor(["s0"]),
+          openShard: (shard) => Effect.tap(open[source](shard), (store) => Effect.sync(() => {
+            if (shard === "s0") leader = store;
+          })),
+        });
+        const tenant = db.forTenant("acme");
+        yield* tenant.documents.createCollection({ name: "people" });
+        for (const id of ["ann", "bob"]) {
+          yield* tenant.documents.insert({ collection: "people", id, data: { name: id } });
+        }
+        yield* tenant.documents.createCollection({ name: "items" });
+        yield* tenant.schemas.save({ collection: "items", version: 1, fields });
+        const model = new Map();
+        yield* writeMixed(tenant, 0, 12, model);
+        const follow = (expectedEvents, expectedSeed) => Effect.scoped(Effect.gen(function* () {
+          const replica = yield* open[target]("replica");
+          const sourcePartition = leader.partition("acme");
+          const result = yield* levelFollower(sourcePartition, { shard: replica, partition: "acme" });
+          if (expectedSeed === "resumed") assert.equal(result.seeded, 0, "restart follows the retained log position");
+          else assert.equal(result.seed, expectedSeed);
+          const partition = replica.partition("acme");
+          assert.equal((yield* partition.stats).head, (yield* sourcePartition.stats).head);
+          const documents = documentsFor(partition, "acme");
+          const events = domainEventsFor(partition, "acme");
+          yield* assertLenses(`${source} to ${target}`, documents, keyValueFor(partition, "acme", documents, events).namespace("items"), model);
+          if (expectedEvents !== undefined) yield* assertEventContinuity(`${source} to ${target}`, events, expectedEvents);
+        }));
+        yield* follow(16, "empty");
+        yield* writeMixed(tenant, 12, 18, model);
+        yield* follow(26, "resumed");
+        yield* writeMixed(tenant, 18, 24, model);
+        yield* leader.partition("acme").compact({ keep: 1 });
+        yield* follow(undefined, "compacted");
+      })));
+    });
+  }
 }

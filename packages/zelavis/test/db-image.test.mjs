@@ -3,7 +3,7 @@
 // across engines in both directions, open the copy and hold it to the source, refuse a destination that holds data,
 // and check that the Node host writes images that finish whole, list, and open with the engine they were written in.
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { writeFileSync, mkdtempSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,10 +11,8 @@ import { Effect, Exit, Cause } from "effect";
 import { makeDatabase, partitionMapFor } from "../dist/db/index.js";
 import { memoryKvEngine } from "../dist/db/engines/memory-kv.js";
 import { makeNodeSqliteEngine } from "../dist/db/engines/node-sqlite.js";
-import { makeLmdbEngine } from "../dist/db/engines/lmdb.js";
 import { makeRocksdbJsEngine } from "../dist/db/engines/rocksdb-js.js";
 import { openShardOverKv } from "../dist/db/kv-store.js";
-import { engineAvailable } from "./_engine-available.mjs";
 import { openNodeDatabase } from "../dist/db/node-host.js";
 
 const map = partitionMapFor(["s0", "s1"]);
@@ -27,11 +25,10 @@ const scratch = (t) => {
 /** Engine factories: `open(shard)` gives a scoped engine in that kind, over its own directory or memory. */
 const kinds = (t) => {
   const memories = new Map();
-  const sqlite = scratch(t), lmdb = scratch(t), rocks = scratch(t);
+  const sqlite = scratch(t), rocks = scratch(t);
   return {
     memory: { open: (shard) => Effect.sync(() => memories.get(shard) ?? (memories.set(shard, memoryKvEngine()), memories.get(shard))) },
     sqlite: { open: (shard) => makeNodeSqliteEngine(shard, sqlite) },
-    lmdb: { open: (shard) => makeLmdbEngine(shard, lmdb) },
     rocksdb: { open: (shard) => makeRocksdbJsEngine(shard, rocks) },
   };
 };
@@ -70,12 +67,9 @@ const everything = (db) => Effect.gen(function* () {
   return found;
 });
 
-const hasLmdb = engineAvailable("lmdb");
-
-for (const [from, to] of [["memory", "sqlite"], ["sqlite", "memory"], ["sqlite", "sqlite"], ["memory", "lmdb"], ["lmdb", "sqlite"], ["rocksdb", "lmdb"], ["sqlite", "rocksdb"], ["rocksdb", "sqlite"]]) {
+for (const [from, to] of [["memory", "sqlite"], ["sqlite", "memory"], ["sqlite", "sqlite"], ["memory", "rocksdb"], ["rocksdb", "memory"], ["rocksdb", "rocksdb"], ["sqlite", "rocksdb"], ["rocksdb", "sqlite"]]) {
   test(`an image from ${from} into ${to} opens as the same database`, async (t) => {
     const set = kinds(t);
-    if (!hasLmdb && [from, to].includes("lmdb")) return t.skip("lmdb is not installed");
     const source = kinds(t)[from];
     const destination = set[to];
     const outcome = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
@@ -147,6 +141,10 @@ test("an image verifies against the digest recorded when it was written, names a
   assert.ok(image.shards.every((shard) => /^[0-9a-f]{64}$/.test(shard.digest)), "each shard records its digest");
   const clean = await opened.api.images.verify("first");
   assert.equal(clean.ok, true);
+  const metadata = join(root, "primary", "images", "first", "image.json");
+  writeFileSync(metadata, JSON.stringify({ ...image, engine: "unsupported" }));
+  await assert.rejects(opened.api.images.verify("first"), /Unknown image storage engine/);
+  writeFileSync(metadata, JSON.stringify(image));
   assert.ok(clean.shards.every((shard) => shard.ok));
 
   // One value changed on disk: the shard holding it fails, by name, and the others still pass.

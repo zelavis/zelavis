@@ -51,7 +51,10 @@ export function createRemoteProjectAgent(options: {
     readonly cache?: false | import("../../db/node-query-cache.js").NodeQueryCacheOptions;
     readonly readsPerShard?: number; readonly readsPerAgent?: number; readonly readPermitWaitMillis?: number;
     readonly readDeadlineMillis?: number; readonly maxReadAnswerBytes?: number;
-    readonly readLimits?: Partial<ReadLimits> };
+    readonly readLimits?: Partial<ReadLimits>;
+    readonly openEngine?: Parameters<typeof createRemoteShardHost>[0]["openEngine"];
+    readonly rocksdbModule?: URL;
+  };
 }): Promise<{
   readonly address: string;
   shardReadsServed(): number;
@@ -84,6 +87,7 @@ export function createRemoteProjectAgent(options: {
   let ready = false;
   // Grants and KV wait for adoption like every other command, so a shard is never served half-started.
   const shards: typeof hosted = {
+    rocksdb: hosted.rocksdb,
     applyGrant: (token, cache) => present(Effect.gen(function* () {
       if (!ready) throw new Error("Project Agent is still starting.");
       return yield* integrationValue(hosted.applyGrant(token, cache));

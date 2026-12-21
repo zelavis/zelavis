@@ -571,6 +571,10 @@ const qualify = Effect.scoped(Effect.gen(function*() {
 
   yield* visit("/projects/parity-lab/database/images");
   yield* io(() => page.getByLabel("Image name").fill("parity-image"));
+  const imageEngine = page.getByLabel("Image engine", { exact: true });
+  assert.equal(yield* io(() => imageEngine.inputValue()), "", "images default to the database's own engine");
+  assert.deepEqual(yield* io(() => imageEngine.locator("option").evaluateAll(options => options.map(option => option.value))),
+    ["", "sqlite", "rocksdb"]);
   yield* io(() => page.getByRole("button", { name: "Create image", exact: true }).click());
   yield* io(() => page.getByText("Created image parity-image.", { exact: true }).waitFor());
   yield* io(() => page.getByRole("button", { name: "Verify image parity-image", exact: true }).click());
