@@ -4,8 +4,8 @@ Date: 2026-12-09
 Status: complete
 Verified-at: dd30bb6489
 
-To start:    Execute the plan in /Users/ivanjeremicx/Projects/zelavis/.agents/plans/2026-12-09-php-runtime-artifact-sourcing.md. Start with its section 8.
-To continue: Continue the plan in /Users/ivanjeremicx/Projects/zelavis/.agents/plans/2026-12-09-php-runtime-artifact-sourcing.md. Start with its section 8.
+To start:    Execute the plan in /Users/ivanjeremicx/Projects/zelavis/docs/plans/2026-12-09-php-runtime-artifact-sourcing.md. Start with its section 8.
+To continue: Continue the plan in /Users/ivanjeremicx/Projects/zelavis/docs/plans/2026-12-09-php-runtime-artifact-sourcing.md. Start with its section 8.
 
 ## Progress
 - [x] 1. Map current PHP runtime artifacts and their publishing path — completed 2026-12-10
@@ -31,8 +31,8 @@ Investigate whether the Zelavis PHP build service and its Cloudflare R2 mirror s
   - The report explains what R2 stores (downloadable, digest-pinned PHP archives), why the current build plugin exists, whether the custom artifact set is still needed, and the operational tradeoffs of alternatives.
   - The report includes a clear recommendation, unresolved evidence gaps, inspected paths, and checks not run. No implementation is made.
 - **Reading of the job**: this is a read-only investigation handoff for another agent, not a request to change or remove the current R2 setup now. The phrase “use Docker” is a candidate to evaluate, not a predetermined design.
-- **Supplement**: updated `.agents/references/plan-writer.md` against the current source, including the current `fz-island` and `data-fz-*` spellings and the live `website/pages/` docs location. Its verification commit remains `dd30bb6489`; the supplement itself has uncommitted edits.
-- **Sources read**: `AGENTS.md`; `.gitignore`; `.agents/references/plan-writer.md`; `.agents/skills/zelavis-audit/SKILL.md` and `references/reporting.md`; `distribution/README.md`; `distribution/php-builds/README.md`, `build.sh`, `extensions.txt`, and `pin.mjs`; `distribution/operations/zelavis.php-build-start/v1/operation.json` and `zelavis.php-build-upload/v1/operation.json`; `zelavis-services/php-builds/README.md`, `package.json`, and `src/builds.ts`; `packages/zelavis/src/adapters/recipes/_recipe-runtimes.ts`, `_recipe-host.ts`, and `_dns-cloudflare.ts`; `zelavis-services/drupal/package.json`, `wordpress/package.json`, `joomla/package.json`, `dokuwiki/package.json`, `prestashop/package.json`, and `typo3/package.json`; `website/pages/architecture/php-builds/index.md`.
+- **Supplement**: updated `docs/references/plan-writer.md` against the current source, including the current `fz-island` and `data-fz-*` spellings and the live `website/pages/` docs location. Its verification commit remains `dd30bb6489`; the supplement itself has uncommitted edits.
+- **Sources read**: `AGENTS.md`; `.gitignore`; `docs/references/plan-writer.md`; `.agents/skills/zelavis-audit/SKILL.md` and `references/reporting.md`; `distribution/README.md`; `distribution/php-builds/README.md`, `build.sh`, `extensions.txt`, and `pin.mjs`; `distribution/operations/zelavis.php-build-start/v1/operation.json` and `zelavis.php-build-upload/v1/operation.json`; `zelavis-services/php-builds/README.md`, `package.json`, and `src/builds.ts`; `packages/zelavis/src/adapters/recipes/_recipe-runtimes.ts`, `_recipe-host.ts`, and `_dns-cloudflare.ts`; `zelavis-services/drupal/package.json`, `wordpress/package.json`, `joomla/package.json`, `dokuwiki/package.json`, `prestashop/package.json`, and `typo3/package.json`; `website/pages/architecture/php-builds/index.md`.
 
 ## 1. Context packet
 

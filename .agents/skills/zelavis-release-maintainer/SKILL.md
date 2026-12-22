@@ -98,13 +98,13 @@ long steps in the background, and keep the machine awake (lid open) while they r
    `wrangler pages deploy dist --project-name zelavis-website --branch main`. The release is
    not finished until `curl -fsS https://zelavis.com/allowlist.json` answers with the
    snapshot's `sequence`; until then say so plainly in every status update.
-10. **Record follow-ups:** put any open follow-up in a plan under `.agents/plans/`.
+10. **Record follow-ups:** put any open follow-up in a plan under `docs/plans/`.
     Do not record a release history or validation log anywhere; completed behavior belongs
     in tests, maintained documentation and Git history.
 11. **After publishing:** installed servers offer the version in **Update now**. Optionally
     qualify the published path with real npm acquisition (`ZELAVIS_QUALIFY_UPDATE=npm`,
     below). Tell the owner what to do on their server, if anything. A release that changes the
-    data layout gets an owner checklist in `website/.../architecture/updates.md` ("Data layout
+    data layout gets an owner checklist in `website/pages/architecture/updates/index.md` ("Data layout
     changes"); alpha.45's (layouts 2 and 4 to 5, "Checklist for moving Projects to layout 5") is there. The owner's VPS counts as unqualified for a
     release until the owner has run that checklist on it; never update or test it yourself.
 

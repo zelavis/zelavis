@@ -3,14 +3,32 @@ verified-at: ed75d3eac3
 verified-on: 2026-12-12
 sources:
   - AGENTS.md
+  - docs/references/service-loading-rules.md
+  - docs/references/distribution-trust-model.md
+  - docs/references/github-zero-spend-policy.md
+  - docs/references/cloud-capacity-and-alchemy.md
+  - docs/references/marketplace-allow-list.md
+  - docs/references/platform-and-app-service-boundary.md
+  - docs/references/tigerstyle-adaptation.md
+  - docs/references/effect-version-local-reference-source.md
+  - docs/references/database-architecture-rules.md
+  - docs/references/open-protocols-and-embeddable-core.md
+  - docs/references/endpoint-backed-capability-rule.md
+  - docs/references/core-access-control-rule.md
+  - docs/references/zelavis-auth.md
+  - docs/references/repo-structure.md
+  - docs/references/current-important-runtime-facts.md
+  - docs/references/package-design-guidance.md
+  - docs/references/ui-package-rules.md
+  - docs/references/runtime-independence-rule.md
   - .agents/skills/zelavis-plan/SKILL.md
   - scripts/test/claude-folder.test.mjs
   - .agents/skills/zelavis-core-platform/SKILL.md
   - .agents/skills/zelavis-dashboard-ui/SKILL.md
   - .agents/skills/zelavis-release-maintainer/SKILL.md
   - .agents/skills/zelavis-repo-maintainer/SKILL.md
-  - .agents/references/tigerstyle-typescript.md
-  - .agents/references/effect-v4-guidance.md
+  - docs/references/tigerstyle-typescript.md
+  - docs/references/effect-v4-guidance.md
   - package.json
   - pnpm-workspace.yaml
   - packages/zelavis/package.json
@@ -30,8 +48,7 @@ sources:
 
 The project supplement for the general `zelavis-plan` skill,
 `.agents/skills/zelavis-plan/SKILL.md` (Claude Code: `/zelavis-plan <job>`). The skill is
-project-neutral and lives here so `.agents/` holds every source. It wins over the skill where
-they conflict, and `AGENTS.md` wins over both. Without Claude Code, attach this file together
+project-neutral. This supplement takes precedence over the skill, and `AGENTS.md` wins over both. Without Claude Code, attach this file together
 with the skill's `SKILL.md`.
 
 ## 1. Project in brief
@@ -70,13 +87,12 @@ Workspaces: `packages/**`, `zelavis-services/**`, `examples/*` and `website`
 
 ## 3. Read before planning
 
-- `AGENTS.md`, in full.
+- `AGENTS.md` and the full linked sections for the job.
 - The skills the job touches: `.agents/skills/zelavis-{core-platform,dashboard-ui,release-maintainer,repo-maintainer}/SKILL.md`
   (`.agents/skills/zelavis-plan/SKILL.md` is the general skill this supplement extends, and
   `.agents/skills/zelavis-audit/SKILL.md` its generic audit counterpart; both stay project-neutral).
-  Claude Code loads a skill only once it is linked into `~/.claude/skills/`
-  (`AGENTS.md § Agent Instruction Source Of Truth`), so name skill files by path in a plan.
-- Every `.agents/references/*` file `AGENTS.md` links from the sections the job touches. For
+  Name the canonical skill files in plans. Claude Code uses their identical project copies.
+- Every `docs/references/*` file `AGENTS.md` links from the sections the job touches. For
   Platform code, always include `tigerstyle-typescript.md`.
 - For Effect work: `repos/effect/LLMS.md`, `effect-v4-guidance.md`, and the Effect source and
   tests for each API used. Run `pnpm refs:sync` if the checkout is missing.
@@ -184,9 +200,8 @@ Run everything from the repository root, never from a package (`AGENTS.md § Ver
 ## 8. Docs and notes
 
 - Public docs currently live under `website/pages/`; update them and package READMEs when public
-  API or architecture changes. `AGENTS.md` still refers to `website/src/content/docs/` in its
-  documentation expectations, so check the live site layout before following that stale path.
-- Update `AGENTS.md` and `.agents/` together when durable guidance changes.
+  API or architecture changes.
+- Update `AGENTS.md`, `docs/references/` and `.agents/skills/` together when durable guidance changes.
 - Open follow-ups and limits become added items in the plan's `## Progress`
   (`AGENTS.md § Repo Structure`).
 
@@ -204,14 +219,7 @@ Run everything from the repository root, never from a package (`AGENTS.md § Ver
 - A static import of Auth, the database or the `effect` barrel into a file the Project's
   persistent host loads → `effect/<Module>` imports and a lazy `import()`
   (`test/project-host-footprint.test.mjs`, `AGENTS.md § Effect Version`).
-- Writing anything in `.claude/` → never, not even a link: guidance, skills, references and plans
-  live only in `AGENTS.md` and `.agents/`; `scripts/test/claude-folder.test.mjs` (in
-  `pnpm test:repo-rules`) fails on anything there but `settings.local.json` and `worktrees/`
-  (`AGENTS.md § Agent Instruction Source Of Truth`). This binds the plan writer too: the
-  supplement, the plans and the zelavis-plan skill live only in `.agents/`. If step 0 finds one of
-  them in `.claude/` (a `plan-writer.md`, a `plans` or `references` folder or link, a copy of the
-  skill), move any real file not already in `.agents/` to its `.agents/` place, remove the
-  `.claude/` entry, and say so in section 0 of the plan.
+- Edit canonical skills in `.agents/skills/` and refresh the physical mirror in `.claude/skills/`. Keep plans and shared references under `docs/`.
 - A new Platform record keyed by Project identity without a deletion participant → register one
   beside `project-placement-authority` and `app-data-placement` in `src/index.ts`
   (`AGENTS.md § Platform And App Service Boundary`).
@@ -227,4 +235,4 @@ Never in the implementer block or the plan:
 - unchecked `JSON.parse` casts;
 - Promise orchestration in Platform code;
 - edits to generated output (`dist/`, `website/dist/`, `website/.astro/`) or `repos/effect/`;
-- anything written in `.claude/`.
+- independent edits to the Claude skill mirror.

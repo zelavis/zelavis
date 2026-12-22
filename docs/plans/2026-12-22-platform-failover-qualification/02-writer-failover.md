@@ -10,9 +10,9 @@ Verified-at: afbdb0598b
 
 Part: 2 of 4. Read [00-overview.md](00-overview.md) first.
 
-To start: `Execute the plan in .agents/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Start with its section 8.`
+To start: `Execute the plan in docs/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Start with its section 8.`
 
-To continue: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Start with its section 8.`
+To continue: `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Start with its section 8.`
 
 ## Progress
 
@@ -29,8 +29,8 @@ Prove that a lease-guarded App changes writers safely when the machines lose con
 - **In scope** — Real Linux Agents, a real locked App, follower durability, placement reconciliation, writer restart, partitions and the interaction with part 1.
 - **Out of scope** — Automatic promotion of remote shard copies, unguarded data, arbitrary Docker databases or an availability promise while the required follower is unavailable.
 - **Done means** — After A → B → A, each acknowledged document is readable with its exact content, only the rightful writer can commit, epochs advance and Gateway placement converges. Demonstrate the same safety through a concurrent Platform outage. A refused write while synchronous durability is unavailable must be visible to the client. Required tests and documentation pass section 7.
-- **Reading of the job** — Close the specific evidence gaps listed in `.agents/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
-- **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `.agents/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
+- **Reading of the job** — Close the specific evidence gaps listed in `docs/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
+- **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `docs/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
 
 ## 1. Context packet
 
@@ -167,7 +167,7 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Decisions taken:** Preserved remote Agent placement-lease expiry fencing on Platform restart (`_agent-ipc.ts`) rather than weakening it with early System Store release; Platform C2 waits for the prior placement lease to expire and then resumes on the authoritative lease owner.
 - **Blockers:** Step 3 requires an authorized disposable multi-host Linux lab (`ZELAVIS_LAB_FILE`) and verified Part 1 HA Platform for the combined outage; `pnpm run release:qualify:failover` requires a running isolated Docker daemon.
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Start with its section 8.` (once Docker / multi-host `ZELAVIS_LAB_FILE` is ready).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Start with its section 8.` (once Docker / multi-host `ZELAVIS_LAB_FILE` is ready).
 
 ### Session 2: 2026-12-22
 
@@ -187,4 +187,4 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Decisions taken:** None.
 - **Blockers:** Step 3 requires an authorized disposable multi-host Linux lab (`ZELAVIS_LAB_FILE`) with pinned Agent identities and a verified Part 1 HA Platform for the combined Platform outage.
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Start with its section 8.` (once multi-host `ZELAVIS_LAB_FILE` is ready).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Start with its section 8.` (once multi-host `ZELAVIS_LAB_FILE` is ready).

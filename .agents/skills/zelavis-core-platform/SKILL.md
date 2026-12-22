@@ -13,7 +13,7 @@ Use this skill for changes in:
 - `zelavis-services/*` when an officially maintained optional service consumes the
   unified package's public contracts
 
-`AGENTS.md` is the rulebook and is always loaded; this skill does not repeat it. It tells
+`AGENTS.md` indexes the binding rules in [shared references](../../../docs/references/); this skill does not repeat it. It tells
 you which sections to read for the area you touch, the lessons that are not written
 there, and how to check the work. Where the two seem to differ, `AGENTS.md` wins and
 this skill is the one to fix.
@@ -25,18 +25,18 @@ Keep the runtime current-only. Ship automatic upgrades for published breaking ch
 the current major and ten preceding published majors, plus the separate Project layout minimum.
 Test the packaged upgrade against published inputs before release.
 
-| You are changing | Read in `AGENTS.md` | And |
+| You are changing | Read via `AGENTS.md` | And |
 |---|---|---|
-| Any Platform code | TigerStyle Adaptation; Effect Version & Local Reference Source; Executing Changes; Verification | [TigerStyle](../../references/tigerstyle-typescript.md), [Effect v4 guidance](../../references/effect-v4-guidance.md), `repos/effect/LLMS.md` (`pnpm refs:sync`) |
+| Any Platform code | TigerStyle Adaptation; Effect Version & Local Reference Source; Executing Changes; Verification | [TigerStyle](../../../docs/references/tigerstyle-typescript.md), [Effect v4 guidance](../../../docs/references/effect-v4-guidance.md), `repos/effect/LLMS.md` (`pnpm refs:sync`) |
 | A public capability, route, SDK method or CLI command | Endpoint-Backed Capability Rule (JS, HTTP, and CLI parity); Core Access-Control Rule | `test/capability-parity.test.mjs` |
-| Service loading, manifests, plugins, frontends, recipes | Service Loading Rules; Platform And App Service Boundary; Package Design Guidance; Marketplace Allow-List | `website/src/content/docs/guides/plugin-api.md` |
+| Service loading, manifests, plugins, frontends, recipes | Service Loading Rules; Platform And App Service Boundary; Package Design Guidance; Marketplace Allow-List | `website/pages/guides/plugin-api/index.md` |
 | Projects, lifecycle, deletion, recipe upgrades, the app folder | Platform And App Service Boundary | |
-| Engine updates, handover, persistent hosts, Agents | Platform And App Service Boundary (handover paragraphs); Repo Structure (installer and updater) | `website/src/content/docs/architecture/updates.md` |
-| Fabric, placement, remote shards, failover | Platform And App Service Boundary (Fabric, placement and shard paragraphs) | [two-fabrics placement contract](../../references/two-fabrics-placement-contract.md), [node enrollment design](../../references/node-enrollment-design.md) |
-| `zelavis/db` | Database Architecture Rules, in full | [storage engine policy](../../references/storage-engine-policy.md), [Effect Cluster decision](../../references/effect-cluster-decision.md), [offline replication decision](../../references/offline-replication-decision.md), `website/src/content/docs/api/database.md` |
+| Engine updates, handover, persistent hosts, Agents | Platform And App Service Boundary (handover paragraphs); Repo Structure (installer and updater) | `website/pages/architecture/updates/index.md` |
+| Fabric, placement, remote shards, failover | Platform And App Service Boundary (Fabric, placement and shard paragraphs) | [two-fabrics placement contract](../../../docs/references/two-fabrics-placement-contract.md), [node enrollment design](../../../docs/references/node-enrollment-design.md) |
+| `zelavis/db` | Database Architecture Rules, in full | [storage engine policy](../../../docs/references/storage-engine-policy.md), [Effect Cluster decision](../../../docs/references/effect-cluster-decision.md), [offline replication decision](../../../docs/references/offline-replication-decision.md), `website/pages/api/database/index.md` |
 | `zelavis/auth` | Zelavis Auth; Core Access-Control Rule | `src/auth/README.md`, `src/auth/upstream.json` |
 | Edge, domains, registrars, previews, TLS | Platform And App Service Boundary (Edge paragraphs); Runtime Independence Rule (previews) | |
-| Cloud capacity, providers | Cloud Capacity And Alchemy | [Alchemy architecture brief](../../references/alchemy-architecture-brief.md) |
+| Cloud capacity, providers | Cloud Capacity And Alchemy | [Alchemy architecture brief](../../../docs/references/alchemy-architecture-brief.md) |
 | Installer, uninstall, worker role, distribution | Distribution Trust Model; Repo Structure | `distribution/README.md` |
 | The Assistant | Endpoint-Backed Capability Rule (Assistant rules) | `src/assistant*.ts` |
 | Host and runtime bindings | Runtime Independence Rule; Platform And App Service Boundary (adapters and isolation) | |
@@ -159,8 +159,8 @@ requirement, an operator `describe` label and a test, and a tool that changes an
    adapt it to JS, HTTP and CLI together.
 4. Keep defaults ergonomic and authority explicit.
 5. Register a cleanup participant for any new Project-keyed Platform resource.
-6. Update the nearest README and `website/src/content/docs/` when public behavior changes. Open
-   follow-ups go into a plan under `.agents/plans/`.
+6. Update the nearest README and `website/pages/` when public behavior changes. Open
+   follow-ups go into a plan under `docs/plans/`.
 7. Add focused tests in `packages/zelavis/test`, including failure, interruption and recovery
    paths for anything stateful.
 

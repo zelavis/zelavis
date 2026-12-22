@@ -1,8 +1,8 @@
 # What Zelavis takes from Effect Cluster
 
 Status: **decided 2026-10-31** (delegated decision), and built: durable entities, durable Workloads, writer leases and
-follower failover, standby Projects and bounded-load shard reservations. Open work, if any, lives in `.agents/plans/`.
-The delivery-guarantee table (decision 7) is `website/src/content/docs/architecture/delivery-guarantees.md`.
+follower failover, standby Projects and bounded-load shard reservations. Open work, if any, lives in `docs/plans/`.
+The delivery-guarantee table (decision 7) is `website/pages/architecture/delivery-guarantees/index.md`.
 
 Sources: the four Effect "Module of the Week" posts on Cluster (actors, messaging, delivery, idempotency) and
 the Effect v4 source in `repos/effect/packages/effect/src/cluster` (`Entity`, `Sharding`, `ShardingConfig`,

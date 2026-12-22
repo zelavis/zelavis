@@ -34,4 +34,4 @@ current by sends, retries and cancels), so it sleeps until something is due; a r
 what another process sent. This changes when a message is picked up, not what is promised about it.
 
 A new channel states its row here before it ships. The reasoning, and what Zelavis took from Effect Cluster, is in the
-repository's decision record (`.agents/references/effect-cluster-decision.md`).
+repository's decision record (`docs/references/effect-cluster-decision.md`).

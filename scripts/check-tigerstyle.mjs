@@ -93,7 +93,7 @@ async function main() {
   const problems = await inventory();
   if (problems.length) {
     for (const problem of problems) console.error(`${problem.file}:${problem.line} ${problem.rule} (${problem.owner})`);
-    console.error("TigerStyle check failed. Preserve typed failures, bound concurrency, and validate decoded data. See .agents/references/tigerstyle-typescript.md. No baseline or suppression allowances exist.");
+    console.error("TigerStyle check failed. Preserve typed failures, bound concurrency, and validate decoded data. See docs/references/tigerstyle-typescript.md. No baseline or suppression allowances exist.");
     process.exitCode = 1;
     return;
   }

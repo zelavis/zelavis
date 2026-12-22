@@ -89,7 +89,7 @@ A replica is outside the partition map and its availability does not gate primar
 
 The Platform stays the single
 point of failure for shard grants (decision A2 of
-`.agents/plans/2026-11-03-project-failover-and-shard-placement/00-overview.md`): without it a remote shard refuses reads and
+`docs/plans/2026-11-03-project-failover-and-shard-placement/00-overview.md`): without it a remote shard refuses reads and
 writes once its 120-second token expires.
 
 Whole-Project placement is separate and implemented: a `{owner, epoch}` CAS record per Project, Agent self-fencing, and

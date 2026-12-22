@@ -10,9 +10,9 @@ Verified-at: afbdb0598b
 
 Part: 1 of 4. Read [00-overview.md](00-overview.md) first.
 
-To start: `Execute the plan in .agents/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.`
+To start: `Execute the plan in docs/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.`
 
-To continue: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.`
+To continue: `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.`
 
 ## Progress
 
@@ -29,8 +29,8 @@ Keep one writable Platform when a Linux host fails. Replicate the durable instal
 - **In scope** — An optional operator-managed Linux HA profile, durable identity, services, System Store and authority state, fenced service orchestration and a repeatable qualification runner.
 - **Out of scope** — Moving Project disks with the Platform, shared writable SQLite, an embedded consensus implementation or a mandatory dependency on cluster software.
 - **Done means** — After each allowed single failure a surviving Platform authenticates existing users, opens the same services, retains all acknowledged authority changes and accepts a fresh conditional write. Two writable owners, lost acknowledgments, stale lease resurrection or bootstrap on empty storage fail the run. With insufficient proof of safety, service stays unavailable. Required tests and documentation pass section 7.
-- **Reading of the job** — Close the specific evidence gaps listed in `.agents/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
-- **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `.agents/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
+- **Reading of the job** — Close the specific evidence gaps listed in `docs/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
+- **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `docs/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
 
 ## 1. Context packet
 
@@ -166,7 +166,7 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Decisions taken:** Placed the fail-closed HA startup preflight in `distribution/ha/platform/zelavis-ha-preflight.sh` + systemd drop-in `zelavis-platform-ha-guard.conf` and mirrored its exact checks in `verifyPlatformHaStartupGuard` so SQLite is never opened on an unmounted, empty, or mismatched volume.
 - **Blockers:** Step 3 requires an operator-supplied `ZELAVIS_LAB_FILE` pointing to three disposable diskful Linux hosts with DRBD 9, Pacemaker/Corosync, dedicated volumes, and verified independent STONITH fencing.
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.` (once `ZELAVIS_LAB_FILE` for the 3-node DRBD/STONITH lab is ready).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.` (once `ZELAVIS_LAB_FILE` for the 3-node DRBD/STONITH lab is ready).
 
 ### Session 2: 2026-12-22
 
@@ -181,7 +181,7 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Decisions taken:** Kept Step 3 explicitly `[!]` blocked and recorded the Linux `zelavis-ha-preflight.sh` check separately as a single-host Lima guard rehearsal.
 - **Blockers:** Step 3 requires an operator-supplied `ZELAVIS_LAB_FILE` pointing to three physically independent disposable diskful Linux hosts with DRBD 9, Pacemaker/Corosync, dedicated test volumes, and verified independent STONITH power fencing.
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.` (once `ZELAVIS_LAB_FILE` for the 3-node DRBD/STONITH lab is ready).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.` (once `ZELAVIS_LAB_FILE` for the 3-node DRBD/STONITH lab is ready).
 
 ### Session 3: 2026-12-22
 
@@ -204,4 +204,4 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Decisions taken:** Used POSIX `ls -ld` mode matching (`-r--------` / `-rw-------`) and `printf 'zelavis.master-secret.fingerprint.v1\000%s'` with `sha256sum`/`shasum -a 256` fallback so `zelavis-ha-preflight.sh` stays portable across Debian Linux and macOS without non-standard dependencies.
 - **Blockers:** Step 3 requires an operator-supplied `ZELAVIS_LAB_FILE` pointing to three physically independent disposable diskful Linux hosts with DRBD 9, Pacemaker/Corosync, dedicated test volumes, and verified independent STONITH power fencing.
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.` (once `ZELAVIS_LAB_FILE` for the 3-node DRBD/STONITH lab is ready).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.` (once `ZELAVIS_LAB_FILE` for the 3-node DRBD/STONITH lab is ready).

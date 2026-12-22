@@ -6,7 +6,7 @@ worker install/join/doctor, pinned HTTPS enrollment listener, trust refresh,
 bounded audit and cloud first-boot generation are implemented. Worker lifecycle
 qualification runs in `release:check`. Booting a real cloud machine through the
 whole path remains unqualified. This reference replaces the initial build plan;
-public usage is in `../../website/src/content/docs/architecture/node-enrollment.md`.
+public usage is in `../../website/pages/architecture/node-enrollment/index.md`.
 
 ## Authority and threat model
 

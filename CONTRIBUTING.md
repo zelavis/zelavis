@@ -54,13 +54,13 @@ The reference checkout stays local in Git-ignored `repos/effect/`; it is optiona
 for ordinary installs, builds and CI. Sync derives the version from our manifests
 and refuses to overwrite local changes. When upgrading Effect, include the
 updated `scripts/reference-sources.json`. See the
-[Effect guidance](.agents/references/effect-v4-guidance.md) for details.
+[Effect guidance](docs/references/effect-v4-guidance.md) for details.
 
 For core-team members with GitHub Write access, `pnpm dev` also checks a shared
 GitHub cleanup timestamp on startup and hourly; storage cleanup runs only when
 seven days are due. It uses your own `gh` login and preserves security reports
 and unknown items. GitHub errors never block development. See the
-[maintenance guide](.agents/references/github-zero-spend.md#shared-cleanup-schedule-during-development)
+[maintenance guide](docs/references/github-zero-spend.md#shared-cleanup-schedule-during-development)
 for permissions, manual commands and `ZELAVIS_GITHUB_MAINTENANCE=0` to opt out.
 
 ### Find the right guidance
@@ -68,7 +68,7 @@ for permissions, manual commands and `ZELAVIS_GITHUB_MAINTENANCE=0` to opt out.
 - [Core platform](.agents/skills/zelavis-core-platform/SKILL.md): unified `zelavis` package, runtime, Fabric and authority boundaries.
 - [Dashboard](.agents/skills/zelavis-dashboard-ui/SKILL.md): `packages/zelavis/services/zelavis-ui`.
 - [Repository maintenance](.agents/skills/zelavis-repo-maintainer/SKILL.md): CI, dependencies and repository process.
-- [GitHub zero-spend guide](.agents/references/github-zero-spend.md): billing controls, storage cleanup and local qualification.
+- [GitHub zero-spend guide](docs/references/github-zero-spend.md): billing controls, storage cleanup and local qualification.
 
 These workflows and `AGENTS.md` own the detailed rules; this page is the starting
 point. Reviewer ownership is recorded in [.github/CODEOWNERS](.github/CODEOWNERS).
@@ -96,6 +96,6 @@ Publishable package changes use Changesets. Add a changeset when needed with
 [release-maintainer workflow](.agents/skills/zelavis-release-maintainer/SKILL.md)
 for validation, versioning and npm publishing.
 
-Coding follows [the TigerStyle adaptation](.agents/references/tigerstyle-typescript.md)
+Coding follows [the TigerStyle adaptation](docs/references/tigerstyle-typescript.md)
 for TypeScript and Effect v4. `pnpm verify` includes the repo-rule checks; TigerStyle has no debt allowances, and passing static checks does not replace
 behavioral tests. The separate legacy Effect migration baseline may only shrink.

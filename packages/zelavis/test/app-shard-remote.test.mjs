@@ -1,6 +1,6 @@
 // An App Project places a shard on another Node, end to end: a real Platform, a real remote Agent behind a TCP proxy that
 // can be cut, and a real `@zelavis/app` Project process. Each scenario names the contract invariant it proves
-// (`.agents/references/two-fabrics-placement-contract.md`, "Invariants").
+// (`docs/references/two-fabrics-placement-contract.md`, "Invariants").
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFile } from "node:child_process";

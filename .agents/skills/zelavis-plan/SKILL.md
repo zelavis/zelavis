@@ -15,7 +15,7 @@ argument-hint: "[in <repo>] [with <repo>, …]: <the job to plan> | list | refre
 When the job is just `list`, or the user asks which plans are open or how to hand one over, do
 only this. Write no plan, and change no file.
 
-1. Read every plan in `.agents/plans/`, single files and split-plan folders, at the repository
+1. Read every plan in `docs/plans/`, single files and split-plan folders, at the repository
    root. For a split plan, read `00-overview.md` and each part's header.
 2. Show one row per plan (per part for a split plan): the file, its title, its `Status`, and its
    progress as `<[x] count>/<lines in Progress>` (planned steps and added items together), plus
@@ -77,8 +77,8 @@ The plan's **home** is the `in` repository, or the current one. Everything this 
 You write the plan. You do not write the code. To understand the repositories the job names,
 use commands that change none of their tracked files: reading, searching, and running their
 existing builds and checks. The only files you may write are each named repository's
-supplement (`.agents/references/plan-writer.md`, see below) and the plan files in the home
-(see Required output), all under `.agents/`.
+supplement (`docs/references/plan-writer.md`, see below) and the plan files in the home
+(see Required output), all under `docs/`.
 
 The plan goes to an execution model. Assume it:
 
@@ -128,7 +128,7 @@ runs without interruption:
 
 0. **First, before anything else, make sure the project supplement exists and is current**, in
    every repository the job names (see [Which repositories](#which-repositories)).
-   Look for `.agents/references/plan-writer.md` at each repository root, then follow
+   Look for `docs/references/plan-writer.md` at each repository root, then follow
    [The project supplement](#the-project-supplement) below:
    - **Missing:** study the repository and create it.
    - **Present:** run its freshness check, and update it if anything it relies on has changed.
@@ -274,7 +274,7 @@ Apply all of it.
 
 ## The project supplement
 
-`.agents/references/plan-writer.md` is a short, checked digest of what a plan writer must know
+`docs/references/plan-writer.md` is a short, checked digest of what a plan writer must know
 about this repository, so each run starts from proven project knowledge instead of
 rediscovering it. It is a digest, not policy: every fact cites its source, and the project's
 instruction files win over it. A rule change belongs in those files, never only here.
@@ -328,7 +328,7 @@ Study the whole repository before writing:
   (Playwright config, e2e folders) and how they are run;
 - one representative feature for each major surface (API, CLI, UI, storage).
 
-Create `.agents/references/` if it does not exist. If the project keeps agent guidance
+Create `docs/references/` if it does not exist. If the project keeps agent guidance
 somewhere else, still write the supplement at this path so the skill finds it, and cite that
 guidance as a source.
 
@@ -406,7 +406,7 @@ when the job is only to refresh, report there in the chat instead.
 
 ### Where plans go
 
-Plans live in `.agents/plans/` at the repository root, unless the job names another place.
+Plans live in `docs/plans/` at the repository root, unless the job names another place.
 Create the folder if needed. Never overwrite an existing plan or part: add `-2`, `-3` and so on to
 the name. A file lets the implementer re-read any part of the plan at any time, which a chat
 message does not.
@@ -427,8 +427,8 @@ these holds:
 
 Otherwise write a single plan.
 
-- **Single plan:** `.agents/plans/<YYYY-MM-DD>-<slug>.md`.
-- **Split plan:** a folder `.agents/plans/<YYYY-MM-DD>-<slug>/` holding:
+- **Single plan:** `docs/plans/<YYYY-MM-DD>-<slug>.md`.
+- **Split plan:** a folder `docs/plans/<YYYY-MM-DD>-<slug>/` holding:
   - `00-overview.md`:
     - section 0 for the whole job, with the whole job's finish line;
     - the design decisions and contracts every part shares;

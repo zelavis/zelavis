@@ -13,7 +13,7 @@ import {
 /**
  * HTTP for node enrollment: `/runtime/nodes`.
  *
- * Design: `.agents/references/node-enrollment-design.md`. The enroll route is
+ * Design: `docs/references/node-enrollment-design.md`. The enroll route is
  * authenticated by its single-use token alone, so it has no access requirement
  * and defends itself: bounded input, a global attempt limit, one opaque refusal.
  * The other routes need explicit permissions.

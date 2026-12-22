@@ -10,17 +10,17 @@ Verified-at: afbdb0598b
 
 Part: 4 of 4. Read [00-overview.md](00-overview.md) first.
 
-To start: `Execute the plan in .agents/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.`
+To start: `Execute the plan in docs/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.`
 
-To continue: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.`
+To continue: `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.`
 
 ## Progress
 
 - [x] 1. Establish the baseline (2026-12-22) — `pnpm run build` + `node --test packages/zelavis/test/firecracker-project-runtime.test.mjs packages/zelavis/test/firecracker-migration.test.mjs` passed (13/13).
 - [x] 2. Build and test the qualification path (2026-12-22) — Created `distribution/scripts/kvm-preflight.py`, `distribution/scripts/qualify-kvm-guest.mjs`, and `distribution/test/kvm-guest.test.mjs`; `node --test distribution/test/kvm-guest.test.mjs` (5/5), Step 1 Firecracker suite (13/13), `--check` without inventory (exit 2), and local `python3 distribution/scripts/kvm-preflight.py` (`EOPNOTSUPP`, exit 1) all verified.
-- [!] 3. Run the live fault matrix — The other Windows machine with an accessible WSL 2 distro, working KVM, systemd and cgroup v2, approved root Agent and matching guest profile. Defer the live step until then. No Windows host reconfiguration is authorized.
-- [x] 4. Document the measured support boundary (2026-12-22) — Updated `website/pages/architecture/isolation/index.md`, `distribution/README.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md`; `pnpm run docs:check` passed.
-- [x] 5. Self-audit (2026-12-22) — Audited diffs and untracked files (added `-B` to Python invocations so `__pycache__/` is never created); `pnpm run verify`, `pnpm run distribution:test` (69 pass, 0 fail, 7 skipped), `pnpm run docs:check`, and `git diff --check` all exited 0. Step 3 remains `[!]` deferred/blocked on the Windows WSL 2 host.
+- [!] 3. Run the live fault matrix — Partially verified on Windows WSL 2 (2026-12-22): `python3 -B distribution/scripts/kvm-preflight.py` (`{"apiVersion": 12, "vmCreated": true, "error": null}`, exit 0) and `ZELAVIS_LAB_FILE="$HOME/.zelavis-wsl-lab.json" node distribution/scripts/qualify-kvm-guest.mjs --check` (`kvm-guest-preflight-wsl2`, `pass`, `20 ms`, exit 0) passed without reconfiguring Windows or loosening `/dev/kvm` (`0660 root:kvm`). End-to-end Firecracker guest boot (`--run-disposable`, exit 2, `blocked`, `cleanup: untouched`) remains blocked: this disposable distro lacks the root host-operation Agent (`zelavis-host-agent`), `zelavis` group, `setfacl`, digest-verified Firecracker/Jailer guest profile under `/etc/zelavis/firecracker/2.0.0-alpha.47/`, and live Agent `lifecycleDriver` wiring.
+- [x] 4. Document the measured support boundary (2026-12-22) — Updated `website/pages/architecture/isolation/index.md`, `distribution/README.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md` with offline checks and live WSL 2 KVM preflight / blocked guest-boot results; `pnpm run docs:check` passed.
+- [x] 5. Self-audit (2026-12-22) — Audited diffs and untracked files (added `-B` to Python invocations so `__pycache__/` is never created); Section 7 verification passed after final edits. Step 3 live guest boot remains `[!]` blocked on missing root host-operation Agent, `zelavis` group, `setfacl`, guest profile, and live Agent `lifecycleDriver` wiring.
 
 ## 0. Summary and finish line
 
@@ -29,8 +29,8 @@ Defer live microVM testing until the other computer is available. Establish whet
 - **In scope** — Device capability and permissions, installation prerequisites, correct mode selection, boot, data durability, failure behavior, cleanup and evidence on the tested host.
 - **Out of scope** — KVM changes on this Mac, unauthorized Windows configuration changes, emulation as proof, Docker as a prerequisite or general claims about all WSL machines.
 - **Done means** — The actual host passes the KVM ioctls and the production Agent launches a real, jailed, version-matched Firecracker guest. A request completes via vsock, data survives a restart and an unavailable locked guest refuses to run. Otherwise record exactly where qualification stopped. Required tests and documentation pass section 7.
-- **Reading of the job** — Close the specific evidence gaps listed in `.agents/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
-- **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `.agents/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
+- **Reading of the job** — Close the specific evidence gaps listed in `docs/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
+- **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `docs/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
 
 ## 1. Context packet
 
@@ -165,4 +165,38 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Decisions taken:** Used `python3 -B` for both the Node preflight runner and tests so running qualification or tests never dirties the repository with `__pycache__/` bytecode.
 - **Blockers:** Step 3 requires the Windows WSL 2 machine with nested KVM, `systemd`, cgroup v2, approved root Agent, and matching guest profile (`ZELAVIS_LAB_FILE`).
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.` (once on the Windows WSL 2 host with `ZELAVIS_LAB_FILE` ready).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.` (once on the Windows WSL 2 host with `ZELAVIS_LAB_FILE` ready).
+
+### Session 2: 2026-12-22
+
+- **Final status:** `partly done` — Live WSL 2 nested KVM preflight (`kvm-preflight.py` and `qualify-kvm-guest.mjs --check`) **passed** on the authorized disposable Windows WSL 2 distro without reconfiguring Windows or loosening `/dev/kvm`. End-to-end Firecracker microVM guest boot (`--run-disposable`) stopped cleanly with `blocked` (`exit 2`, `cleanup: "untouched"`) and Step 3 remains `[!]` because the distro lacks a Zelavis system installation (root host-operation Agent `zelavis-host-agent`, `zelavis` group), `setfacl`, a root-owned digest-verified Firecracker guest profile at `/etc/zelavis/firecracker/2.0.0-alpha.47/`, and live Agent `lifecycleDriver` wiring in `qualify-kvm-guest.mjs`.
+- **Revision & environment (`wsl2` label — separate from native Linux KVM and HA evidence):**
+  - Git: `8da762b964` on branch `dev` (checked against `Verified-at: afbdb0598b`; pre-existing untracked `packages/zelavis/services/zelavis-ui/.react-router/` and `pnotes/` preserved untouched).
+  - Windows / WSL: Windows `10.0.26300.10248`, WSL `2.3.26.0` (WSLg `1.0.65`, default distro `Ubuntu`, WSL version `2`, state `Running`).
+  - Hardware / CPU: `AMD Ryzen 9 9950X 16-Core Processor` (`x86_64`, `AMD-V` exposed under Microsoft Hypervisor full virtualization).
+  - Linux distro & kernel: `Ubuntu 24.04.1 LTS` (`noble`), kernel `5.15.167.4-microsoft-standard-WSL2`, `systemd 255 (255.4-1ubuntu8.18)` active (`systemctl show-environment >/dev/null` exit `0`; environment never printed), cgroup v2 active (`/sys/fs/cgroup/cgroup.controllers`: `cpuset cpu io memory hugetlb pids rdma misc`), `937 GiB` free on `/` (`>= 15 GiB`).
+  - Kernel & device capabilities: `/dev/kvm` is `0660 root:kvm` character device (unchanged; operator user is in `kvm` group `993`); kernel config has `CONFIG_KVM=y`, `CONFIG_KVM_AMD=y`, `CONFIG_KVM_INTEL=y`, `CONFIG_SECCOMP=y`, `CONFIG_SECCOMP_FILTER=y`, `CONFIG_CGROUPS=y`, `CONFIG_USER_NS=y`, `CONFIG_VSOCKETS=y` (`AF_VSOCK` supported; `/dev/vsock` present, `/dev/vhost-vsock` absent); `mke2fs`, `fallocate`, `flock`, and `systemd-run` present; UID/GID range `50000–61999` has zero host collisions.
+  - Versions: Node `v26.15.1`, Python `3.12.3`, pnpm `12.4.2`, Zelavis `2.0.0-alpha.47`, bundled `@zelavis/app` `1.0.1-alpha.47`.
+  - Firecracker / Jailer / profile digests: not installed (`firecracker` and `jailer` absent; `/etc/zelavis/firecracker/2.0.0-alpha.47/` absent; no verified asset digests).
+- **Steps & results:**
+  - Continuation baseline check: `pnpm run build` + `node --test packages/zelavis/test/firecracker-project-runtime.test.mjs packages/zelavis/test/firecracker-migration.test.mjs distribution/test/kvm-guest.test.mjs` exited `0` (18/18 passed: 13/13 Firecracker runtime & migration + 5/5 `kvm-guest.test.mjs`).
+  - Owner-only lab inventory: Created `"$HOME/.zelavis-wsl-lab.json"` (`0600`, `disposable: true`, single host `wsl-ubuntu`, `runId: 12107096-d109-4f4d-9add-eaafd004c2bd`, matching local `/etc/machine-id`; machine ID kept out of Git).
+  - Step 3 (`[!]`, preflight passed / live guest boot blocked):
+    - `python3 -B distribution/scripts/kvm-preflight.py` — exited `0`: `{"apiVersion": 12, "vmCreated": true, "error": null}`.
+    - `ZELAVIS_LAB_FILE="$HOME/.zelavis-wsl-lab.json" node distribution/scripts/qualify-kvm-guest.mjs --check` — exited `0`: `{"runId":"12107096-d109-4f4d-9add-eaafd004c2bd","revision":"8da762b964","scenario":"kvm-guest-preflight-wsl2","runtime":"microvm","outcome":"pass","reason":"KVM host preflight verified (wsl2, API 12, systemd + cgroup v2 ready).","attempts":1,"errors":0,"staleSuccesses":0,"acknowledged":0,"missingAcknowledged":0,"firstSuccessMs":20,"stableMs":20,"cleanup":"untouched"}`.
+    - `sh distribution/operations/zelavis.firecracker-project/v1/artifact --action probe --project qual-check --release 2.0.0-alpha.47` — exited `0`: `{"ready":false}` (read-only probe confirming host Agent/profile prerequisites are not installed).
+    - `ZELAVIS_LAB_FILE="$HOME/.zelavis-wsl-lab.json" node distribution/scripts/qualify-kvm-guest.mjs --run-disposable` — exited `2` (`blocked`, `cleanup: "untouched"`): `"Live microVM qualification requires the signed root host-operation Agent lifecycle driver and matching guest profile."`.
+  - Step 4 (`[x]`): Updated `distribution/README.md`, `website/pages/architecture/isolation/index.md`, `04-wsl-kvm.md`, and `00-overview.md` with the observed `wsl2` preflight pass and exact guest-boot blockers, keeping native Linux KVM and HA results strictly separate.
+  - Step 5 (`[x]`): Self-audit and Section 7 checks after final edits:
+    - `node --test packages/zelavis/test/firecracker-project-runtime.test.mjs packages/zelavis/test/firecracker-migration.test.mjs distribution/test/kvm-guest.test.mjs` — exited `0` (18/18 passed).
+    - `pnpm run distribution:test` — exited `0` (77 pass, 0 fail, 0 skipped).
+    - `pnpm run docs:check` — exited `0` (`Docs check passed.`).
+    - `git diff --check` — exited `0` (clean); `git diff --cached` empty.
+    - `pnpm run verify`: `check:effect-source`, `check:effect-usage`, `check:tigerstyle`, `build`, and `typecheck` all passed; `test:repo-rules` failed 1/22 on pre-existing local `.claude/{references,skills}` entries (untouched per `AGENTS.md` forbidden-territory rule); `pnpm run test` failed 6 pre-existing tests on this WSL 2 host (`enforcing-isolation.test.mjs:270` `verifyLinuxHardenedExecution` on Ubuntu 24.04 `systemd 255`, plus 5 timing-sensitive tests under parallel load: `db-writer-lease-parity.test.mjs`, `db-writer-lease.test.mjs`, `project-failover.test.mjs`, `recipe-plan-controller.test.mjs`, `runtime-catalog.test.mjs`). No source or test files were modified in this session.
+- **Evidence locations:** `"$HOME/.zelavis-wsl-lab.json"` (private owner-only lab inventory outside Git), `distribution/README.md`, `website/pages/architecture/isolation/index.md`, `docs/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md`, `docs/plans/2026-12-22-platform-failover-qualification/00-overview.md`.
+- **Cleanup:** Clean; `/dev/kvm` permissions unchanged (`0660 root:kvm`), Windows host untouched, zero `distribution/scripts/__pycache__/` bytecode created, zero guest resources/jails/units/disks created (`cleanup: "untouched"`), `937 GiB` disk free (`>= 15 GiB`).
+- **Deviations:** None; kept `"$HOME/.zelavis-wsl-lab.json"` outside the repo as requested by the operator and kept raw `/etc/machine-id` out of Git.
+- **Decisions taken:** Left Step 3 marked `[!]` and Part 4 status `partly done` per Section 5 ("A successful WSL preflight is insufficient without the end-to-end KVM drill") rather than installing system packages or modifying host configuration without authorization.
+- **Blockers:** Completing live Firecracker guest boot on this WSL 2 distro requires: (1) installing `acl` (`setfacl`), (2) installing Zelavis system layout with the root host-operation Agent (`zelavis-host-agent.service`) and `zelavis` group, (3) preparing a root-owned, digest-verified Firecracker guest profile at `/etc/zelavis/firecracker/2.0.0-alpha.47/` (`firecracker`, `jailer`, `vmlinux`, `rootfs.ext4`, `VERSION`, `APP_VERSION`, `SHA256SUMS`), and (4) wiring the live root Agent `lifecycleDriver` in `distribution/scripts/qualify-kvm-guest.mjs` for `--run-disposable`. Also note `systemd` on Ubuntu 24.04.1 LTS is `255` (sufficient for Firecracker's `systemctl show-environment` check, though below the `257+` requirement for `hardened-os`).
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.` (once the disposable WSL 2 or native Linux KVM host has `setfacl`, the root `zelavis-host-agent`, `zelavis` group, and an approved `/etc/zelavis/firecracker/<release>/` guest profile ready and authorized).

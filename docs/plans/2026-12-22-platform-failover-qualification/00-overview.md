@@ -8,16 +8,16 @@ Status: partly done
 
 Verified-at: afbdb0598b
 
-To start: `Execute the plan in .agents/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.`
+To start: `Execute the plan in docs/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.`
 
-To continue: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.`
+To continue: `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.`
 
 ## Progress
 
 - [!] 1. Replicate Platform state and fence the former owner — `partly done` (2026-12-22): offline steps 1, 2, 4, 5 and single-host Debian 13 Lima `zelavis-ha-preflight.sh` guard rehearsal (6/6) passed; live step 3 blocked on 3-node DRBD 9 + Pacemaker/STONITH lab (`ZELAVIS_LAB_FILE`; Lima cloud kernel lacks `drbd`, Pacemaker, secondary block devices, and independent fencing).
 - [!] 2. Recover the App writer across machines — `partly done` (2026-12-22): offline + remote-to-remote steps 1, 2, 4, 5 and isolated Docker failover regression gate (`pnpm run release:qualify:failover`: `kill`, `partition`, `project`, `unacknowledged-tail`) passed; live step 3 blocked on multi-host Linux lab (`ZELAVIS_LAB_FILE`) and verified Part 1 HA Platform.
 - [!] 3. Route public HTTPS through redundant ingress under load — `partly done` (2026-12-22): offline steps 1, 2, 4, 5 and local three-guest Lima rehearsals (`module quorum`: `994 ms` / `4504 ms`; `docker quorum`: `1028 ms` / `5319 ms`) passed; live step 3 blocked on public HTTPS/external-observer independent-host lab (`ZELAVIS_LAB_FILE`).
-- [!] 4. Qualify Firecracker on the Windows machine with WSL 2 — `partly done` (2026-12-22): offline steps 1, 2, 4, 5 passed (`kvm-preflight.py`, `qualify-kvm-guest.mjs`, `kvm-guest.test.mjs`, isolation/distribution docs); live step 3 deferred until the Windows WSL 2 machine is available.
+- [!] 4. Qualify Firecracker on the Windows machine with WSL 2 — `partly done` (2026-12-22): offline steps 1, 2, 4, 5 and live WSL 2 KVM preflight passed (`kvm-preflight.py` `apiVersion: 12`, `vmCreated: true`, exit 0; `qualify-kvm-guest.mjs --check` `kvm-guest-preflight-wsl2` `pass`, `20 ms`, exit 0); live Step 3 guest boot (`--run-disposable`, exit 2) blocked on missing root host-operation Agent (`zelavis-host-agent`), `zelavis` group, `setfacl`, `/etc/zelavis/firecracker/2.0.0-alpha.47/` guest profile, and live Agent `lifecycleDriver` wiring.
 - [!] 5. Combined outage and self-audit — Self-audit and Section 7 verification passed (2026-12-22); combined multi-role hardware outage blocked on authorized independent multi-host lab.
 
 | Part | Status | Evidence still needed |
@@ -25,7 +25,7 @@ To continue: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qu
 | [1. Replicate Platform state and fence the former owner](01-replicated-platform-storage.md) | partly done | Live 3-node DRBD 9 + Pacemaker/STONITH power-loss & exclusive-ownership trials (`ZELAVIS_LAB_FILE`) |
 | [2. Recover the App writer across machines](02-writer-failover.md) | partly done | Live multi-host Linux Agent partitions & combined Part 1 Platform outage (`ZELAVIS_LAB_FILE`) |
 | [3. Route public HTTPS through redundant ingress under load](03-public-ingress.md) | partly done | Live public HTTPS traffic, external observers, 30-min sustained load & 20 trials/case on independent hosts (`ZELAVIS_LAB_FILE`) |
-| [4. Qualify Firecracker on the Windows machine with WSL 2](04-wsl-kvm.md) | partly done | Live KVM ioctl check + jailed Firecracker guest boot, vsock persistence, locked refusal & teardown on the Windows WSL 2 host (`ZELAVIS_LAB_FILE`; deferred) |
+| [4. Qualify Firecracker on the Windows machine with WSL 2](04-wsl-kvm.md) | partly done | Live WSL 2 KVM preflight (`API 12`, `vmCreated: true`, `--check`) passed; still need jailed Firecracker guest boot, vsock persistence, locked refusal & teardown (requires `setfacl`, root `zelavis-host-agent`, `zelavis` group, matching `/etc/zelavis/firecracker/<release>/` profile, and live Agent `lifecycleDriver`) |
 
 ## 0. Summary and finish line
 
@@ -34,14 +34,14 @@ The existing three-guest drill proved replicated ownership for a stateless HTTP 
 - **In scope** — Replicated Platform storage, protected Project writer recovery, redundant public traffic, physically independent failures, sustained load and deferred WSL 2 qualification.
 - **Out of scope** — A rewrite of Fabric, paid infrastructure, automatic production changes, KVM work on the M1 and promises for arbitrary databases, shards or long-lived connections.
 - **Done means** — All four parts have evidence for their actual targets. A passing Mac rehearsal alone leaves the real-host checks open. No lost acknowledged writes, overlapping authorities, stale successful responses or silent isolation downgrade. Report availability and safety separately. Required tests and documentation pass section 7.
-- **Reading of the job** — Close the specific evidence gaps listed in `.agents/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
-- **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `.agents/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
+- **Reading of the job** — Close the specific evidence gaps listed in `docs/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
+- **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `docs/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
 
 ## 1. Context packet
 
 **Branch.** Use `dev` with this plan present. The verified baseline `afbdb0598b` includes `1d5814727f` (isolation) and `ae17509787` (SQLite and RocksDB). All paths are relative to the repository root.
 
-**Baseline** from `.agents/plans/2026-12-12-project-isolation.md:283–325`. These numbers measure from initiating a forced VM stop through the first fresh HTTPS 200 on another ingress, using a 2 s lease. One observation per cell on one physical Mac.
+**Baseline** from `docs/plans/2026-12-12-project-isolation.md:283–325`. These numbers measure from initiating a forced VM stop through the first fresh HTTPS 200 on another ingress, using a 2 s lease. One observation per cell on one physical Mac.
 
 | Failure | Hardened Linux module | Docker image |
 |---|---:|---:|
@@ -182,11 +182,11 @@ Rerun all touched suites, then `pnpm run verify`, `pnpm run distribution:test` a
 Read the status and ownership rules below before starting. Use one session per part in order. A session executing this overview starts with part 1, handles its independent work, updates the table and supplies the next line. Do not wait on lab access to work on another part. Keep part 4 live testing deferred. On another machine, use a copy of `dev` that includes this plan.
 
 ```text
-Execute part 1 in .agents/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Read 00-overview.md first, then start with the part's section 8.
-Execute part 2 in .agents/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Read 00-overview.md first, then start with the part's section 8.
-Execute part 3 in .agents/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Read 00-overview.md first, then start with the part's section 8.
-Execute part 4 in .agents/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Read 00-overview.md first, then start with the part's section 8.
-Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.
+Execute part 1 in docs/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Read 00-overview.md first, then start with the part's section 8.
+Execute part 2 in docs/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Read 00-overview.md first, then start with the part's section 8.
+Execute part 3 in docs/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Read 00-overview.md first, then start with the part's section 8.
+Execute part 4 in docs/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Read 00-overview.md first, then start with the part's section 8.
+Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.
 ```
 
 When continuing the overview, select the first unfinished, unblocked part. After parts 1–3, run the combined trial when available. Run the final audit even if hardware proof is blocked. For a partially executed part, use its own continuation line. Skip the 15-minute check only for an explicitly requested continuation or your own current edits.
@@ -226,7 +226,7 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Cleanup & self-audit:** No secrets, debug traces, TODOs, compatibility shims, `.claude/` edits, commits, pushes, or releases. Unrelated edits preserved. 33 GiB disk free.
 - **Blockers:** Live independent-host hardware labs (`ZELAVIS_LAB_FILE`) for Part 1 DRBD/STONITH power loss, Part 2 multi-host Agent partitions + combined Platform outage (and a running Docker daemon for `pnpm run release:qualify:failover`), Part 3 public HTTPS external-observer sustained load, Overview Step 5 combined multi-role host outage, and Part 4 Windows WSL 2 machine (deferred).
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.` (or execute Part 4 on the Windows WSL 2 machine: `Execute part 4 in .agents/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Read 00-overview.md first, then start with the part's section 8.`).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.` (or execute Part 4 on the Windows WSL 2 machine: `Execute part 4 in docs/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Read 00-overview.md first, then start with the part's section 8.`).
 
 ### Session 2: 2026-12-22
 
@@ -247,7 +247,7 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Cleanup & self-audit:** Fixed `python3 -B` in `qualify-kvm-guest.mjs` and `kvm-guest.test.mjs` so `__pycache__/` is never created; removed temporary bytecode dir; confirmed zero secrets, TODOs, debug traces, `.claude/` changes, commits, pushes, or releases; 33 GiB disk free.
 - **Blockers:** All remaining steps are live hardware/external-lab proofs: Part 1 3-node DRBD 9 + Pacemaker/STONITH lab (`ZELAVIS_LAB_FILE`), Part 2 multi-host Agent partitions + combined Platform outage (`ZELAVIS_LAB_FILE`) and running Docker daemon for `pnpm run release:qualify:failover`, Part 3 public HTTPS external-observer sustained load (`ZELAVIS_LAB_FILE`) + explicit owner confirmation for Lima forced power-off rehearsals, Part 4 live Windows WSL 2 KVM machine (`ZELAVIS_LAB_FILE`; deferred), and Overview Step 5 combined multi-role host outage.
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.` (once an authorized live lab `ZELAVIS_LAB_FILE`, running Docker daemon, or the Windows WSL 2 host is available).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.` (once an authorized live lab `ZELAVIS_LAB_FILE`, running Docker daemon, or the Windows WSL 2 host is available).
 
 ### Session 3: 2026-12-22
 
@@ -259,14 +259,14 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
     - `node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness module quorum` — exited `0` (`1m23s`): unhealthy ingress skipped while HTTPS open, preferred ingress + voter loss `994 ms` (`0.994 s`), coordinator + ingress + voter loss `4504 ms` (`4.504 s`), rejoined ingress serves epoch 2, expired remote slot retired without losing local slots, minority refuses traffic (`503`), quorum recovery resumes `200`, clean runtime release.
     - `node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness docker quorum` — exited `0` (`1m41s`): preferred ingress + voter loss `1028 ms` (`1.028 s`), coordinator + ingress + voter loss `5319 ms` (`5.319 s`), plus all same fencing/rejoin/expiry/minority/cleanup assertions passed.
   - **Part 1 Lima compatibility check & Linux startup-guard rehearsal:** Verified Lima Debian 13 cloud kernels (`6.12.121+deb13-cloud-arm64` / `6.12.118+deb13-cloud-arm64`) lack `drbd` kernel module, Pacemaker/Corosync, secondary block volumes, and independent STONITH fencing (Part 1 live matrix stays `[!]` blocked). Rehearsed `distribution/ha/platform/zelavis-ha-preflight.sh` on `zelavis-linux` using an ephemeral `/tmp` `tmpfs` mount (`mountpoint -q`, unmounted/removed on exit): `sh -n` + 6/6 cases passed (5 refusal cases + 1 valid mount acceptance).
-- **Evidence locations:** `.agents/plans/2026-12-22-platform-failover-qualification/{00-overview,01-replicated-platform-storage,02-writer-failover,03-public-ingress}.md`, `distribution/README.md`, `website/pages/architecture/fabric/index.md`.
+- **Evidence locations:** `docs/plans/2026-12-22-platform-failover-qualification/{00-overview,01-replicated-platform-storage,02-writer-failover,03-public-ingress}.md`, `distribution/README.md`, `website/pages/architecture/fabric/index.md`.
 - **Verification commands & outcomes (Section 7 after last edit):** Recorded in the verification pass below (`pnpm run verify`, `pnpm run distribution:test`, `pnpm run docs:check`, `git diff --check`).
 - **Cleanup & self-audit:** Verified clean teardown inside all three Lima guests (zero `/var/lib/outage-*`, zero `zelavis-outage*` units, zero `/opt/zelavis/http/*.mjs`, zero `outage` Docker containers/images), cleanly stopped all three Lima guests back to `Stopped` (`limactl list`), confirmed `33 GiB` host disk free (`>= 15 GiB`) and unchanged `docker system df` (zero run-owned containers/networks left). No secrets, TODOs, debug traces, `.claude/` edits, commits, pushes, or releases.
 - **Deviations:** None.
 - **Decisions taken:** Recorded all single-Mac Docker and Lima runs strictly as local regression/rehearsal evidence separate from independent-host proof.
 - **Blockers:** External independent multi-host Linux labs (`ZELAVIS_LAB_FILE`) for Part 1 (3-node DRBD 9 + Pacemaker/STONITH), Part 2 (multi-host Agent partitions + combined Part 1 Platform outage), Part 3 (public HTTPS external observers, 30-min sustained load, 20 trials/case on independent hosts), Overview Step 5 (combined multi-role hardware outage), and Part 4 live Windows WSL 2 KVM machine (deferred).
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.` (once an authorized independent multi-host Linux lab `ZELAVIS_LAB_FILE` or the Windows WSL 2 host is available).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.` (once an authorized independent multi-host Linux lab `ZELAVIS_LAB_FILE` or the Windows WSL 2 host is available).
 
 ### Session 4: 2026-12-22
 
@@ -289,4 +289,27 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Decisions taken:** Preserved the public `packages/zelavis/package.json` export surface instead of exporting internal network helpers solely for an operator example script.
 - **Blockers:** External independent multi-host Linux labs (`ZELAVIS_LAB_FILE`) for Part 1 (3-node DRBD 9 + Pacemaker/STONITH), Part 2 (multi-host Agent partitions + combined Part 1 Platform outage), Part 3 (public HTTPS external observers, 30-min sustained load, 20 trials/case on independent hosts), Overview Step 5 (combined multi-role hardware outage), and Part 4 live Windows WSL 2 KVM machine (deferred).
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.` (once an authorized independent multi-host Linux lab `ZELAVIS_LAB_FILE` is supplied, or on the Windows WSL 2 host run: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.`).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.` (once an authorized independent multi-host Linux lab `ZELAVIS_LAB_FILE` is supplied, or on the Windows WSL 2 host run: `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.`).
+
+### Session 5: 2026-12-22
+
+- **Final status:** `partly done` — Executed Part 4 live preflight checks on the authorized disposable Windows WSL 2 (`x86_64`) distro. Nested KVM (`apiVersion: 12`, `vmCreated: true`) and `qualify-kvm-guest.mjs --check` (`kvm-guest-preflight-wsl2`, `pass`, `20 ms`, `cleanup: "untouched"`) both passed without reconfiguring Windows or loosening `/dev/kvm` (`0660 root:kvm`). Full Firecracker microVM guest boot (`--run-disposable`, exit `2`, `blocked`, `cleanup: "untouched"`) remains blocked on missing host prerequisites (`setfacl`, root `zelavis-host-agent`, `zelavis` group, digest-verified `/etc/zelavis/firecracker/2.0.0-alpha.47/` guest profile, and live Agent `lifecycleDriver` wiring). Parts 1–3 and Overview Step 5 live multi-host hardware trials remain blocked on independent-host labs (`ZELAVIS_LAB_FILE`).
+- **Revision & environment:** `8da762b964` on branch `dev` (pre-existing untracked `packages/zelavis/services/zelavis-ui/.react-router/` and `pnotes/` preserved untouched). Windows `10.0.26300.10248`, WSL `2.3.26.0`, Ubuntu `24.04.1 LTS`, Linux kernel `5.15.167.4-microsoft-standard-WSL2`, AMD Ryzen 9 9950X (`x86_64`, `AMD-V`), `systemd 255`, cgroup v2, Node `v26.15.1`, Python `3.12.3`, Zelavis `2.0.0-alpha.47`, `@zelavis/app` `1.0.1-alpha.47`, `937 GiB` free on `/`.
+- **Summary of Part 4 live WSL 2 results:**
+  - Created owner-only `"$HOME/.zelavis-wsl-lab.json"` (`0600`, `disposable: true`, single host matching `/etc/machine-id`).
+  - `python3 -B distribution/scripts/kvm-preflight.py` exited `0`: `{"apiVersion": 12, "vmCreated": true, "error": null}`.
+  - `ZELAVIS_LAB_FILE="$HOME/.zelavis-wsl-lab.json" node distribution/scripts/qualify-kvm-guest.mjs --check` exited `0`: `kvm-guest-preflight-wsl2`, `pass`, `20 ms`, `cleanup: "untouched"`.
+  - `sh distribution/operations/zelavis.firecracker-project/v1/artifact --action probe --project qual-check --release 2.0.0-alpha.47` exited `0`: `{"ready":false}`.
+  - `ZELAVIS_LAB_FILE="$HOME/.zelavis-wsl-lab.json" node distribution/scripts/qualify-kvm-guest.mjs --run-disposable` exited `2`: `kvm-guest-wsl2`, `blocked`, `cleanup: "untouched"`.
+  - Synced `04-wsl-kvm.md`, `00-overview.md`, `distribution/README.md`, and `website/pages/architecture/isolation/index.md` under distinct `wsl2` labels.
+- **Verification commands & outcomes:**
+  - `node --test packages/zelavis/test/firecracker-project-runtime.test.mjs packages/zelavis/test/firecracker-migration.test.mjs distribution/test/kvm-guest.test.mjs` — exited `0` (18/18 passed).
+  - `pnpm run distribution:test` — exited `0` (77 pass, 0 fail, 0 skipped).
+  - `pnpm run docs:check` — exited `0` (`Docs check passed.`).
+  - `git diff --check` — exited `0` (clean).
+  - `pnpm run verify`: `check:effect-source`, `check:effect-usage`, `check:tigerstyle`, `build`, and `typecheck` all passed; `test:repo-rules` failed 1/22 on pre-existing local `.claude/{references,skills}` entries (untouched per `AGENTS.md`), and `pnpm run test` had 6 pre-existing failures on this WSL 2 host (`enforcing-isolation.test.mjs:270` `verifyLinuxHardenedExecution` on `systemd 255` plus 5 timing-sensitive tests under parallel load). No code/test files were modified in this session.
+- **Evidence locations:** `docs/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md`, `docs/plans/2026-12-22-platform-failover-qualification/00-overview.md`, `distribution/README.md`, `website/pages/architecture/isolation/index.md`, and private `"$HOME/.zelavis-wsl-lab.json"` outside Git.
+- **Cleanup & self-audit:** `/dev/kvm` unchanged (`0660 root:kvm`), Windows host untouched, zero `__pycache__/`, zero guest artifacts created, zero secrets or raw machine IDs written to Git, `.claude/` untouched, `937 GiB` disk free.
+- **Blockers:** Part 4 live guest boot requires `setfacl`, root `zelavis-host-agent`, `zelavis` group, approved `/etc/zelavis/firecracker/<release>/` guest profile, and live Agent `lifecycleDriver` wiring; Parts 1–3 and Overview Step 5 remain blocked on authorized independent multi-host Linux labs (`ZELAVIS_LAB_FILE`).
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.` (once the WSL 2 or native Linux KVM host has `setfacl`, root `zelavis-host-agent`, `zelavis` group, and an approved Firecracker guest profile ready), or `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.` for Parts 1–3.

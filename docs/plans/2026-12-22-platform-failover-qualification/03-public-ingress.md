@@ -10,9 +10,9 @@ Verified-at: afbdb0598b
 
 Part: 3 of 4. Read [00-overview.md](00-overview.md) first.
 
-To start: `Execute the plan in .agents/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.`
+To start: `Execute the plan in docs/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.`
 
-To continue: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.`
+To continue: `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.`
 
 ## Progress
 
@@ -29,8 +29,8 @@ Give one public hostname a redundant path to the replicated HTTP pool. Measure o
 - **In scope** — A deployable operator reference configuration, independent load balancer failure, public DNS and TLS, three failure domains, load and failover timing.
 - **Out of scope** — Changing production DNS, buying infrastructure, automatic cloud enrollment, WebSocket migration, singleton failover and replaying unsafe requests.
 - **Done means** — Public HTTPS continues through any one covered host or balancer loss, refuses unsafe responses on quorum loss and recovers after healing. Both worker modes have a reproducible timing distribution, capacity report and explicit pass or miss against the targets. Required tests and documentation pass section 7.
-- **Reading of the job** — Close the specific evidence gaps listed in `.agents/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
-- **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `.agents/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
+- **Reading of the job** — Close the specific evidence gaps listed in `docs/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
+- **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `docs/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
 
 ## 1. Context packet
 
@@ -167,7 +167,7 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Decisions taken:** Separated the private readiness listener (`readinessPort`) from the public HTTPS listener in both `ingress-service-example.mjs` and `_http-failover-guest.mjs` (opt-in) while enforcing `retries 0` in `haproxy-public.cfg` and `validatePublicIngressTemplates`.
 - **Blockers:** Step 3 requires an operator-provided `ZELAVIS_LAB_FILE` with an authorized public HTTPS origin, external observers outside the serving set, redundant frontends, and three physically independent Linux hosts (and explicit owner confirmation before running forced-power-off Lima rehearsals).
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.` (once the public HTTPS lab or Lima power-off permission is supplied).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.` (once the public HTTPS lab or Lima power-off permission is supplied).
 
 ### Session 2: 2026-12-22
 
@@ -193,7 +193,7 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Decisions taken:** None.
 - **Blockers:** Step 3 live public HTTPS external-observer fault matrix, 30-min sustained load, and 20 trials/case require an operator-supplied `ZELAVIS_LAB_FILE` with an authorized public HTTPS origin, trusted certificates, redundant external balancers, three physically independent Linux hosts, and external observers outside the serving set.
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.` (once the public HTTPS external-observer lab `ZELAVIS_LAB_FILE` is ready).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.` (once the public HTTPS external-observer lab `ZELAVIS_LAB_FILE` is ready).
 
 ### Session 3: 2026-12-22
 
@@ -216,4 +216,4 @@ Append `### Session <n>: <date>` below without rewriting prior reports. Include 
 - **Decisions taken:** Kept `packages/zelavis/package.json` public export surface unchanged and made `ingress-service-example.mjs` self-contained over Node built-ins + `zelavis/adapters/node`.
 - **Blockers:** Step 3 requires an operator-supplied `ZELAVIS_LAB_FILE` with an authorized public HTTPS origin, trusted certificates, redundant external balancers, three physically independent Linux hosts, and external observers outside the serving set.
 - **Added items:** None.
-- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.` (once the public HTTPS external-observer lab `ZELAVIS_LAB_FILE` is ready).
+- **Next continuation line:** `Continue the plan in docs/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.` (once the public HTTPS external-observer lab `ZELAVIS_LAB_FILE` is ready).

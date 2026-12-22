@@ -47,8 +47,11 @@ Operators qualify a disposable Linux `x86_64` or WSL 2 host with
 `distribution/scripts/qualify-kvm-guest.mjs` (verifying `/dev/kvm` API 12,
 empty-VM creation, exact profile digests, reserved UID isolation, vsock
 persistence across restarts, locked-mode refusal on unavailable profiles, and
-clean teardown). Live WSL 2 and native Linux KVM runs are currently blocked on
-target hardware and recorded in `distribution/README.md`.
+clean teardown). Live WSL 2 KVM preflight (`API 12`, `KVM_CREATE_VM`,
+`systemd`, cgroup v2) is verified on `x86_64`, while end-to-end microVM guest
+boot on WSL 2 (pending the root host-operation Agent, `setfacl`, and matching
+guest profile) and native Linux KVM runs remain blocked and recorded in
+`distribution/README.md`.
 
 ### Run a new Project in Hardened Linux
 
