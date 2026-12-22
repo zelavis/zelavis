@@ -12,83 +12,79 @@ That keeps them easy to serialize, store, and inspect, while still giving us roo
 ## Basic shape
 
 ```ts
-await database.schemas.register({
+await zv.db.schemas.save({
   collection: "products",
   version: 1,
   activate: true,
-  document: {
-    type: "object",
-    additionalProperties: false,
-    required: ["name"],
-    properties: {
-      name: { type: "string", minLength: 1 },
+  fields: [
+    {
+      name: "name",
+      field: { _tag: "TextField", label: "Name", required: true, minLength: 1 },
     },
-  },
+  ],
 });
 ```
 
-## Native file-reference fields
+## Native file-reference and rich-text fields
 
-Zelavis now supports file-reference fields directly in collection schemas.
-
-You can write them by hand:
+Zelavis supports typed media, file-reference, and rich-text fields directly in collection schemas (`zelavis/db/schema`):
 
 ```ts
-file: {
-  type: "file",
-  mimeTypes: ["image/png", "image/jpeg"],
-  maxSize: 5_000_000,
-}
-```
-
-or use the small helpers from `zelavis/app/db`:
-
-```ts
-import {
-  documentFileSchema,
-  fileSchema,
-  imageFileSchema,
-  richTextHtmlSchema,
-} from "zelavis/app/db";
-
-await database.schemas.register({
+await zv.db.schemas.save({
   collection: "products",
   version: 1,
   activate: true,
-  document: {
-    type: "object",
-    additionalProperties: false,
-    required: ["name", "heroImage"],
-    properties: {
-      name: { type: "string", minLength: 1 },
-      _content: richTextHtmlSchema({
+  fields: [
+    {
+      name: "name",
+      field: { _tag: "TextField", label: "Name", required: true, minLength: 1 },
+    },
+    {
+      name: "_content",
+      field: {
+        _tag: "RichTextField",
         label: "Content",
+        required: false,
         placeholder: "Start writing...",
-      }),
-      heroImage: imageFileSchema({ maxSize: 5_000_000 }),
-      specSheet: documentFileSchema({ maxSize: 10_000_000 }),
-      attachment: fileSchema({
-        mimeTypes: ["application/octet-stream"],
-      }),
+      },
     },
-  },
+    {
+      name: "heroImage",
+      field: {
+        _tag: "ImageField",
+        label: "Hero image",
+        required: true,
+        accept: ["image/png", "image/jpeg"],
+        maxSize: 5_000_000,
+      },
+    },
+    {
+      name: "specSheet",
+      field: {
+        _tag: "FileField",
+        label: "Spec sheet",
+        required: false,
+        accept: ["application/pdf"],
+        maxSize: 10_000_000,
+      },
+    },
+  ],
 });
 ```
 
-Current helpers:
+Available media and file field tags (`_tag`):
 
-- `fileSchema(...)`
-- `imageFileSchema(...)`
-- `audioFileSchema(...)`
-- `videoFileSchema(...)`
-- `documentFileSchema(...)`
-- `richTextHtmlSchema(...)`
+- `FileField`
+- `ImageField`
+- `AudioField`
+- `VideoField`
+- `RichTextField`
 
-`richTextHtmlSchema(...)` is especially useful for content-heavy collections. In the Zelavis dashboard, string fields marked as rich-text HTML are edited with Lexical, while the stored document value remains a plain HTML string.
+`RichTextField` is especially useful for content-heavy collections. In the Zelavis dashboard, rich-text fields are edited with Lexical while stored cleanly in the document.
 
 ## What the file validator checks
 
-A `type: "file"` field expects a Zelavis file reference object:
+A file or media field (`FileField`, `ImageField`, `AudioField`, `VideoField`) expects a Zelavis file reference object:
 
 - `kind: "file"`
 - `path`
@@ -97,7 +93,7 @@ A `type: "file"` field expects a Zelavis file reference object:
 
 It can also validate:
 
-- `contentType` against `mimeTypes`
+- `contentType` against `accept`
 - `size` against `maxSize`
 
 That means your documents can point at the storage service in a structured way instead of carrying ad hoc path strings.
@@ -110,7 +106,7 @@ You can:
 
 1. upload a file through `/zelavis/projects/:projectId/storage` or the storage API
 2. copy the returned reference
-3. store that reference inside a database document field validated with `type: "file"`
+3. store that reference inside a database document field validated with `FileField` or `ImageField`
 
 ## Related docs
 

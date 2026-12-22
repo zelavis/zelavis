@@ -11,12 +11,32 @@ This page documents the current environment variables used by Zelavis runtime an
 
 ### `ZELAVIS_UI_DEV_SERVER`
 
-Used by the `zelavis` dashboard when you want dashboard requests to redirect to a live UI dev server instead of serving embedded built assets.
+Used by the `zelavis` dashboard frontend when you want dashboard requests to redirect to a live UI dev server instead of serving embedded built assets.
 
 Notes:
 
 - Point this at the mounted dashboard base URL, not just the bare dev-server origin, when the UI dev server is mounted below `/zelavis`.
 - `pnpm dev` wires this automatically.
+
+### `ZELAVIS_AGENT_ENDPOINT`
+
+Selects the supervised Agent endpoint used for Project process supervision.
+
+### `ZELAVIS_HOST_OPERATIONS_ENDPOINT`
+
+Names the separately supervised, operation-only root Agent endpoint configured by a system installation for signed host operations (such as bounded host packages and Edge reloads). It is distinct from `ZELAVIS_AGENT_ENDPOINT`.
+
+### `ZELAVIS_CLOUD_POLICY`
+
+Path to the operator's cloud capacity policy file. When set alongside an enrollment endpoint, the Platform loads the bundled cloud capacity provider.
+
+### `ZELAVIS_OFFICIAL_SERVICES_DIR`
+
+Development shortcut pointing to local official service packages inside the operator's own checkout.
+
+### `ZELAVIS_GITHUB_MAINTENANCE`
+
+Set to `0` to disable best-effort GitHub Actions storage maintenance during `pnpm dev`.
 
 ## UI package development
 
@@ -56,7 +76,3 @@ Notes:
 - [Dashboard Development](/guides/dashboard-development/)
 - [Dashboard Settings](/reference/dashboard-settings/)
 - [Route Conventions](/reference/route-conventions/)
-
-`ZELAVIS_HOST_OPERATIONS_ENDPOINT` names the separately supervised, operation-only
-root Agent endpoint configured by a system installation. It is distinct from
-`ZELAVIS_AGENT_ENDPOINT`, which selects Project process supervision.

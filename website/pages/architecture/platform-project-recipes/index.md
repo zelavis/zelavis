@@ -23,7 +23,7 @@ SQLite at:
 ```
 
 The System Store is not a user project database. It must never appear as a
-table in a project's Database screen or be exposed through `zelavis/app/db`
+table in a project's Database screen or be exposed through `zelavis/db`
 document APIs.
 
 Platform users' sign-in data (the Platform's [Zelavis Auth](/architecture/auth/)
@@ -193,7 +193,7 @@ Current limitations:
 - resource limits depend on the assigned mode. Docker HTTP images support one local writer or a [budgeted stateless HTTP pool](/architecture/isolation/#http-replicas)
 
 Do not move existing project data into the System Store and do not use
-`zelavis/app/db` as a fallback for Platform OS records.
+`zelavis/db` as a fallback for Platform OS records.
 
 ## Project runtimes
 

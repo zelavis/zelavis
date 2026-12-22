@@ -50,41 +50,42 @@ After the upload, Zelavis gives you:
 
 ## 3. Define a file-aware schema
 
-Use the database schema helpers when the field is meant to store a file reference:
+Use a typed media or file field (`ImageField`, `FileField`, `AudioField`, `VideoField`) when the field is meant to store a file reference:
 
 ```ts
 import { Zelavis } from "zelavis";
-import { imageFileSchema } from "zelavis/app/db";
 
 const zv = new Zelavis();
 const tenantDb = zv.db.forTenant("tenant_acme");
 
 await tenantDb.documents.createCollection({ name: "posts" });
-await zv.db.schemas.register({
+await zv.db.schemas.save({
   collection: "posts",
   version: 1,
   activate: true,
-  document: {
-    type: "object",
-    properties: {
-      title: {
-        type: "string",
-      },
-      heroImage: imageFileSchema({
-        maxSize: 5_000_000,
-      }),
+  fields: [
+    {
+      name: "title",
+      field: { _tag: "TextField", label: "Title", required: true },
     },
-    required: ["title"],
-  },
+    {
+      name: "heroImage",
+      field: {
+        _tag: "ImageField",
+        label: "Hero image",
+        required: false,
+        maxSize: 5_000_000,
+      },
+    },
+  ],
 });
 ```
 
-Other helpers are available too:
+Other media and file field tags are available too:
 
-- `fileSchema(...)`
-- `audioFileSchema(...)`
-- `videoFileSchema(...)`
-- `documentFileSchema(...)`
+- `FileField`
+- `AudioField`
+- `VideoField`
 
 ## 4. Insert the copied file reference into a document
 

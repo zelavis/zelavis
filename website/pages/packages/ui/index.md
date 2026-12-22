@@ -7,7 +7,7 @@ title: "@zelavis/ui"
 
 `@zelavis/ui` is the dashboard SPA mounted by the Zelavis runtime.
 
-It uses React Router v8 in SPA mode and is served under the configured
+It is built with Fuzor in SPA mode and served under the configured
 dashboard root path, `/zelavis` by default. The dashboard opens to the Projects
 overview; project-local pages live under `/zelavis/projects/:projectId/*`.
 
@@ -28,7 +28,7 @@ metadata through the control-plane proxy.
 - one shared Platform shell for global and project-local views
 
 The dashboard is a client of Zelavis endpoints. Privileged behavior should live
-behind runtime capabilities and versioned endpoints, not only inside React route
+behind runtime capabilities and versioned endpoints, not only inside UI route
 modules or component callbacks.
 
 ## Your account

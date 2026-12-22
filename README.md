@@ -147,7 +147,7 @@ or customer view based on the current principal.
 
 ## Workspace
 
-Packages live in [packages/](packages) and official plugins live in [zelavis-services/](plugins).
+Packages live in [packages/](packages) and official plugins live in [zelavis-services/](zelavis-services).
 
 Core package and public surfaces:
 

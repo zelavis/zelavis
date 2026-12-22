@@ -52,7 +52,7 @@ wrap slot-ready content with `DashboardSlotLayout` and `DashboardSlot`.
 Slot-ready components are presentation and interaction surfaces, not authority
 layers.
 
-Keep page-level data loading in React Router `clientLoader`s or resource routes.
+Keep page-level data loading in Fuzor route loaders or endpoint-backed API calls.
 If a slot can perform a platform action, the action should be backed by a
 Zelavis server capability and endpoint so the dashboard, CLI, AI agents, scripts,
 plugins, and external admin tools can perform the same operation.

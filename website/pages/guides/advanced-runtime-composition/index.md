@@ -66,7 +66,7 @@ For example:
 
 Concretely:
 
-- `zelavis/app/db` exports `defineDatabaseService(database)`
+- `zelavis/db` exports `defineDatabaseService(database)`
 - that function returns a plain `{ name, basePath, service, api }` object
 - then `zelavis/app` receives the project database API, wraps it with
   `defineDatabaseService(...)`, and mounts it for that project runtime
@@ -100,7 +100,7 @@ capabilities belong to Project runtimes created from recipes.
 
 This gives Zelavis two useful properties:
 
-- packages like `zelavis/app/db` stay independently usable
+- subpaths like `zelavis/db` stay independently usable
 - the high-level runtime can still reserve extra privileges for built-in system services
 
 That means the service factory itself can stay ordinary, while the runtime decides which services are privileged built-ins.

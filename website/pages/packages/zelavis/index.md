@@ -118,13 +118,14 @@ const principal = await zv.auth.principalFor(request);
 const account = principal ? await zv.auth.accounts.get(principal.id) : undefined;
 ```
 
-## When to use lower-level packages instead
+## Public subpaths
 
-Use scoped packages directly when you need lower-level control over primitives, adapters, or tests:
+Use subpaths directly when you need lower-level control over primitives, adapters, storage engines, or tests:
 
-- `zelavis/core`
-- `zelavis/db`
-- `zelavis/auth`
+- **Core & orchestration**: `zelavis/core`, `zelavis/runtime`, `zelavis/fabric`, `zelavis/edge` (`zelavis/edge/routes`, `zelavis/edge/dns-provider`, `zelavis/edge/registrar-provider`, `zelavis/edge/traefik`), `zelavis/workload`, `zelavis/artifact`, `zelavis/provider`, `zelavis/service`, `zelavis/recipe`, `zelavis/isolation`, `zelavis/capabilities`, `zelavis/mcp`, `zelavis/agent`, `zelavis/cli`
+- **App & database**: `zelavis/app`, `zelavis/auth`, `zelavis/app/email`, `zelavis/app/workloads`, `zelavis/db` (`zelavis/db/node-sqlite`, `zelavis/db/node`, `zelavis/db/schema`, `zelavis/db/spatial`), `zelavis/storage/s3`
+- **Adapters & runtimes**: `zelavis/adapters`, `zelavis/adapters/node`, `zelavis/adapters/bun`, `zelavis/adapters/project-runtime`, `zelavis/runtimes/node`, `zelavis/runtimes/bun`, `zelavis/runtimes/deno`
+- **SDK**: `zelavis/sdk`, `zelavis/sdk/browser`, `zelavis/sdk/node`, `zelavis/sdk/service-page`
 
 The lower-level `zelavis()` function still exists for internal runtime composition, but the main public application-facing entry point is the `Zelavis` class plus a runtime adapter.
 
