@@ -241,7 +241,7 @@ test("a Platform broker drives a real Agent end to end with its own authority ke
     id: "native.mark", version: "v1", sha256: sha(body), interpreter: "/bin/sh",
     arguments: { value: { required: true, pattern: "^[a-z]+$" }, output: { required: true, maxLength: 1024 } },
     authorization: { permission: "project.hosting.mark", scope: "project" },
-  }));
+  }), { mode: 0o644 });
   const authority = await readOrCreatePlatformAuthorityKey(join(root, "platform", "system", "agent-authority"));
 
   const controller = new AbortController();

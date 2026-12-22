@@ -5,4 +5,5 @@ Description=Zelavis Firecracker Project data disk
 What=/dev/vdb
 Where=/var/lib/zelavis/guest
 Type=ext4
-Options=nodev,nosuid
+# The VMM may be killed immediately after an acknowledged write.
+Options=nodev,nosuid,sync

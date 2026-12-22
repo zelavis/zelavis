@@ -172,6 +172,13 @@ export function verifyLinuxHardenedExecution(options: {
         scannedEntries,
       };
     }
+    if (process.getuid?.() !== 0) {
+      return {
+        supported: false,
+        reason: "Native Linux hardened execution verification requires root privileges for unshare and system systemd-run.",
+        scannedEntries,
+      };
+    }
 
     const unshare = yield* integration(() => runBoundedCommand("unshare", [
       "--mount",

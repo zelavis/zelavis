@@ -6,6 +6,7 @@
 // never loosens /dev/kvm permissions, and never substitutes mocks for hardware.
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { lstat, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -261,6 +262,7 @@ export async function validateFirecrackerProfile(input) {
 
   const allFiles = [...REQUIRED_PROFILE_FILES, "SHA256SUMS"];
   const fileBytes = new Map();
+  const hashes = new Map();
   for (const name of allFiles) {
     const filePath = join(profileDir, name);
     let entryStat;
@@ -281,7 +283,14 @@ export async function validateFirecrackerProfile(input) {
     if ((name === "firecracker" || name === "jailer") && process.platform !== "win32" && (entryStat.mode & 0o111) === 0) {
       return refuse("NON_EXECUTABLE_BINARY", `Firecracker profile binary "${name}" must be executable.`);
     }
-    fileBytes.set(name, await readFile(filePath));
+    if (["VERSION", "APP_VERSION", "SHA256SUMS"].includes(name)) {
+      if (entryStat.size > 4096) return refuse("INVALID_PROFILE_FILE", "Oversized profile metadata.");
+      fileBytes.set(name, await readFile(filePath));
+    } else {
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+      hashes.set(name, hash.digest("hex"));
+    }
   }
 
   const versionText = fileBytes.get("VERSION").toString("utf8").trim();
@@ -305,6 +314,7 @@ export async function validateFirecrackerProfile(input) {
       return refuse("INVALID_CHECKSUM_FORMAT", "SHA256SUMS contains a malformed line.");
     }
     const [, digest, filename] = match;
+    if (!REQUIRED_PROFILE_FILES.includes(filename)) return refuse("INVALID_CHECKSUM_FORMAT", "Unexpected profile checksum entry.");
     if (parsedSums.has(filename)) {
       return refuse("DUPLICATE_DIGEST", `SHA256SUMS contains duplicate digest entry for "${filename}".`);
     }
@@ -317,7 +327,7 @@ export async function validateFirecrackerProfile(input) {
     if (!declared) {
       return refuse("MISSING_DIGEST", `SHA256SUMS is missing a unique digest for "${name}".`);
     }
-    const actual = createHash("sha256").update(fileBytes.get(name)).digest("hex");
+    const actual = hashes.get(name) ?? createHash("sha256").update(fileBytes.get(name)).digest("hex");
     if (actual !== declared) {
       return refuse("DIGEST_MISMATCH", `SHA256 digest mismatch for Firecracker profile file "${name}".`);
     }
@@ -563,14 +573,24 @@ export async function runKvmQualification(lab, options = {}) {
     };
   }
 
-  if (typeof options.lifecycleDriver !== "function") {
+  let lifecycleDriver = options.lifecycleDriver;
+  let blocked;
+  if (!lifecycleDriver) {
+    try {
+      const { installedDriver } = await import("./failover/kvm-live.mjs");
+      lifecycleDriver = await installedDriver({ validateFirecrackerProfile, computeFirecrackerIdentity, preflight });
+    } catch (error) {
+      blocked = redactDiagnostic(error);
+    }
+  }
+  if (typeof lifecycleDriver !== "function") {
     return {
       runId: lab.runId,
       revision,
       scenario: `kvm-guest-${preflight.environment}`,
       runtime: "microvm",
       outcome: "blocked",
-      reason: "Live microVM qualification requires the signed root host-operation Agent lifecycle driver and matching guest profile.",
+      reason: blocked ?? "Missing installed guest driver.",
       attempts: 0,
       errors: 0,
       staleSuccesses: 0,
@@ -584,7 +604,7 @@ export async function runKvmQualification(lab, options = {}) {
 
   const startedAt = performance.now();
   const runOutcome = await withLabRun(lab, {
-    stateDir: options.stateDir,
+    stateDir: options.stateDir ?? "/root/.zelavis-kvm-runs",
     timeoutMs: options.overallTimeoutMs ?? transitionTimeoutMs * 4,
     installSignalHandlers: options.installSignalHandlers ?? true,
     reconcile: options.reconcile,
@@ -592,7 +612,7 @@ export async function runKvmQualification(lab, options = {}) {
     await ctx.recordInitialState("host", lab.hosts[0].id);
     await ctx.recordInitialState("environment", preflight.environment);
     await ctx.recordInitialState("kvmApiVersion", preflight.kvm.apiVersion);
-    return await options.lifecycleDriver(lab, ctx, {
+    return await lifecycleDriver(lab, ctx, {
       transitionTimeoutMs,
       environment: preflight.environment,
     });

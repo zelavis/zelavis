@@ -60,6 +60,7 @@ async function setupEdgeOperationsInstallation(t) {
     await writeFile(
       join(targetDir, "manifest.json"),
       JSON.stringify(manifest, null, 2),
+      { mode: 0o644 },
     );
 
     manifests.set(opId, manifest);

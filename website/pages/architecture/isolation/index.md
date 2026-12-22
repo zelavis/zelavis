@@ -42,16 +42,43 @@ running microVM Projects is unavailable. Qualification on Apple Silicon Macs is
 not possible because nested virtualization is unavailable; WSL 2 KVM
 qualification is tracked separately from native Linux KVM and high-availability
 evidence, and nested development tests do not establish production security claims.
-Operators qualify a disposable Linux `x86_64` or WSL 2 host with
-`distribution/scripts/kvm-preflight.py` and
-`distribution/scripts/qualify-kvm-guest.mjs` (verifying `/dev/kvm` API 12,
-empty-VM creation, exact profile digests, reserved UID isolation, vsock
-persistence across restarts, locked-mode refusal on unavailable profiles, and
-clean teardown). Live WSL 2 KVM preflight (`API 12`, `KVM_CREATE_VM`,
-`systemd`, cgroup v2) is verified on `x86_64`, while end-to-end microVM guest
-boot on WSL 2 (pending the root host-operation Agent, `setfacl`, and matching
-guest profile) and native Linux KVM runs remain blocked and recorded in
-`distribution/README.md`.
+### Prepare a Firecracker host
+
+Exclusively on supported Ubuntu 24.04 `x86_64` KVM systems (default root system
+installation with non-world-writable usable `/dev/kvm`, active `systemd` and
+cgroup v2, non-containerized host), a release containing the guest builder
+automatically prepares its matching Firecracker profile during installation and
+before update handover (`--stage-only`). Non-KVM hosts, macOS, `--user`
+installs, named instances, workers, and unsupported Linux distributions skip
+guest assembly with zero extra downloads or package-manager calls. The
+published npm alpha.47 predates this capability.
+
+To run or retry guest preparation manually (pass `--release /opt/zelavis/releases/<version>`
+for a specific staged release):
+
+```sh
+sudo bash /opt/zelavis/current/platform/dist/installation-assets/firecracker/prepare.sh
+```
+
+The builder installs missing host tools (`acl`, `debootstrap`, `e2fsprogs`),
+downloads HTTPS-only SHA-256-pinned Firecracker, Jailer and kernel files, and
+builds the read-only guest locally from Ubuntu packages verified against
+Ubuntu's pre-installed archive keyring. Allow several minutes and at least 4 GiB
+of free disk space. Choose **Check again** under **Server → Isolation** if the
+dashboard already cached an earlier check. With the default `auto` policy, new
+compatible local Apps select the guest automatically. Keep profiles for older
+versions while Projects use them. If automatic or manual preparation fails,
+correct the reported prerequisite and rerun the command. An existing verified
+profile is checked and preserved, and a modified profile is refused rather than
+overwritten.
+
+The disposable WSL 2 lab on x86_64 booted a jailed guest and recovered a
+document through the private Gateway after restart and forced VMM termination.
+The expanded eight-attempt drill passed with zero errors, zero missing
+acknowledged writes, and clean teardown. First success took 8,871 ms and the
+run remained stable for 287,692 ms.
+See `distribution/README.md` for the qualification procedure and limits.
+Native Linux KVM qualification remains separate.
 
 ### Run a new Project in Hardened Linux
 

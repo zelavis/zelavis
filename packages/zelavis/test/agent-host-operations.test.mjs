@@ -29,7 +29,7 @@ async function installation(t) {
       output: { required: true, maxLength: 1024 },
     },
   };
-  await writeFile(join(installed, "manifest.json"), JSON.stringify(manifest));
+  await writeFile(join(installed, "manifest.json"), JSON.stringify(manifest), { mode: 0o644 });
   // The Platform's authority key: private half stays in the test, public half
   // is the trust file the Agent reads.
   const platform = await createAuthorityKey({ keyId: "platform-test" });

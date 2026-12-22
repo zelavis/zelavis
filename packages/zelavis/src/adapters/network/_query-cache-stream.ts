@@ -133,12 +133,13 @@ function connect(peer: CachePeer) {
 export function cacheStream(peer: CachePeer) {
   const gate = Semaphore.makeUnsafe(1);
   let current: Socket | undefined, closed = false;
+  const connected = () => Boolean(current && !current.destroyed && !current.readableEnded);
   const disconnect = Effect.sync(() => { current?.destroy(); current = undefined; });
   const exchange = (id: string, value?: Buffer, ttl = 0) => gate.withPermit(Effect.gen(function* () {
     if (closed) return yield* failed("Peer evicted");
-    if (!current || current.destroyed || current.readableEnded) current = yield* connect(peer);
+    if (!connected()) current = yield* connect(peer);
     if (closed) return yield* failed("Peer evicted during handshake");
-    return yield* transact(current, id, value, ttl);
+    return yield* transact(current!, id, value, ttl);
   }).pipe(Effect.onError(() => disconnect)));
-  return { exchange, close: Effect.andThen(Effect.sync(() => { closed = true; }), disconnect) };
+  return { connected, exchange, close: Effect.andThen(Effect.sync(() => { closed = true; }), disconnect) };
 }

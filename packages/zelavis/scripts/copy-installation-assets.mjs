@@ -15,7 +15,7 @@ for (const file of ["zelavis.service", "zelavis@.service", "zelavis-agent.servic
 }
 await copyFile(new URL("runtime/zelavis", distribution), new URL("zelavis-launcher", output));
 await mkdir(new URL("firecracker/", output), { recursive: true });
-for (const file of ["var-lib-zelavis-guest.mount", "zelavis-guest.service", "zelavis-vsock@.service"]) {
+for (const file of ["prepare.sh", "var-lib-zelavis-guest.mount", "zelavis-guest.service", "zelavis-vsock@.service"]) {
   await copyFile(new URL(`firecracker/${file}`, distribution), new URL(`firecracker/${file}`, output));
 }
 // The updater runs the installer that shipped inside the installed release, so a server

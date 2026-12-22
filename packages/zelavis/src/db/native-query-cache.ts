@@ -6,7 +6,9 @@ import { encryptedResults } from "./query-envelope.js";
 import type { SharedResults } from "./query-cache.js";
 
 export type DiscoverCache = Effect.Effect<CacheDirectory | undefined, unknown>;
-const DEADLINE = 100;
+const EXCHANGE_DEADLINE = 100;
+const CONNECT_DEADLINE = 1_000;
+const DISCOVER_DEADLINE = 1_000;
 const MAX_CONNECTIONS = 16;
 type Member = CachePeer & PrimaryKey.PrimaryKey & { readonly poolKey: string };
 interface PoolEntry { readonly stream: ReturnType<typeof cacheStream>; retryAt: number }
@@ -50,8 +52,9 @@ export function makePeerPool(scope: Scope.Scope) {
       if (!peer || closed || directory.expiresAt <= Date.now()) return null;
       const client = yield* connect(peer);
       if (Date.now() < client.retryAt) return null;
+      const deadline = client.stream.connected() ? EXCHANGE_DEADLINE : CONNECT_DEADLINE;
       return yield* client.stream.exchange(id, value, ttl).pipe(
-        Effect.timeout(DEADLINE),
+        Effect.timeout(deadline),
         Effect.onError(() => Effect.sync(() => { client.retryAt = Date.now() + 1000; })),
       );
     });
@@ -72,7 +75,7 @@ export function discoverResults(discover: DiscoverCache, scope: Scope.Scope): Sh
     if (Date.now() < refreshAt) return provider;
     provider = undefined;
     refreshAt = Date.now() + 1000;
-    const directory = yield* discover.pipe(Effect.timeout(DEADLINE));
+    const directory = yield* discover.pipe(Effect.timeout(DISCOVER_DEADLINE));
     if (directory === undefined) { refreshAt = Date.now() + 10_000; return undefined; }
     if (!isCacheDirectory(directory) || directory.expiresAt <= Date.now() || directory.expiresAt > Date.now() + CACHE_GRANT_MS + 5000) {
       return yield* Effect.fail(new StoreError({ op: "query-cache", cause: "Invalid cache directory" }));

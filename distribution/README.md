@@ -655,7 +655,18 @@ one redacted JSON line and performs zero mutations.
   (never world-writable), active `systemd` (checked with
   `systemctl show-environment >/dev/null` without printing environment values),
   cgroup v2, root host-operation Agent, and an exact digest-verified guest
-  profile under `/etc/zelavis/firecracker/<release>/`. On failure or
+  profile under `/etc/zelavis/firecracker/<release>/`. Run the live drill as
+  root with a root-owned mode 0600 inventory on an **empty, disposable**
+  default instance at `127.0.0.1:3000`. Store the disposable owner's username
+  and password on separate lines in `/root/.zelavis-kvm-owner` (0600).
+  The runner signs in locally, creates a bundled App through the installed
+  SDK, checks the jail and vsock, writes a document, verifies live UID
+  reservation collision refusal, exclusive disk/jail identity refusal, and
+  interrupted-startup recovery with clean deletion, restarts the guest,
+  kills its VMM and checks recovery. It temporarily renames the lab profile
+  to test locked refusal. After power loss inspect `/root/.zelavis-kvm-runs`,
+  restore the recorded profile path before restarting, and reconcile the
+  recorded Project before retrying. On failure or
   interruption, stop and delete only the throwaway Project through its normal
   lifecycle and verify zero orphan jails, systemd units, disks, sockets, or UID
   reservations; never reconfigure the Windows host or weaken `/dev/kvm`
@@ -686,7 +697,7 @@ Current qualification status on `dev`:
 | Public HTTPS ingress templates, quorum fencing, timeline grading & local Lima rehearsals (`public-ingress.test.mjs`, `qualify-http-failover.mjs`) | Passed (offline + single-Mac Lima rehearsal) | Delayed old-owner reply fencing across two observers, private `204`/`503` readiness probe timeout/voter-loss handling, non-retrying TCP POST check, minority refusal, and percentile/timeout grading verified; three-guest Lima `module quorum` (`0.994 s` / `4.504 s`) and `docker quorum` (`1.028 s` / `5.319 s`) rehearsals passed with clean teardown and restored `Stopped` state. Not independent-host proof. |
 | Public HTTPS external observers, sustained load (30 min, 20 trials/case) & independent hosts | Blocked | Requires authorized public HTTPS hostname, trusted TLS chain, redundant external load balancers, three physically independent Linux hosts, and external observers (`ZELAVIS_LAB_FILE`). |
 | Firecracker KVM preflight, profile checks & simulated lifecycle (`kvm-guest.test.mjs`) | Passed (offline) | Mocked `/dev/kvm` descriptor lifetimes and error mapping, release/digest/control/UID/exclusive-disk refusals, zero fallback on locked `microvm`, simulated vsock durability and interruption cleanup verified; Apple M1 local probe exited `1` with `EOPNOTSUPP`. |
-| Firecracker live guest on Windows WSL 2 (`wsl2`) | Preflight passed; live guest boot blocked | WSL 2 (`2.3.26.0`, Windows `10.0.26300.10248`, Ubuntu `24.04.1 LTS`, kernel `5.15.167.4-microsoft-standard-WSL2`, `x86_64`, AMD Ryzen 9 9950X with `AMD-V`, `/dev/kvm` `0660 root:kvm`, `systemd 255`, cgroup v2) passed `python3 -B distribution/scripts/kvm-preflight.py` (`apiVersion: 12`, `vmCreated: true`, exit `0`) and `qualify-kvm-guest.mjs --check` (`kvm-guest-preflight-wsl2`, `pass`, `20 ms`, exit `0`). `qualify-kvm-guest.mjs --run-disposable` exited `2` (`blocked`, `cleanup: untouched`) and `zelavis.firecracker-project --action probe` returned `{"ready":false}`: distro lacks the root host-operation Agent (`zelavis-host-agent`), `zelavis` group, `setfacl`, digest-verified guest profile at `/etc/zelavis/firecracker/2.0.0-alpha.47/` (Zelavis `2.0.0-alpha.47`, `@zelavis/app` `1.0.1-alpha.47`), and live Agent lifecycle driver wiring. No Windows reconfiguration or `/dev/kvm` permission changes performed. |
+| Firecracker live guest on Windows WSL 2 (`wsl2`) | Passed on local candidate, 2026-12-22 | Ubuntu 24.04 x86_64 on WSL 2 kernel 5.15.167.4, systemd 255, KVM API 12. Checkout `73cfbfd748` staged as `2.0.0-alpha.47.kvm.1`, App `1.0.1-alpha.47`, private Node 24.12.0, Firecracker/Jailer 1.19.0, guest Linux 6.18.65. Automatic selection, jail root, UID/GID, seccomp, private vsock and no outbound NIC verified. One acknowledged document recovered after restart, forced crash and profile restoration. Locked start refused with the profile hidden. Expanded drill: eight attempts, zero errors, zero missing acknowledged writes, clean teardown. First success 8,871 ms, stable 287,692 ms. Earlier five-attempt timing remains historical evidence. |
 | Firecracker live guest on native Linux KVM (`native-linux`) | Blocked | Requires a disposable native Linux `x86_64` KVM host with root host-operation Agent and matching guest profile (`ZELAVIS_LAB_FILE`); recorded separately from WSL 2 and HA evidence. |
 
 ## Firecracker guest profiles
@@ -696,6 +707,46 @@ guests on Linux with KVM and cgroup v2. This driver uses local storage and place
 The host needs a working systemd system manager, `flock`, `mke2fs`, `fallocate`,
 `setfacl` and the installer-created `zelavis` group. Reserve UIDs and GIDs 50000–61999
 for the VMMs. The driver refuses a collision with an existing account or Project.
+
+### Automatic and local assembly on Ubuntu 24.04 x86_64
+
+Exclusively on supported KVM systems — a default Linux `x86_64` root system
+installation (`prefix === /opt/zelavis`, default instance, non-containerized
+host with non-world-writable openable `/dev/kvm`, active `systemd` with cgroup
+v2, active `zelavis-host-agent.service`, `zelavis` group, and Ubuntu 24.04
+`noble`) — `zelavis install` (both fresh/upgrade installs and `--stage-only`
+update preparation) automatically invokes the release's root-owned `prepare.sh`
+for that exact release (`--release /opt/zelavis/releases/<version>`). Non-KVM
+hosts, macOS, `--user` installs, `--dry-run`, named instances, worker nodes,
+containers, and unsupported Linux distributions skip guest preparation with
+zero third-party downloads or package-manager calls, and `install.sh` remains
+strictly `nodejs.org` + `registry.npmjs.org`.
+
+An administrator can also run or rerun the builder manually for the selected
+release (or a specific staged release with `--release`):
+
+```sh
+sudo bash /opt/zelavis/current/platform/dist/installation-assets/firecracker/prepare.sh
+```
+
+The builder checks KVM permissions, systemd, cgroup v2, free disk space (at
+least 4 GiB under `/etc/zelavis/firecracker` when building a new profile), and
+the installed Agent, installs missing host tools (`acl`, `debootstrap`,
+`e2fsprogs`) with APT, downloads HTTPS-only upstream Firecracker/Jailer and
+guest kernel assets verified against hardcoded SHA-256 digests, and assembles a
+minimal Ubuntu guest from signed distro packages using Ubuntu's pre-installed
+archive keyring (`debootstrap --force-check-gpg`). It copies the selected
+engine, bundled App, private Node and guest units. No host Project data goes
+into the image. Allow several minutes and several GiB of free space. It stages
+the profile privately, verifies checksums, and publishes it by rename.
+Repeating the command verifies an existing profile and refuses to replace it.
+If automatic preparation fails during an install or update, the installer logs
+a warning with the rerun command and leaves microVM unready until the profile
+is verified. Keep old profiles while any Project uses them. The published npm
+alpha.47 lacks this operation and builder despite sharing the original checkout
+version.
+
+### Manual assembly on other hosts
 
 On a Linux host prepared according to the [Firecracker production guidance](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md),
 place an approved, matching `firecracker` and `jailer`, guest `vmlinux`, and the
@@ -727,7 +778,9 @@ mke2fs -q -t ext4 -F -d guest-root rootfs.ext4
 
 The host Agent verifies the profile before starting the jailed VMM. It creates
 one 1 GiB data disk per Project under `/var/lib/zelavis-firecracker` and never
-mounts it on the host. Keep each profile referenced by a Project's guest engine
+mounts it on the host. The guest mounts it with synchronous writes. In the
+WSL drill, the original asynchronous mount left truncated JSON after a stop.
+Synchronous writes can increase write latency. Keep each profile referenced by a Project's guest engine
 lock, and back up the data disk while the Project is stopped. The guest uses
 loopback and vsock for ingress and management.
 
@@ -742,8 +795,9 @@ after rollback.
 
 Delete Firecracker Projects through their normal lifecycle before uninstalling
 the Platform. That stops the VMM and removes its disk, as well as a migrated
-Project's retained source directory. The guest profiles and the separate
-Firecracker storage directory are outside the installer inventory.
+Project's retained source directory. Back up profiles before complete uninstall,
+which removes the configuration tree under `/etc/zelavis`. The separate
+Firecracker storage directory is outside the installer inventory.
 
 Use **Check again** under Server → Isolation to refresh the check. On a
 disposable KVM host, qualify the profile by creating an App, writing data through

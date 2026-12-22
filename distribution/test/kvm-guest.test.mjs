@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as httpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -588,4 +588,60 @@ test("qualify-kvm-guest.mjs --check without inventory returns exit 2 with redact
   assert.equal(parsed.runtime, "microvm");
   assert.equal(parsed.outcome, "blocked");
   assert.equal(parsed.cleanup, "untouched");
+});
+
+test("the packaged profile builder matches the distribution source, parses with bash, and enforces pinned sources and usage", async () => {
+  const script = resolve(THIS_DIR, "../firecracker/prepare.sh");
+  const asset = resolve(THIS_DIR, "../../packages/zelavis/dist/installation-assets/firecracker/prepare.sh");
+  const content = await readFile(script, "utf8");
+  assert.equal(await readFile(asset, "utf8"), content);
+  await execFileAsync("bash", ["-n", script]);
+  assert.match(content, /--proto '=https' --proto-redir '=https'/);
+  assert.match(content, /sha256sum -c -/);
+  assert.match(content, /--force-check-gpg --keyring=\/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
+  assert.match(content, /--release/);
+  await assert.rejects(
+    execFileAsync("bash", [script, "--unknown-flag"], { timeout: 5_000, encoding: "utf8" }),
+    /Usage: prepare\.sh/,
+  );
+});
+
+test("profile verification rejects unrelated checksums and oversized metadata", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "kvm-metadata-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const profileDir = await createProfileFixture(dir);
+  const verify = () => validateFirecrackerProfile({
+    profileDir, expectedRelease: ZELAVIS_VERSION, expectedAppVersion: "1.0.0", hostControls: allHostControls(),
+  });
+  const sums = join(profileDir, "SHA256SUMS");
+  await writeFile(sums, (await readFile(sums, "utf8")) + "0".repeat(64) + "  ../outside\n");
+  assert.equal((await verify()).code, "INVALID_CHECKSUM_FORMAT");
+  await writeFile(sums, "x".repeat(4097));
+  assert.equal((await verify()).code, "INVALID_PROFILE_FILE");
+});
+
+test("live profile fault must match the specific refused operation", async () => {
+  const { findCollidingUidProjectId, profileRefused } = await import("../scripts/failover/kvm-live.mjs");
+  const reference = "aabbccddeeff1234";
+  const failure = { status: 500, body: { correlationId: reference }, message: "The request could not be completed." };
+  const journal = async () => ({
+    stdout: 'Request failed (reference ' + reference + '): Error: Host operation "zelavis.firecracker-project" failed.\n',
+  });
+  assert.equal(await profileRefused(failure, journal), true);
+  assert.equal(await profileRefused({ ...failure, body: { correlationId: "1234123412341234" } }, journal), false);
+  assert.equal(await profileRefused(failure, async () => ({ stdout: "Other error" })), false);
+  assert.equal(await profileRefused({ ...failure, status: 401 }, journal), false);
+  assert.equal(await profileRefused({ status: 409, message: "Firecracker UID/GID is already reserved for another Project." }, journal), true);
+  assert.equal(await profileRefused({ status: 409, message: "Firecracker jail identity differs from Project." }, journal), true);
+
+  const primary = computeFirecrackerIdentity("kvm-primary-test");
+  const colliding = findCollidingUidProjectId(primary.uid, "kvm-primary-test", computeFirecrackerIdentity, "kvm-uid-test");
+  assert.equal(colliding.uid, primary.uid);
+  assert.notEqual(colliding.id, "kvm-primary-test");
+  assert.notEqual(colliding.jail, primary.jail);
+});
+
+test("packaged guest persists Project writes before the VMM can be stopped", async () => {
+  const unit = await readFile(resolve(THIS_DIR, "../../packages/zelavis/dist/installation-assets/firecracker/var-lib-zelavis-guest.mount"), "utf8");
+  assert.match(unit, /^Options=nodev,nosuid,sync$/m);
 });

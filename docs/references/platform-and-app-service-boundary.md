@@ -477,8 +477,13 @@ Trusted process development works on Windows and macOS. On Linux
 hosts, Zelavis detects the host prerequisites and checks the root-owned guest
 profile through the dedicated host-operation Agent. The default system instance
 can run its bundled Zelavis App in a guest with Jailer, a Project-private ext4
-disk and private vsock transport. Guest profile preparation is an administrator
-operation and the installation does not fetch a guest image automatically.
+disk and private vsock transport. Exclusively on supported Ubuntu 24.04
+`x86_64` KVM systems (default root system installation, non-containerized),
+`zelavis install` (including `--stage-only` update preparation) automatically
+assembles `/etc/zelavis/firecracker/<release>/` via the release's root-owned
+`prepare.sh` under [Distribution Trust Model](distribution-trust-model.md);
+non-KVM and other Linux hosts skip automatic guest preparation and use manual
+administrator assembly.
 Automatic policy chooses microVM first for new supported Projects, then
 Hardened Linux on a qualified host, and otherwise uses standard process mode.
 Existing Projects dispatch by their own locked isolation mode and an unavailable

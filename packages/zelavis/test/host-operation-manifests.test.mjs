@@ -136,7 +136,7 @@ test("installed operations load from <root>/<id>/<version> and must match their 
   const version = join(root, "native.preflight", "v1");
   await mkdir(version, { recursive: true, mode: 0o700 });
   await writeFile(join(version, "artifact"), body, { mode: 0o700 });
-  await writeFile(join(version, "manifest.json"), JSON.stringify(manifest({ sha256: sha(body) })));
+  await writeFile(join(version, "manifest.json"), JSON.stringify(manifest({ sha256: sha(body) })), { mode: 0o644 });
 
   const operations = await loadInstalledHostOperations(root);
   assert.deepEqual(operations.map((operation) => operation.file), [join("native.preflight", "v1", "artifact")]);
@@ -151,7 +151,7 @@ test("installed operations load from <root>/<id>/<version> and must match their 
 
   const misplaced = join(root, "native.other", "v1");
   await mkdir(misplaced, { recursive: true, mode: 0o700 });
-  await writeFile(join(misplaced, "manifest.json"), JSON.stringify(manifest({ sha256: sha(body) })));
+  await writeFile(join(misplaced, "manifest.json"), JSON.stringify(manifest({ sha256: sha(body) })), { mode: 0o644 });
   await assert.rejects(loadInstalledHostOperations(root), /does not match its manifest identity/);
 });
 

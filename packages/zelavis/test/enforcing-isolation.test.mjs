@@ -266,11 +266,17 @@ test("native Linux host verification proves real unshare, hardened systemd-run c
   try {
     await writeFile(join(root, "index.txt"), "confined", "utf8");
     const verification = await verifyLinuxHardenedExecution({ rootDir: root });
-    assert.equal(verification.supported, true);
-    assert.equal(verification.unshareVerified, true);
-    assert.equal(verification.systemdUnitVerified, true);
-    assert.equal(verification.rootWriteBlocked, true);
-    assert.ok((verification.isolatedUid ?? 0) >= 1_000);
+    if (process.getuid?.() === 0) {
+      assert.equal(verification.supported, true);
+      assert.equal(verification.unshareVerified, true);
+      assert.equal(verification.systemdUnitVerified, true);
+      assert.equal(verification.rootWriteBlocked, true);
+      assert.ok((verification.isolatedUid ?? 0) >= 1_000);
+    } else {
+      assert.equal(verification.supported, false);
+      assert.match(verification.reason ?? "", /root privileges/i);
+      assert.ok((verification.scannedEntries ?? 0) >= 1);
+    }
 
     const realProbes = createNodeIsolationHostProbes();
     const fcDetection = await detectFirecrackerMicroVm(realProbes);

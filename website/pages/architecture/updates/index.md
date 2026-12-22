@@ -30,7 +30,10 @@ The unprivileged Platform writes an update request. On system installations,
 the root-owned `zelavis-update.path` and `.service` consume it. User installations
 start the same updater as the installation's user. The updater ignores request
 contents, resolves the newest channel version itself, and uses the same npm and
-nodejs.org HTTPS sources as the installer.
+nodejs.org HTTPS sources as the installer (plus, exclusively on supported Ubuntu
+24.04 `x86_64` KVM system installations during `--stage-only`, SHA-256-pinned
+Firecracker/kernel assets and signed Ubuntu packages to prepare the matching
+guest profile before handover).
 
 An update prepares the immutable release and its private Node while the old
 engine serves. The host then pauses new admission, drains accepted requests,
@@ -465,7 +468,9 @@ The bootstrap first acquires the npm package with scripts disabled, then reads
 its installation assets as JSON. If the candidate changes the pinned private
 Node, it fetches that pin from nodejs.org and checks its published SHA-256 before
 executing candidate code. Installed unit changes use the existing root commit
-authority. No new distribution trust source is introduced.
+authority. No new Zelavis release-delivery trust source or signing key is
+introduced (see the KVM-only Firecracker guest preparation scope in
+`docs/references/distribution-trust-model.md`).
 
 `pnpm release:check` includes `release:qualify:update`: a disposable Linux/systemd
 installation starts with the actual previous npm release, runs the installed

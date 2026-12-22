@@ -57,6 +57,7 @@ export async function stageOperations({ source, output, validate }) {
     // The Agent requires every artifact to be executable, including interpreter-backed scripts.
     await chmod(join(target, "artifact"), 0o755);
     await writeFile(join(target, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o644 });
+    await chmod(join(target, "manifest.json"), 0o644);
     staged.push(`${entry.id}@${entry.version}`);
   }
   return staged;
