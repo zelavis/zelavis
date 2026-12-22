@@ -134,37 +134,38 @@ const assertCoherent = (store) =>
 const engines = [
   ["sqlite", true],
   ["rocksdb-js", engineAvailable("@harperfast/rocksdb-js")],
-  ["rocksdb-js", engineAvailable("@harperfast/rocksdb-js"), "power"],
 ];
 
-for (const [engine, available, durability = "crash"] of engines) {
-  test(`${engine} (${durability}): a killed writer loses no transaction it had already committed`,
-    { skip: available ? false : `${engine} is not installed` },
-    async (t) => {
-      const dir = mkdtempSync(join(tmpdir(), `zv-durable-${engine}-`));
-      t.after(() => rmSync(dir, { recursive: true, force: true }));
+for (const [engine, available] of engines) {
+  for (const durability of ["crash", "power"]) {
+    test(`${engine} (${durability}): a killed writer loses no transaction it had already committed`,
+      { skip: available ? false : `${engine} is not installed` },
+      async (t) => {
+        const dir = mkdtempSync(join(tmpdir(), `zv-durable-${engine}-`));
+        t.after(() => rmSync(dir, { recursive: true, force: true }));
 
-      const committed = await killWriterAfter(engine, dir, 300, { durability });
+        const committed = await killWriterAfter(engine, dir, 300, { durability });
 
-      // Reopened by a different process than the one that died, which is the
-      // situation a restart is actually in.
-      const make = await import(
-        `../dist/db/engines/${engine === "sqlite" ? "node-sqlite" : engine}.js`);
-      const reopen =
-        engine === "sqlite" ? make.makeNodeSqliteStore("acme", dir)
-        : make.makeRocksdbJsStore("acme", dir, { durability });
+        // Reopened by a different process than the one that died, which is the
+        // situation a restart is actually in.
+        const make = await import(
+          `../dist/db/engines/${engine === "sqlite" ? "node-sqlite" : engine}.js`);
+        const reopen =
+          engine === "sqlite" ? make.makeNodeSqliteStore("acme", dir, { durability })
+          : make.makeRocksdbJsStore("acme", dir, { durability });
 
-      const present = await Effect.runPromise(
-        Effect.scoped(Effect.gen(function* () {
-          return yield* assertCoherent((yield* reopen).partition("acme"));
-        })),
-      );
+        const present = await Effect.runPromise(
+          Effect.scoped(Effect.gen(function* () {
+            return yield* assertCoherent((yield* reopen).partition("acme"));
+          })),
+        );
 
-      const found = new Set(present);
-      const lost = committed.filter((seq) => !found.has(seq));
-      assert.deepEqual(lost, [],
-        `${lost.length} of ${committed.length} committed objects did not survive the kill`);
-    });
+        const found = new Set(present);
+        const lost = committed.filter((seq) => !found.has(seq));
+        assert.deepEqual(lost, [],
+          `${lost.length} of ${committed.length} committed objects did not survive the kill`);
+      });
+  }
 }
 
 test("a killed writer leaves lenses that agree with the log", async (t) => {
