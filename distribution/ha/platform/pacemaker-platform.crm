@@ -1,0 +1,86 @@
+# Operator template for Pacemaker + Corosync managing one active Zelavis
+# Platform on DRBD 9 with mandatory independent STONITH fencing.
+# Replace every __OPERATOR_*__ token before applying with `crm configure`.
+# Disable local systemd auto-start on all three nodes:
+#   systemctl disable zelavis.service
+
+property cib-bootstrap-options: \
+  stonith-enabled=true \
+  no-quorum-policy=stop \
+  have-watchdog=false \
+  symmetric-cluster=true
+
+# Disable automatic failback so a returning former primary resyncs as standby.
+rsc_defaults rsc-options: \
+  resource-stickiness=1000 \
+  migration-threshold=2
+
+# Independent out-of-band power fencing per host (IPMI / PDU / cloud API).
+# Never rely on SSH or software shutdown alone to fence an unresponsive host.
+primitive fence-node-a stonith:__OPERATOR_FENCE_AGENT__ \
+  params pcmk_host_list="__OPERATOR_NODE_A_HOST__" \
+         __OPERATOR_FENCE_PARAMS_A__ \
+  op monitor interval=60s timeout=30s
+
+primitive fence-node-b stonith:__OPERATOR_FENCE_AGENT__ \
+  params pcmk_host_list="__OPERATOR_NODE_B_HOST__" \
+         __OPERATOR_FENCE_PARAMS_B__ \
+  op monitor interval=60s timeout=30s
+
+primitive fence-node-c stonith:__OPERATOR_FENCE_AGENT__ \
+  params pcmk_host_list="__OPERATOR_NODE_C_HOST__" \
+         __OPERATOR_FENCE_PARAMS_C__ \
+  op monitor interval=60s timeout=30s
+
+# Prevent a node from fencing itself.
+location loc-fence-a fence-node-a -inf: __OPERATOR_NODE_A_HOST__
+location loc-fence-b fence-node-b -inf: __OPERATOR_NODE_B_HOST__
+location loc-fence-c fence-node-c -inf: __OPERATOR_NODE_C_HOST__
+
+# Promotable DRBD 9 clone: single primary, 3 diskful copies.
+primitive p-drbd-platform ocf:linbit:drbd \
+  params drbd_resource="zelavis-platform" \
+  op monitor interval=15s role=Promoted timeout=20s \
+  op monitor interval=30s role=Unpromoted timeout=20s \
+  op start interval=0 timeout=240s \
+  op stop interval=0 timeout=100s \
+  op promote interval=0 timeout=90s \
+  op demote interval=0 timeout=90s
+
+clone ms-drbd-platform p-drbd-platform \
+  meta promotable=true promoted-max=1 promoted-node-max=1 \
+       clone-max=3 clone-node-max=1 notify=true
+
+# Mount the replicated Platform state volume (strictly refuses empty dir fallback).
+primitive p-fs-platform ocf:heartbeat:Filesystem \
+  params device="/dev/drbd0" \
+         directory="__OPERATOR_MOUNT_POINT__" \
+         fstype="ext4" \
+         options="noatime,barrier=1" \
+  op start interval=0 timeout=60s \
+  op stop interval=0 timeout=60s \
+  op monitor interval=20s timeout=40s
+
+# Zelavis Platform service guarded by preflight mount, installation ID and key check.
+primitive p-zelavis-platform systemd:zelavis \
+  op start interval=0 timeout=90s \
+  op stop interval=0 timeout=90s \
+  op monitor interval=15s timeout=30s
+
+# Stable private Platform service address published only after Platform is healthy.
+primitive p-vip-platform ocf:heartbeat:IPaddr2 \
+  params ip="__OPERATOR_PLATFORM_PRIVATE_VIP__" \
+         cidr_netmask="__OPERATOR_VIP_PREFIX__" \
+         nic="__OPERATOR_PRIVATE_NIC__" \
+  op monitor interval=15s timeout=20s
+
+# Colocate every Platform resource with the promoted DRBD primary.
+colocation col-fs-with-drbd inf: p-fs-platform ms-drbd-platform:Promoted
+colocation col-platform-with-fs inf: p-zelavis-platform p-fs-platform
+colocation col-vip-with-platform inf: p-vip-platform p-zelavis-platform
+
+# Strict start order (and exact reverse stop order):
+# promote DRBD -> mount FS -> start Platform (with guard) -> publish private VIP.
+order ord-drbd-then-fs Mandatory: ms-drbd-platform:promote p-fs-platform:start
+order ord-fs-then-platform Mandatory: p-fs-platform:start p-zelavis-platform:start
+order ord-platform-then-vip Mandatory: p-zelavis-platform:start p-vip-platform:start

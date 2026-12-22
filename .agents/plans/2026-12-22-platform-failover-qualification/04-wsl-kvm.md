@@ -4,7 +4,7 @@ Job: Defer live microVM testing until the other computer is available.
 
 Date: 2026-12-22
 
-Status: planned
+Status: partly done
 
 Verified-at: afbdb0598b
 
@@ -16,11 +16,11 @@ To continue: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qu
 
 ## Progress
 
-- [ ] 1. Establish the baseline
-- [ ] 2. Build and test the qualification path
+- [x] 1. Establish the baseline (2026-12-22) — `pnpm run build` + `node --test packages/zelavis/test/firecracker-project-runtime.test.mjs packages/zelavis/test/firecracker-migration.test.mjs` passed (13/13).
+- [x] 2. Build and test the qualification path (2026-12-22) — Created `distribution/scripts/kvm-preflight.py`, `distribution/scripts/qualify-kvm-guest.mjs`, and `distribution/test/kvm-guest.test.mjs`; `node --test distribution/test/kvm-guest.test.mjs` (5/5), Step 1 Firecracker suite (13/13), `--check` without inventory (exit 2), and local `python3 distribution/scripts/kvm-preflight.py` (`EOPNOTSUPP`, exit 1) all verified.
 - [!] 3. Run the live fault matrix — The other Windows machine with an accessible WSL 2 distro, working KVM, systemd and cgroup v2, approved root Agent and matching guest profile. Defer the live step until then. No Windows host reconfiguration is authorized.
-- [ ] 4. Document the measured support boundary
-- [ ] 5. Self-audit
+- [x] 4. Document the measured support boundary (2026-12-22) — Updated `website/pages/architecture/isolation/index.md`, `distribution/README.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md`; `pnpm run docs:check` passed.
+- [x] 5. Self-audit (2026-12-22) — Audited diffs and untracked files (added `-B` to Python invocations so `__pycache__/` is never created); `pnpm run verify`, `pnpm run distribution:test` (69 pass, 0 fail, 7 skipped), `pnpm run docs:check`, and `git diff --check` all exited 0. Step 3 remains `[!]` deferred/blocked on the Windows WSL 2 host.
 
 ## 0. Summary and finish line
 
@@ -148,3 +148,21 @@ Self-audit all changes with `git diff`, `git diff --cached` and `git status --sh
 Append `### Session <n>: <date>` below without rewriting prior reports. Include final status, each step and result, commands with outcomes, evidence locations, cleanup, deviations and reasons, decisions taken for the user, blockers and added item numbers. Report actual limits to the user and supply the next continuation line.
 
 ## Execution report
+
+### Session 1: 2026-12-22
+
+- **Final status:** `partly done` (all offline baseline, Python KVM preflight probe, Node qualification runner, profile/admission/simulated-lifecycle tests, documentation, and self-audit work passed; live Step 3 remains `[!]` deferred/blocked until the Windows WSL 2 host is available).
+- **Revision & environment:** `cb2c1ed32b` on branch `dev` (checked against `Verified-at: afbdb0598b`; unrelated working-tree edits preserved untouched). macOS Apple Silicon host (`Darwin` / `arm64`, `ZELAVIS_LAB_FILE` unset, Python 3.14.6, 33 GiB disk free).
+- **Steps & results:**
+  - Step 1 (`[x]`): `pnpm run build` + `node --test packages/zelavis/test/firecracker-project-runtime.test.mjs packages/zelavis/test/firecracker-migration.test.mjs` exited 0 (13/13 passed).
+  - Step 2 (`[x]`): Created `distribution/scripts/kvm-preflight.py` (standard-library `os`, `fcntl`, `stat`, `json`, `errno`, `sys` only; Linux `x86_64` ioctls `0xAE00`/`0xAE01`; refuses non-char/world-writable/unverified-arch; closes descriptors exactly once on all paths), `distribution/scripts/qualify-kvm-guest.mjs` (10 s probe timeout, 120 s transition bound, single-host inventory + machine-id check, profile/digest/control/UID/exclusive-disk validators, locked-mode refusal without fallback, bounded `withLabRun` lifecycle), and `distribution/test/kvm-guest.test.mjs` (5/5 passed covering all mocked descriptor cases, profile/admission refusals, blocked unsupported host, simulated vsock lifecycle & interruption cleanup, and CLI `--check` exit 2 without inventory). Direct `python3 -B distribution/scripts/kvm-preflight.py` on this Apple Silicon host returned `{"apiVersion": null, "vmCreated": false, "error": "EOPNOTSUPP"}` (exit 1).
+  - Step 3 (`[!]`): Blocked / deferred — Requires the Windows machine with an accessible WSL 2 distro, working nested `/dev/kvm`, `systemd`, cgroup v2, approved root host-operation Agent, and matching guest profile (`ZELAVIS_LAB_FILE`). No Windows host reconfiguration is authorized; simulated fixtures do not satisfy hardware proof.
+  - Step 4 (`[x]`): Updated `website/pages/architecture/isolation/index.md`, `distribution/README.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md` with KVM/WSL 2 prerequisites, rollback/teardown rules, separate native Linux vs WSL 2 labels, and dated qualification status table; `pnpm run docs:check` exited 0.
+  - Step 5 (`[x]`): Self-audit caught Python generating `distribution/scripts/__pycache__/` on test import; added `-B` to `python3` invocations in `qualify-kvm-guest.mjs` and `kvm-guest.test.mjs`, removed `__pycache__/`, and reran Section 7 verification: `node --test distribution/test/kvm-guest.test.mjs` (5/5), `pnpm run verify`, `pnpm run distribution:test` (69 pass, 0 fail, 7 skipped), `pnpm run docs:check`, and `git diff --check` all exited 0 with zero bytecode artifacts.
+- **Evidence locations:** `distribution/scripts/kvm-preflight.py`, `distribution/scripts/qualify-kvm-guest.mjs`, `distribution/test/kvm-guest.test.mjs`, `website/pages/architecture/isolation/index.md`, `distribution/README.md`, `AGENTS.md`, `.agents/skills/zelavis-core-platform/SKILL.md`.
+- **Cleanup:** Clean; temporary profile and simulated-vsock directories removed automatically; `distribution/scripts/__pycache__/` removed and prevented via `python3 -B`; 33 GiB disk free (`>= 15 GiB`).
+- **Deviations:** None; kept `kvm-preflight.py` strictly as an optional lab probe with zero runtime/production Python dependency and preserved all existing Firecracker runtime and migration behavior.
+- **Decisions taken:** Used `python3 -B` for both the Node preflight runner and tests so running qualification or tests never dirties the repository with `__pycache__/` bytecode.
+- **Blockers:** Step 3 requires the Windows WSL 2 machine with nested KVM, `systemd`, cgroup v2, approved root Agent, and matching guest profile (`ZELAVIS_LAB_FILE`).
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/04-wsl-kvm.md. Start with its section 8.` (once on the Windows WSL 2 host with `ZELAVIS_LAB_FILE` ready).

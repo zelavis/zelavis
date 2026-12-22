@@ -34,10 +34,21 @@ for host availability and the Project itself for its assigned mode.
 
 Each Project keeps its stored mode unless an operator opts it into a migration.
 A microVM Project refuses to start
-when its guest release or host support is unavailable. The driver uses a dedicated
+when its guest release or host support is unavailable; it never silently falls
+back to `hardened-os` or `process`. The driver uses a dedicated
 persistent disk, a private vsock Gateway connection, and local placement. The guest
 has no network interface for outbound connections. Live Platform handover for
-running microVM Projects is unavailable.
+running microVM Projects is unavailable. Qualification on Apple Silicon Macs is
+not possible because nested virtualization is unavailable; WSL 2 KVM
+qualification is tracked separately from native Linux KVM and high-availability
+evidence, and nested development tests do not establish production security claims.
+Operators qualify a disposable Linux `x86_64` or WSL 2 host with
+`distribution/scripts/kvm-preflight.py` and
+`distribution/scripts/qualify-kvm-guest.mjs` (verifying `/dev/kvm` API 12,
+empty-VM creation, exact profile digests, reserved UID isolation, vsock
+persistence across restarts, locked-mode refusal on unavailable profiles, and
+clean teardown). Live WSL 2 and native Linux KVM runs are currently blocked on
+target hardware and recorded in `distribution/README.md`.
 
 ### Run a new Project in Hardened Linux
 

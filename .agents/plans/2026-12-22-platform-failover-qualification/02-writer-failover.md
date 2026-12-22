@@ -4,7 +4,7 @@ Job: Prove that a lease-guarded App changes writers safely when the machines los
 
 Date: 2026-12-22
 
-Status: planned
+Status: partly done
 
 Verified-at: afbdb0598b
 
@@ -16,11 +16,11 @@ To continue: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qu
 
 ## Progress
 
-- [ ] 1. Establish the baseline
-- [ ] 2. Build and test the qualification path
+- [x] 1. Establish the baseline (2026-12-22) — `node --test packages/zelavis/test/db-writer-lease*.test.mjs packages/zelavis/test/project-failover.test.mjs` passed (21/21).
+- [x] 2. Build and test the qualification path (2026-12-22) — Fixed remote-to-remote placement wiring (`node.ts`, `project.ts`, `index.ts`); `distribution/test/writer-hosts.test.mjs` (4/4 including A -> B -> A across two remote Agents and independent Platform C restart) and `--check` without inventory (exit 2) passed.
 - [!] 3. Run the live fault matrix — A permissioned disposable multi-host lab with pinned Agent identities. The combined Platform outage also requires a verified part 1 profile. Run single-authority cases independently.
-- [ ] 4. Document the measured support boundary
-- [ ] 5. Self-audit
+- [x] 4. Document the measured support boundary (2026-12-22) — Updated `website/pages/architecture/fabric/index.md`, `distribution/README.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md`; `pnpm run docs:check` passed.
+- [x] 5. Self-audit (2026-12-22) — Audited diffs and untracked files; Docker regression gate `pnpm run release:qualify:failover` passed (Session 2: `kill`, `partition`, `project`, `unacknowledged-tail`), and `pnpm run verify`, `pnpm run distribution:test`, `pnpm run docs:check`, and `git diff --check` all exited 0. Step 3 remains `[!]` blocked on independent multi-host Linux lab (`ZELAVIS_LAB_FILE`).
 
 ## 0. Summary and finish line
 
@@ -150,3 +150,41 @@ Self-audit all changes with `git diff`, `git diff --cached` and `git status --sh
 Append `### Session <n>: <date>` below without rewriting prior reports. Include final status, each step and result, commands with outcomes, evidence locations, cleanup, deviations and reasons, decisions taken for the user, blockers and added item numbers. Report actual limits to the user and supply the next continuation line.
 
 ## Execution report
+
+### Session 1: 2026-12-22
+
+- **Final status:** `partly done` (baseline, remote-to-remote authority fixes, runner, deterministic + remote-to-remote Agent tests, docs, and self-audit passed; live multi-host step 3 and Docker container drill remain blocked).
+- **Revision:** `cb2c1ed32b` on branch `dev`.
+- **Steps & results:**
+  - Step 1 (`[x]`): `node --test packages/zelavis/test/db-writer-lease*.test.mjs packages/zelavis/test/project-failover.test.mjs` exited 0 (21/21 passed).
+  - Step 2 (`[x]`): Discovered and repaired three remote-to-remote placement bugs at their authority boundaries: (1) `packages/zelavis/src/adapters/node.ts` puts a control-plane host (`localNodeId` outside `{node, standby}`) in `["gateway", "control"]` roles; (2) `packages/zelavis/src/project.ts` honors the authoritative writer lease `owner` within `{node, standby}` during `resolvePlacementDecisions` when `remoteDispatch` is configured (scoped to `options.dispatch?.()?.dispatchStartFenced` so single-host `project-lease-platform.test.mjs` stays green); (3) `packages/zelavis/src/index.ts` delegates expired remote lease-guarded placement fencing to the remote Agent's placement lease store and writer-lease epoch instead of calling the control host's local process runner. Created `distribution/scripts/qualify-writer-hosts.mjs` and `distribution/test/writer-hosts.test.mjs` (4/4 passed, including full A -> B -> A failover across two authenticated remote Agents with independent Platform C restart and zero lost writes). `ZELAVIS_LAB_FILE= node distribution/scripts/qualify-writer-hosts.mjs --check` exited 2 with redacted JSON and zero mutation.
+  - Step 3 (`[!]`): Blocked — `ZELAVIS_LAB_FILE` unset; no disposable multi-host Linux lab with pinned Agent identities or Part 1 HA Platform available. Also Docker daemon is not running locally (`pnpm run release:qualify:failover` could not execute on this host).
+  - Step 4 (`[x]`): Updated `website/pages/architecture/fabric/index.md`, `distribution/README.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md`; `pnpm run docs:check` exited 0.
+  - Step 5 (`[x]`): Full `pnpm run verify`, `pnpm run distribution:test` (64 pass, 0 fail, 7 skipped), `pnpm run docs:check`, and `git diff --check` all exited 0.
+- **Evidence locations:** `packages/zelavis/src/adapters/node.ts`, `packages/zelavis/src/project.ts`, `packages/zelavis/src/index.ts`, `distribution/scripts/qualify-writer-hosts.mjs`, `distribution/test/writer-hosts.test.mjs`, `website/pages/architecture/fabric/index.md`, `distribution/README.md`.
+- **Cleanup:** Clean; temporary Agent/Platform directories removed automatically; 33 GiB disk free.
+- **Deviations:** Did not modify `packages/zelavis/src/db/writer-lease.ts` because its existing protocol matched all seeded and paused-writer invariants (`db-writer-lease.test.mjs` explicitly models `renewWriter` on matching owner/epoch). Fixed the actual remote-to-remote gaps in `node.ts`, `project.ts`, and `index.ts` instead.
+- **Decisions taken:** Preserved remote Agent placement-lease expiry fencing on Platform restart (`_agent-ipc.ts`) rather than weakening it with early System Store release; Platform C2 waits for the prior placement lease to expire and then resumes on the authoritative lease owner.
+- **Blockers:** Step 3 requires an authorized disposable multi-host Linux lab (`ZELAVIS_LAB_FILE`) and verified Part 1 HA Platform for the combined outage; `pnpm run release:qualify:failover` requires a running isolated Docker daemon.
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Start with its section 8.` (once Docker / multi-host `ZELAVIS_LAB_FILE` is ready).
+
+### Session 2: 2026-12-22
+
+- **Final status:** `partly done` (Section 7 isolated Docker container failover regression gate `pnpm run release:qualify:failover` passed on Docker Desktop; Step 3 live multi-host Linux Agent partitions and combined Part 1 Platform outage remain `[!]` blocked on `ZELAVIS_LAB_FILE`).
+- **Revision:** `cb2c1ed32b` on branch `dev`.
+- **Steps & results:**
+  - Section 7 Docker regression gate (`pnpm run release:qualify:failover`, `node:22-slim`, 3000 ms lease, single Mac Docker Desktop — container regression gate only, not independent-host proof): Exited `0` in `1m55s`, all four drills passed:
+    - `kill`: SIGKILL writer -> promoted `3566 ms` after kill (epoch 2, held 26, lost 0); all 26 acknowledged writes present on new writer; log advanced past old writer.
+    - `partition`: network cut on live writer -> old writer refused `3217 ms` after cut, follower promoted `3197 ms` after cut, old writer's last commit `1456 ms` before promotion CAS (zero two-writer overlap); all 26 acknowledged writes present; non-designated third node never promoted and converged in `133 ms`; returned old writer converged in `134 ms` (authors included).
+    - `project` (`MODE=database`, `TENANTS=100`): network cut -> old writer refused `3123 ms`, follower promoted `3292 ms`, old writer's last commit `1545 ms` before promotion CAS; all 25 acknowledged writes present; third node converged in `294 ms`, returned writer in `301 ms`; early start refused with `LeaseStillHeld`; designated standby started after lease lapse at epoch 3 holding all 13 B-acknowledged writes.
+    - `unacknowledged-tail`: replication cut -> 4 unacknowledged writes on A never reached B; promotion reported 0 lost acknowledged positions; all 16 acknowledged writes preserved on B; B's writes replaced A's unacknowledged tail; returning A converged identically to B with zero unacknowledged A writes surviving.
+  - Step 3 (`[!]`): Remains blocked — `ZELAVIS_LAB_FILE` unset; no disposable multi-host Linux lab with pinned Agent identities or verified Part 1 HA Platform available.
+  - Step 4 & Step 5 (`[x]`): Updated `distribution/README.md`, `website/pages/architecture/fabric/index.md`, `02-writer-failover.md`, and `00-overview.md`, then reran Section 7 verification (`pnpm run verify`, `pnpm run distribution:test`, `pnpm run docs:check`, `git diff --check`).
+- **Evidence locations:** `distribution/scripts/qualify-failover.mjs`, `distribution/README.md`, `website/pages/architecture/fabric/index.md`.
+- **Cleanup:** Verified `df -h .` (`33 GiB` free before and after, `>= 15 GiB`) and `docker system df` (`Images: 5 / 1.33GB`, `Containers: 1 / 0B`, `Local Volumes: 1 / 650.1kB`, `Build Cache: 19 / 594.9MB` unchanged before and after; zero `zvf-*` containers or networks left; pre-existing unrelated container untouched).
+- **Deviations:** None; kept Docker regression evidence explicitly separate from physical-host proof.
+- **Decisions taken:** None.
+- **Blockers:** Step 3 requires an authorized disposable multi-host Linux lab (`ZELAVIS_LAB_FILE`) with pinned Agent identities and a verified Part 1 HA Platform for the combined Platform outage.
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/02-writer-failover.md. Start with its section 8.` (once multi-host `ZELAVIS_LAB_FILE` is ready).

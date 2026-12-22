@@ -855,7 +855,11 @@ mode update commits the migration. Before commit, recovery must confirm the
 provisional guest is gone before restoring the source. After commit, the source
 is stale and may only be removed through Project deletion.
 Changes to boot assets, disk placement or guest networking require Linux KVM
-qualification before release.
+qualification before release. Qualify disposable Linux `x86_64` or WSL 2 KVM
+hosts with `distribution/scripts/kvm-preflight.py` (optional lab probe only;
+production packages gain no Python dependency) and
+`distribution/scripts/qualify-kvm-guest.mjs`, keeping WSL 2 and native Linux
+evidence labeled separately from each other and from HA failover results.
 
 Recipe isolation intent (`zelavis.project.isolation`) is locked with the recipe
 version. Check required controls before claiming an identifier and before
@@ -998,13 +1002,19 @@ A lease-guarded Project (`ZELAVIS_PROJECT_LEASES_*`) also runs a placement-free 
 (`<id>#standby` on the Agent) and fails over to it: the Platform learns of a promotion from the writer lease, moves the
 placement `{owner, epoch}` to that node and starts the Project there under it. The promoted standby process keeps the
 lease as it is replaced (`releaseOnClose: false`): the node's Project takes it at the next epoch, and a release in
-between would let the standby it named (the node the writer left, started again) promote first. A writer this Platform
+between would let the standby it named (the node the writer left, started again) promote first. When `ZELAVIS_PROJECT_LEASES_NODE`
+and `ZELAVIS_PROJECT_LEASES_STANDBY` name two remote Agents distinct from `remoteDispatch.localNodeId`, the Platform host
+runs in `["gateway", "control"]` roles (not `"worker"`) and placement reconciliation honors the live writer lease owner
+within `{node, standby}` across Platform restarts once the prior placement lease expires. A writer this Platform
 process started that dies is recovered by its standby: reconciliation does not restart it in place while its lease is live
 and a standby stands by (`standbyRecovers`), only once the lease lapses without a promotion; a writer an earlier process
-started, and an explicit Start, restart in place at once. Never let the reconciliation timer decide between the two. Proven with a real Platform and a real
-remote Agent on one machine, through two failovers; the Platform's Gateway reaches a remotely placed Project through its
-Agent (a Platform-signed route request, fenced by the committed placement), and multi-host partition drills are still not
-run.
+started, and an explicit Start, restart in place at once. Never let the reconciliation timer decide between the two. Proven with a real Platform and real
+remote Agents on one machine (both local+remote and remote-to-remote with an independent Platform host), through two failovers; the Platform's Gateway reaches a remotely placed Project through its
+Agent (a Platform-signed route request, fenced by the committed placement). Optional Linux Platform HA templates
+(`distribution/ha/platform/`) and public HTTPS ingress templates (`distribution/ha/ingress/`) plus shared-contract
+qualification runners (`distribution/scripts/failover/lab.mjs`, `qualify-platform-ha.mjs`, `qualify-writer-hosts.mjs`,
+`qualify-public-ingress.mjs`) are verified offline; live multi-host hardware partition, power-loss STONITH, and external
+public HTTPS sustained-load drills remain blocked until run against an authorized disposable multi-host lab (`ZELAVIS_LAB_FILE`).
 
 Zelavis is pre-release with no users, so nothing carries compatibility for old
 data or old shapes: no aliases, no legacy fields, no migrations from retired

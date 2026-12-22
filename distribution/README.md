@@ -603,6 +603,92 @@ This tests ingress selection from different clients on a private network.
 An Internet deployment also needs a redundant public address or external
 traffic manager. See [replicated HTTP deployment](../website/pages/architecture/fabric/index.md#configure-replicated-authority-and-redundant-ingress).
 
+### Failover qualification runners and operator HA templates
+
+Four internal qualification runners enforce a shared lab contract
+(`distribution/scripts/failover/lab.mjs`): side-effect-free imports, `--check`
+read-only preflight, `--run-disposable` for authorized disposable multi-host
+labs, and an owner-only absolute JSON inventory named by `ZELAVIS_LAB_FILE`
+(regular file, no symlinks, `<= 64 KiB`, no embedded secrets, unique machine
+IDs, `disposable: true`). Without `ZELAVIS_LAB_FILE`, `--check` exits `2` with
+one redacted JSON line and performs zero mutations.
+
+- **Platform HA storage and fencing (experimental, opt-in):**
+  `distribution/ha/platform/` provides DRBD 9 (`protocol C`,
+  `allow-two-primaries no`, `quorum majority`, `on-no-quorum io-error`,
+  `quorum-minimum-redundancy 2`, `disk-flushes yes`, `md-flushes yes`,
+  `disk-barrier yes`, `fencing resource-and-stonith`), Pacemaker/Corosync
+  templates with independent per-host STONITH fencing and `resource-stickiness`
+  (no automatic failback), a systemd HA startup guard (`zelavis-ha-preflight.sh`
+  refusing missing mount, empty storage bootstrap, wrong installation ID, or
+  missing master secret before opening SQLite), and the writable-path ownership
+  map separating replicated Platform metadata from node-local Agent state.
+  Qualify with `node distribution/scripts/qualify-platform-ha.mjs --check` and
+  `--run-disposable` on three disposable diskful Linux nodes with independent
+  power fencing. Single-node installations remain unchanged.
+- **Multi-host App writer failover:**
+  `node distribution/scripts/qualify-writer-hosts.mjs --check` and
+  `--run-disposable` target Agent A, Agent B, and initial Platform C in order
+  over pinned TLS and `ZELAVIS_PROJECT_LEASES_*`. Existing Docker drills
+  (`pnpm run release:qualify:failover`) remain a separate container regression
+  gate and do not substitute for physical-host proof.
+- **Public HTTPS redundant ingress:**
+  `distribution/ha/ingress/` provides a TCP-passthrough HAProxy template
+  (`retries 0` so non-idempotent POST requests are never transparently replayed,
+  verified HTTPS readiness checks expecting `204` on a separate private port)
+  and an operator reference service (`ingress-service-example.mjs`) composing
+  `createReplicatedHttpPoolWitness`. Qualify with
+  `node distribution/scripts/qualify-public-ingress.mjs --check` and
+  `--run-disposable` using a real public HTTPS origin and external observers
+  outside the serving set (`--lease-ms 3000` default; `--lease-ms 2000` only on
+  separately enrolled low-latency clusters).
+- **Firecracker KVM / WSL 2 guest qualification:**
+  `distribution/scripts/kvm-preflight.py` (optional Linux lab probe using Python
+  standard library only; production packages carry no Python dependency) opens
+  `/dev/kvm` read-write with `O_CLOEXEC` on verified Linux `x86_64` hosts,
+  checks `KVM_GET_API_VERSION` (`0xAE00` = `12`) and `KVM_CREATE_VM(0)`
+  (`0xAE01`), and closes both descriptors on every path. Qualify a disposable
+  single-host Linux or WSL 2 lab with
+  `node distribution/scripts/qualify-kvm-guest.mjs --check` and
+  `--run-disposable` using a single-host `ZELAVIS_LAB_FILE` matching local
+  `/etc/machine-id`. Prerequisites are Linux `x86_64`, working `/dev/kvm`
+  (never world-writable), active `systemd` (checked with
+  `systemctl show-environment >/dev/null` without printing environment values),
+  cgroup v2, root host-operation Agent, and an exact digest-verified guest
+  profile under `/etc/zelavis/firecracker/<release>/`. On failure or
+  interruption, stop and delete only the throwaway Project through its normal
+  lifecycle and verify zero orphan jails, systemd units, disks, sockets, or UID
+  reservations; never reconfigure the Windows host or weaken `/dev/kvm`
+  permissions. Native Linux KVM and nested WSL 2 evidence are recorded under
+  separate labels, and nested development tests never establish production
+  security claims.
+
+#### Measured qualification status (2026-12-22)
+
+Single-Mac three-guest Lima rehearsals (shared Apple Silicon hardware, Debian 13
+`aarch64` guests, private loopback HAProxy, 2 s test lease, one observation per
+cell — local rehearsals only, not independent-host proof):
+
+| Failure (single-Mac Lima rehearsal) | Historical baseline (module / Docker) | 2026-12-22 `dev` rehearsal (module / Docker) |
+|---|---:|---:|
+| Preferred ingress and its voter | `1.026 s` / `1.013 s` | `0.994 s` / `1.028 s` |
+| Coordinator, ingress and voter | `4.508 s` / `5.264 s` | `4.504 s` / `5.319 s` |
+
+Current qualification status on `dev`:
+
+| Scope | Status | Observed evidence / Blocker |
+|---|---|---|
+| Shared lab contract (`failover-lab.test.mjs`) | Passed (offline) | Validation, exclusive locking, reverse-order interruption teardown, crash reconciliation, redacted JSON output and exit codes verified. |
+| Platform HA templates, startup guard & local handoff (`platform-ha.test.mjs` + Linux Lima guard rehearsal) | Passed (offline + single-host Linux guard) | DRBD/Pacemaker template checks, missing-mount / wrong-ID / lost-secret / stale-disk / `<2`-replica / fence-timeout refusals before SQLite creation, CAS race, exclusive ownership and standalone backup continuity verified; `zelavis-ha-preflight.sh` rehearsed on Debian 13 Linux (`mountpoint -q` + ephemeral `tmpfs`, 6/6 cases passed). |
+| Platform HA live power-loss & STONITH matrix | Blocked | Requires three physically independent disposable diskful Linux hosts with DRBD 9, Pacemaker/Corosync, dedicated volumes and independent out-of-band power fencing (`ZELAVIS_LAB_FILE`); Lima Debian cloud kernels lack `drbd`, Pacemaker, secondary disks, and hardware fencing. |
+| Writer failover seeded protocol, remote-to-remote Agents & Docker regression gate (`writer-hosts.test.mjs`, `pnpm run release:qualify:failover`) | Passed (single host / Docker regression gate) | Seeded renewal/expiry races, paused-writer fencing, `StoreError` refusal, independent audit ledger, and two-promotion remote Agent failover verified; isolated Docker drill (`release:qualify:failover`, `node:22-slim`, 3000 ms lease) passed `kill` (`3566 ms`), `partition` (`3197 ms`, 0 overlap), `project` (`3292 ms`, `LeaseStillHeld` refusal, epoch 3 takeover), and `unacknowledged-tail` (0 lost acked positions, 4 unacked replaced). Not independent-host proof. |
+| Writer failover live multi-host partition & combined Platform outage | Blocked | Requires disposable multi-host Linux lab with pinned Agent identities and a verified Part 1 HA Platform (`ZELAVIS_LAB_FILE`). |
+| Public HTTPS ingress templates, quorum fencing, timeline grading & local Lima rehearsals (`public-ingress.test.mjs`, `qualify-http-failover.mjs`) | Passed (offline + single-Mac Lima rehearsal) | Delayed old-owner reply fencing across two observers, private `204`/`503` readiness probe timeout/voter-loss handling, non-retrying TCP POST check, minority refusal, and percentile/timeout grading verified; three-guest Lima `module quorum` (`0.994 s` / `4.504 s`) and `docker quorum` (`1.028 s` / `5.319 s`) rehearsals passed with clean teardown and restored `Stopped` state. Not independent-host proof. |
+| Public HTTPS external observers, sustained load (30 min, 20 trials/case) & independent hosts | Blocked | Requires authorized public HTTPS hostname, trusted TLS chain, redundant external load balancers, three physically independent Linux hosts, and external observers (`ZELAVIS_LAB_FILE`). |
+| Firecracker KVM preflight, profile checks & simulated lifecycle (`kvm-guest.test.mjs`) | Passed (offline) | Mocked `/dev/kvm` descriptor lifetimes and error mapping, release/digest/control/UID/exclusive-disk refusals, zero fallback on locked `microvm`, simulated vsock durability and interruption cleanup verified; Apple M1 local probe exited `1` with `EOPNOTSUPP`. |
+| Firecracker live guest on Windows WSL 2 (`wsl2`) | Blocked (deferred) | Requires the Windows host with WSL 2 nested KVM, `systemd`, cgroup v2, root host-operation Agent, and matching guest profile (`ZELAVIS_LAB_FILE`); no Windows host reconfiguration authorized. |
+| Firecracker live guest on native Linux KVM (`native-linux`) | Blocked | Requires a disposable native Linux `x86_64` KVM host with root host-operation Agent and matching guest profile (`ZELAVIS_LAB_FILE`); recorded separately from WSL 2 and HA evidence. |
+
 ## Firecracker guest profiles
 
 The default system installation can run new bundled Zelavis Apps in Firecracker

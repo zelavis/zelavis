@@ -621,7 +621,10 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
               : []))));
           const localNode = {
             id: remote.localNodeId, status: "ready" as const,
-            roles: ["gateway", "control", "worker"] as const,
+            roles: (projectLeases !== undefined
+              && projectLeases.node !== remote.localNodeId
+              && projectLeases.standby !== remote.localNodeId
+              ? ["gateway", "control"] : ["gateway", "control", "worker"]) as readonly ("gateway" | "control" | "worker")[],
             runtimeEngine: "node", runtimeDriver: "local-project",
           };
           nextSubsystems.fabric = {

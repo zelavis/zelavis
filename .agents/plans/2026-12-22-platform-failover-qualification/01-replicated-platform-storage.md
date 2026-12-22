@@ -4,7 +4,7 @@ Job: Keep one writable Platform when a Linux host fails.
 
 Date: 2026-12-22
 
-Status: planned
+Status: partly done
 
 Verified-at: afbdb0598b
 
@@ -16,11 +16,11 @@ To continue: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qu
 
 ## Progress
 
-- [ ] 1. Establish the baseline
-- [ ] 2. Build and test the qualification path
+- [x] 1. Establish the baseline (2026-12-22) — `pnpm run build` + `node --test packages/zelavis/test/adapters-system-store-permissions.test.mjs packages/zelavis/test/system-store-inspection.test.mjs` passed (6/6).
+- [x] 2. Build and test the qualification path (2026-12-22) — `distribution/test/failover-lab.test.mjs` (3/3), `distribution/test/platform-ha.test.mjs` (5/5), Step 1 suite (6/6), and `--check` without inventory (exit 2) all passed.
 - [!] 3. Run the live fault matrix — Three disposable Linux nodes with supported block replication, dedicated test volumes, a working independent fence per host and permission for power-loss tests. Lima can rehearse only the cases its kernel and devices support.
-- [ ] 4. Document the measured support boundary
-- [ ] 5. Self-audit
+- [x] 4. Document the measured support boundary (2026-12-22) — Updated `distribution/README.md`, `website/pages/architecture/fabric/index.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md`; `pnpm run docs:check` passed.
+- [x] 5. Self-audit (2026-12-22) — Audited diffs and untracked files; `pnpm run verify`, `pnpm run distribution:test`, `pnpm run docs:check`, and `git diff --check` all exited 0. Step 3 remains `[!]` pending independent 3-node DRBD/STONITH lab.
 
 ## 0. Summary and finish line
 
@@ -149,3 +149,59 @@ Self-audit all changes with `git diff`, `git diff --cached` and `git status --sh
 Append `### Session <n>: <date>` below without rewriting prior reports. Include final status, each step and result, commands with outcomes, evidence locations, cleanup, deviations and reasons, decisions taken for the user, blockers and added item numbers. Report actual limits to the user and supply the next continuation line.
 
 ## Execution report
+
+### Session 1: 2026-12-22
+
+- **Final status:** `partly done` (all offline software, template, guard, test, documentation, and self-audit work passed; live physical-host step 3 remains blocked on external lab prerequisites).
+- **Revision:** `cb2c1ed32b` on branch `dev` (checked against `Verified-at: afbdb0598b`; unrelated pre-existing working tree edits preserved untouched).
+- **Steps & results:**
+  - Step 1 (`[x]`): `pnpm run build` + `node --test packages/zelavis/test/adapters-system-store-permissions.test.mjs packages/zelavis/test/system-store-inspection.test.mjs` exited 0 (6/6 passed).
+  - Step 2 (`[x]`): Created shared lab helper `distribution/scripts/failover/lab.mjs` + `distribution/test/failover-lab.test.mjs` (3/3 passed), operator templates/runbook in `distribution/ha/platform/` (`drbd-platform.res`, `pacemaker-platform.crm`, `zelavis-platform-ha-guard.conf`, `zelavis-ha-preflight.sh`, `README.md`), runner `distribution/scripts/qualify-platform-ha.mjs`, and suite `distribution/test/platform-ha.test.mjs` (5/5 passed). `ZELAVIS_LAB_FILE= node distribution/scripts/qualify-platform-ha.mjs --check` exited 2 with redacted JSON and zero mutation.
+  - Step 3 (`[!]`): Blocked — `ZELAVIS_LAB_FILE` unset; no three disposable diskful Linux nodes with DRBD 9, Pacemaker/Corosync, dedicated test volumes, and working independent out-of-band power fencing were available.
+  - Step 4 (`[x]`): Updated `distribution/README.md`, `website/pages/architecture/fabric/index.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md` with recovery order, writable-path ownership, rollback/DR rules, and dated support table; `pnpm run docs:check` exited 0.
+  - Step 5 (`[x]`): Audited all diffs and new files (zero secrets, zero TODOs, zero debug traces, `.claude/` untouched); `pnpm run verify`, `pnpm run distribution:test` (64 pass, 0 fail, 7 skipped), `pnpm run docs:check`, and `git diff --check` all exited 0.
+- **Evidence locations:** `distribution/scripts/failover/lab.mjs`, `distribution/scripts/qualify-platform-ha.mjs`, `distribution/ha/platform/*`, `distribution/test/failover-lab.test.mjs`, `distribution/test/platform-ha.test.mjs`, `distribution/README.md`, `website/pages/architecture/fabric/index.md`.
+- **Cleanup:** Clean; temporary test directories removed automatically; 33 GiB disk free (`>= 15 GiB`).
+- **Deviations:** None; kept Platform HA strictly opt-in/experimental and left single-node installer and startup unchanged.
+- **Decisions taken:** Placed the fail-closed HA startup preflight in `distribution/ha/platform/zelavis-ha-preflight.sh` + systemd drop-in `zelavis-platform-ha-guard.conf` and mirrored its exact checks in `verifyPlatformHaStartupGuard` so SQLite is never opened on an unmounted, empty, or mismatched volume.
+- **Blockers:** Step 3 requires an operator-supplied `ZELAVIS_LAB_FILE` pointing to three disposable diskful Linux hosts with DRBD 9, Pacemaker/Corosync, dedicated volumes, and verified independent STONITH fencing.
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.` (once `ZELAVIS_LAB_FILE` for the 3-node DRBD/STONITH lab is ready).
+
+### Session 2: 2026-12-22
+
+- **Final status:** `partly done` (checked local Debian 13 Lima guest compatibility and rehearsed the Linux `zelavis-ha-preflight.sh` startup guard on `zelavis-linux`; Step 3 live DRBD 9 + Pacemaker/STONITH matrix remains `[!]` blocked on independent hardware).
+- **Revision:** `cb2c1ed32b` on branch `dev`.
+- **Steps & results:**
+  - Step 3 (`[!]`): Verified all three disposable Lima guests (`zelavis-linux`, `zelavis-worker`, `zelavis-witness`) run Debian 13 (`trixie`) `aarch64` cloud kernels (`6.12.121+deb13-cloud-arm64` / `6.12.118+deb13-cloud-arm64`) with no `drbd` kernel module (`modinfo drbd` empty), no `pacemaker`/`corosync`/`drbdadm` packages, only a single 9 GiB root disk (`vda`) + 192 KiB cidata (`vdb`), and no independent out-of-band power fencing. Live DRBD 9 + Pacemaker/STONITH block-replication and power-loss trials therefore remain `[!]` blocked.
+  - Lima-compatible Linux guard rehearsal (not a substitute for Step 3): Executed `distribution/ha/platform/zelavis-ha-preflight.sh` directly on `zelavis-linux` against an ephemeral `/tmp` `tmpfs` mount (`mountpoint -q`, unmounted and removed on `EXIT` trap; zero persistent guest modifications): `sh -n` syntax check passed and all 6 cases passed (refused unmounted directory, empty mounted volume, wrong installation ID, missing `system/zelavis.sqlite`, and missing master secret; accepted complete valid mounted volume).
+- **Evidence locations:** `distribution/ha/platform/zelavis-ha-preflight.sh`, `distribution/README.md`, `website/pages/architecture/fabric/index.md`.
+- **Cleanup:** Ephemeral tmpfs mount unmounted and temp dir removed inside `zelavis-linux`; all three Lima guests cleanly stopped and verified `Stopped` via `limactl list`; `33 GiB` disk free (`>= 15 GiB`).
+- **Deviations:** None; did not modify Lima kernels, disks, or install cluster packages into unrelated/disposable VMs.
+- **Decisions taken:** Kept Step 3 explicitly `[!]` blocked and recorded the Linux `zelavis-ha-preflight.sh` check separately as a single-host Lima guard rehearsal.
+- **Blockers:** Step 3 requires an operator-supplied `ZELAVIS_LAB_FILE` pointing to three physically independent disposable diskful Linux hosts with DRBD 9, Pacemaker/Corosync, dedicated test volumes, and verified independent STONITH power fencing.
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.` (once `ZELAVIS_LAB_FILE` for the 3-node DRBD/STONITH lab is ready).
+
+### Session 3: 2026-12-22
+
+- **Final status:** `partly done` (repaired a real preflight gap discovered during continuation audit and verified all Section 7 suites; Step 3 live 3-node DRBD 9 + Pacemaker/STONITH matrix remains `[!]` blocked on `ZELAVIS_LAB_FILE`).
+- **Revision:** `cb2c1ed32b` on branch `dev`.
+- **Steps & results:**
+  - Step 2 & Step 5 defect fix (`[x]`): Continuation audit found that `distribution/ha/platform/zelavis-ha-preflight.sh` required `ZELAVIS_HA_MASTER_FINGERPRINT` to be non-empty but never verified the master key file's SHA-256 fingerprint (`zelavis.master-secret.fingerprint.v1\0<secret>`), symlink status, or owner-only permissions (`0600`/`0400`). Updated `distribution/ha/platform/zelavis-ha-preflight.sh` to enforce regular non-symlink paths, owner-only permissions, minimum trimmed secret length, and exact SHA-256 fingerprint matching (`sha256sum` / `shasum -a 256` with fail-closed refusal if unavailable); tightened `validatePlatformHaTemplates` and `preflightPlatformHaLab` (`enabled-runtime` auto-start refusal) in `distribution/scripts/qualify-platform-ha.mjs`; added deterministic `sh -n` + 8-case execution test in `distribution/test/platform-ha.test.mjs` (6/6 passed).
+  - Step 3 (`[!]`): Remains blocked — `ZELAVIS_LAB_FILE` unset; no three physically independent disposable diskful Linux nodes with DRBD 9, Pacemaker/Corosync, dedicated volumes, and verified independent STONITH power fencing are available.
+- **Verification commands & outcomes (all exit 0):**
+  - `node --test distribution/test/platform-ha.test.mjs` (6/6 passed)
+  - Touched core suites (`adapters-system-store-permissions`, `system-store-inspection`, etc.: 48/48 passed)
+  - `pnpm run verify` (exit 0; `repo-rules` 22/22, `packages/zelavis` 3595 pass / 0 fail)
+  - `pnpm run distribution:test` (77 pass, 0 fail, 0 skipped)
+  - `pnpm run docs:check` (passed)
+  - `git diff --check` (clean)
+  - `ZELAVIS_LAB_FILE= node distribution/scripts/qualify-platform-ha.mjs --check` (exited 2 with redacted JSON and `cleanup: "untouched"`)
+- **Evidence locations:** `distribution/ha/platform/zelavis-ha-preflight.sh`, `distribution/scripts/qualify-platform-ha.mjs`, `distribution/test/platform-ha.test.mjs`.
+- **Cleanup:** Clean; temporary test directories removed automatically; Lima guests untouched in `Stopped` state; `33 GiB` disk free (`>= 15 GiB`).
+- **Deviations:** None.
+- **Decisions taken:** Used POSIX `ls -ld` mode matching (`-r--------` / `-rw-------`) and `printf 'zelavis.master-secret.fingerprint.v1\000%s'` with `sha256sum`/`shasum -a 256` fallback so `zelavis-ha-preflight.sh` stays portable across Debian Linux and macOS without non-standard dependencies.
+- **Blockers:** Step 3 requires an operator-supplied `ZELAVIS_LAB_FILE` pointing to three physically independent disposable diskful Linux hosts with DRBD 9, Pacemaker/Corosync, dedicated test volumes, and verified independent STONITH power fencing.
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/01-replicated-platform-storage.md. Start with its section 8.` (once `ZELAVIS_LAB_FILE` for the 3-node DRBD/STONITH lab is ready).

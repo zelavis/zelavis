@@ -2287,6 +2287,16 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
             const projectId = replica.identity.workloadId;
             if (pending.has(projectId) && (blocked.has(projectId) || replica.replicaIndex !== 0)) continue;
             let nodeId = replica.runtimeNodeId;
+            if (guard && options.authoritativePlacement && options.dispatch?.()?.dispatchStartFenced) {
+                const leased = yield* Effect.orElseSucceed(
+                    Effect.mapError(guard.leases.read(projectId), (cause) => new IntegrationFailure(cause)),
+                    () => undefined,
+                );
+                if (leased &&
+                    (leased.lease.owner === guard.nodeId || leased.lease.owner === guard.standbyNodeId)) {
+                    nodeId = leased.lease.owner;
+                }
+            }
             if (planOptions.mustBeLocal === projectId && localNodeId && nodeId !== localNodeId) {
                 elsewhere.set(projectId, nodeId);
                 continue;

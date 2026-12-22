@@ -4,7 +4,7 @@ Job: Give one public hostname a redundant path to the replicated HTTP pool.
 
 Date: 2026-12-22
 
-Status: planned
+Status: partly done
 
 Verified-at: afbdb0598b
 
@@ -16,11 +16,11 @@ To continue: `Continue the plan in .agents/plans/2026-12-22-platform-failover-qu
 
 ## Progress
 
-- [ ] 1. Establish the baseline
-- [ ] 2. Build and test the qualification path
+- [x] 1. Establish the baseline (2026-12-22) — `node --test packages/zelavis/test/http-pool-witness.test.mjs packages/zelavis/test/http-replica-grants.test.mjs` passed (7/7).
+- [x] 2. Build and test the qualification path (2026-12-22) — `distribution/test/public-ingress.test.mjs` (5/5), Step 1 suite (7/7), and `--check` without inventory (exit 2) all passed.
 - [!] 3. Run the live fault matrix — An authorized public test hostname, trusted certificates, redundant external routing with controllable failure, three physically independent Linux servers and external observers. The Lima and offline portions can run without those resources.
-- [ ] 4. Document the measured support boundary
-- [ ] 5. Self-audit
+- [x] 4. Document the measured support boundary (2026-12-22) — Updated `website/pages/architecture/fabric/index.md`, `distribution/README.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md`; `pnpm run docs:check` passed.
+- [x] 5. Self-audit (2026-12-22) — Audited diffs and untracked files; authorized local Lima three-guest rehearsals (`module quorum` and `docker quorum`) passed with clean teardown and restored `Stopped` state (Session 2), and `pnpm run verify`, `pnpm run distribution:test`, `pnpm run docs:check`, and `git diff --check` all exited 0. Step 3 external public HTTPS & independent-host fault matrix remains `[!]` blocked on `ZELAVIS_LAB_FILE`.
 
 ## 0. Summary and finish line
 
@@ -150,3 +150,70 @@ Self-audit all changes with `git diff`, `git diff --cached` and `git status --sh
 Append `### Session <n>: <date>` below without rewriting prior reports. Include final status, each step and result, commands with outcomes, evidence locations, cleanup, deviations and reasons, decisions taken for the user, blockers and added item numbers. Report actual limits to the user and supply the next continuation line.
 
 ## Execution report
+
+### Session 1: 2026-12-22
+
+- **Final status:** `partly done` (baseline, ingress templates, reference service, private readiness port & lease parameterization, runner, deterministic tests, docs, and self-audit passed; live Lima forced-power-off rehearsal and external public HTTPS fault matrix remain blocked).
+- **Revision:** `cb2c1ed32b` on branch `dev`.
+- **Steps & results:**
+  - Step 1 (`[x]`): `node --test packages/zelavis/test/http-pool-witness.test.mjs packages/zelavis/test/http-replica-grants.test.mjs` exited 0 (7/7 passed).
+  - Step 2 (`[x]`): Created `distribution/ha/ingress/` (`haproxy-public.cfg`, `ingress-service-example.mjs`, `README.md`), added optional private `readinessPort` support to `packages/zelavis/test/_http-failover-guest.mjs` and optional `leaseMs`/`readinessPort` parameterization to `distribution/scripts/http-quorum-drill.mjs` while keeping the original three-guest drill reproducible, and created `distribution/scripts/qualify-public-ingress.mjs` + `distribution/test/public-ingress.test.mjs` (5/5 passed). `ZELAVIS_LAB_FILE= node distribution/scripts/qualify-public-ingress.mjs --check` exited 2 with redacted JSON and zero mutation.
+  - Step 3 (`[!]`): Blocked — `ZELAVIS_LAB_FILE` unset; no authorized public test hostname, trusted TLS chain, redundant external load balancers, three physically independent Linux hosts, or external observers available. Local Lima guests (`zelavis-linux`, `zelavis-worker`, `zelavis-witness`) were Stopped and untouched (no explicit confirmation to force power off guests, and Docker daemon is not running).
+  - Step 4 (`[x]`): Updated `website/pages/architecture/fabric/index.md`, `distribution/README.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md` preserving the historical single-Mac Lima numbers without simulating missing timings; `pnpm run docs:check` exited 0.
+  - Step 5 (`[x]`): Full `pnpm run verify`, `pnpm run distribution:test` (64 pass, 0 fail, 7 skipped), `pnpm run docs:check`, and `git diff --check` all exited 0.
+- **Evidence locations:** `distribution/ha/ingress/*`, `distribution/scripts/qualify-public-ingress.mjs`, `distribution/scripts/http-quorum-drill.mjs`, `packages/zelavis/test/_http-failover-guest.mjs`, `distribution/test/public-ingress.test.mjs`, `website/pages/architecture/fabric/index.md`, `distribution/README.md`.
+- **Cleanup:** Clean; temporary TLS cert directories removed automatically; Lima guests left untouched in Stopped state; 33 GiB disk free.
+- **Deviations:** None; retained the 3000 ms default lease and kept 2000 ms strictly opt-in for separately enrolled low-latency clusters.
+- **Decisions taken:** Separated the private readiness listener (`readinessPort`) from the public HTTPS listener in both `ingress-service-example.mjs` and `_http-failover-guest.mjs` (opt-in) while enforcing `retries 0` in `haproxy-public.cfg` and `validatePublicIngressTemplates`.
+- **Blockers:** Step 3 requires an operator-provided `ZELAVIS_LAB_FILE` with an authorized public HTTPS origin, external observers outside the serving set, redundant frontends, and three physically independent Linux hosts (and explicit owner confirmation before running forced-power-off Lima rehearsals).
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.` (once the public HTTPS lab or Lima power-off permission is supplied).
+
+### Session 2: 2026-12-22
+
+- **Final status:** `partly done` (local three-guest Lima rehearsals for both `module quorum` and `docker quorum` passed sequentially while the Mac was idle, with clean teardown and guests restored to `Stopped`; Step 3 live public HTTPS external-observer sustained-load matrix on independent hosts remains `[!]` blocked on `ZELAVIS_LAB_FILE`).
+- **Revision & environment:** `cb2c1ed32b` on branch `dev`. Single Apple Silicon Mac hosting three disposable Debian 13 (`trixie`) `aarch64` Lima guests (`zelavis-linux` `192.168.104.3`, `zelavis-worker` `192.168.104.4`, `zelavis-witness` `192.168.104.1`, distinct `/etc/machine-id`s, installed release `2.0.0-alpha.47`, Docker `29.10.2`, private loopback HAProxy, 2 s test lease, one observation per cell). Explicitly shared hardware — not independent-host proof.
+- **Steps & results:**
+  - Disposable verification: Started all three Lima guests and inspected home directories, `/opt/zelavis/releases`, `/var/lib`, active `zelavis*` units (none), machine IDs, and IPs to confirm disposable test contents before any forced power-off.
+  - Lima rehearsal 1 (`node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness module quorum`): Exited `0` in `1m23s`.
+    - `PASS unhealthy ingress skipped with its HTTPS listener still open`
+    - Preferred ingress + voter loss (`witness -> primary`): **`994 ms`** (`0.994 s`, `200 primary`)
+    - Coordinator + ingress + voter loss (`primary -> secondary`): **`4504 ms`** (`4.504 s`, `200 secondary`)
+    - `PASS rejoined ingress serves successor at epoch 2`, `PASS retired the former remote slot without losing the two local slots`, `PASS minority refuses traffic`, `PASS traffic resumed after quorum recovery { node: 'secondary', epoch: 2, state: 'active' }`, `PASS both peers released their runtimes before Agent shutdown`.
+  - Lima rehearsal 2 (`node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness docker quorum`): Exited `0` in `1m41s`.
+    - `PASS unhealthy ingress skipped with its HTTPS listener still open`
+    - Preferred ingress + voter loss (`witness -> primary`): **`1028 ms`** (`1.028 s`, `200 primary`)
+    - Coordinator + ingress + voter loss (`primary -> secondary`): **`5319 ms`** (`5.319 s`, `200 secondary`)
+    - `PASS rejoined ingress serves successor at epoch 2`, `PASS retired the former remote slot without losing the two local slots`, `PASS minority refuses traffic`, `PASS traffic resumed after quorum recovery { node: 'secondary', epoch: 2, state: 'active' }`, `PASS both peers released their runtimes before Agent shutdown`.
+  - Step 3 external matrix (`[!]`): Remains blocked — `ZELAVIS_LAB_FILE` unset; no authorized public HTTPS hostname, trusted TLS chain, redundant external load balancers, three physically independent Linux hosts, or external observers available for 30-min sustained load and 20 trials/case.
+  - Step 4 & Step 5 (`[x]`): Preserved historical baseline numbers and added the 2026-12-22 Lima rehearsal measurements to `distribution/README.md` and `website/pages/architecture/fabric/index.md`; reran Section 7 verification.
+- **Evidence locations:** `distribution/scripts/qualify-http-failover.mjs`, `distribution/scripts/http-quorum-drill.mjs`, `distribution/README.md`, `website/pages/architecture/fabric/index.md`.
+- **Cleanup:** Verified zero leftover `/var/lib/outage-*` dirs, `zelavis-outage*` systemd units, `/opt/zelavis/http/*.mjs` modules, or `outage` Docker containers/images across all three guests; cleanly stopped all three Lima guests (`limactl list` confirmed all three `Stopped`); host disk `33 GiB` free (`>= 15 GiB`) and `docker system df` unchanged.
+- **Deviations:** None; kept builds strictly separate from timed fault trials and retained the 3000 ms default lease recommendation.
+- **Decisions taken:** None.
+- **Blockers:** Step 3 live public HTTPS external-observer fault matrix, 30-min sustained load, and 20 trials/case require an operator-supplied `ZELAVIS_LAB_FILE` with an authorized public HTTPS origin, trusted certificates, redundant external balancers, three physically independent Linux hosts, and external observers outside the serving set.
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.` (once the public HTTPS external-observer lab `ZELAVIS_LAB_FILE` is ready).
+
+### Session 3: 2026-12-22
+
+- **Final status:** `partly done` (repaired broken unexported package imports in `distribution/ha/ingress/ingress-service-example.mjs` discovered during continuation audit and verified all Section 7 suites; Step 3 live external public HTTPS & independent-host fault matrix remains `[!]` blocked on `ZELAVIS_LAB_FILE`).
+- **Revision:** `cb2c1ed32b` on branch `dev`.
+- **Steps & results:**
+  - Step 2 & Step 5 defect fix (`[x]`): Continuation audit reproduced `ERR_PACKAGE_PATH_NOT_EXPORTED` when importing `distribution/ha/ingress/ingress-service-example.mjs` (it imported unexported `zelavis/adapters/network/node-http-shared` and unexported `createInMemoryDomainBindingStore` from `zelavis`). Replaced both with Node built-in stream/Web Fetch conversion helpers and a read-only `DomainBindingStore` implementation so the operator reference service imports only the public `zelavis/adapters/node` subpath (`createReplicatedHttpPoolWitness`); added a template guard in `distribution/scripts/qualify-public-ingress.mjs` rejecting internal `zelavis/adapters/network/` imports and added a dynamic-import regression assertion in `distribution/test/public-ingress.test.mjs` (5/5 passed).
+  - Step 3 (`[!]`): Remains blocked — `ZELAVIS_LAB_FILE` unset; no authorized public HTTPS hostname, trusted TLS chain, redundant external load balancers, three physically independent Linux hosts, or external observers are available.
+- **Verification commands & outcomes (all exit 0):**
+  - `node --test distribution/test/public-ingress.test.mjs` (5/5 passed)
+  - Touched core suites (`http-pool-witness`, `http-replica-grants`, etc.: 48/48 passed)
+  - `pnpm run verify` (exit 0)
+  - `pnpm run distribution:test` (77 pass, 0 fail, 0 skipped)
+  - `pnpm run docs:check` (passed)
+  - `git diff --check` (clean)
+  - `ZELAVIS_LAB_FILE= node distribution/scripts/qualify-public-ingress.mjs --check` (exited 2 with redacted JSON and `cleanup: "untouched"`)
+- **Evidence locations:** `distribution/ha/ingress/ingress-service-example.mjs`, `distribution/scripts/qualify-public-ingress.mjs`, `distribution/test/public-ingress.test.mjs`.
+- **Cleanup:** Clean; temporary TLS directories removed automatically; Lima guests untouched in `Stopped` state; `33 GiB` disk free (`>= 15 GiB`).
+- **Deviations:** None.
+- **Decisions taken:** Kept `packages/zelavis/package.json` public export surface unchanged and made `ingress-service-example.mjs` self-contained over Node built-ins + `zelavis/adapters/node`.
+- **Blockers:** Step 3 requires an operator-supplied `ZELAVIS_LAB_FILE` with an authorized public HTTPS origin, trusted certificates, redundant external balancers, three physically independent Linux hosts, and external observers outside the serving set.
+- **Added items:** None.
+- **Next continuation line:** `Continue the plan in .agents/plans/2026-12-22-platform-failover-qualification/03-public-ingress.md. Start with its section 8.` (once the public HTTPS external-observer lab `ZELAVIS_LAB_FILE` is ready).

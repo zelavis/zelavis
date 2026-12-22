@@ -63,8 +63,13 @@ Test the packaged upgrade against published inputs before release.
    three-voter etcd cluster. Persist epochs independently of the short
    replicated HTTP lease (3 seconds by default). Compare the deployment and live marker together.
    Require a majority before forwarding and again before returning the buffered
-   response. Qualify loss of a voter, ingress and coordinator on the three
-   disposable guests. This route fence never authorizes writer promotion. Keep all data writers single.
+   response. Keep private readiness probes (`204`/`503`) separate from public
+   listeners and never set load-balancer retries on non-idempotent traffic.
+   Qualify loss of a voter, ingress and coordinator on the three
+   disposable guests, and qualify external public HTTPS routing, Platform HA
+   storage/STONITH, and multi-host writer failover via the shared-contract
+   runners under `distribution/scripts/qualify-*.mjs`. This route fence never
+   authorizes writer promotion. Keep all data writers single.
    Check the effective empty systemd root and run the Linux qualification harness
    after changing hardened operations. Fabric alone owns scheduling.
    Keep isolation free of `node:` imports. **Adapters** (`src/adapters`): every host filesystem, process, socket, native,
@@ -110,7 +115,10 @@ Each of these cost a real bug or a long detour.
   the Project manager's explicit stored-record repair may fill one in.
 - **An isolation default is creation policy.** Existing Projects dispatch by the persisted mode.
   The local Firecracker driver uses a root-owned guest profile, Agent custody and private vsock;
-  qualify changes to the host and guest boundary with Linux KVM before release.
+  qualify changes to the host and guest boundary with Linux KVM before release using
+  `distribution/scripts/kvm-preflight.py` (optional lab probe only, never a runtime dependency)
+  and `distribution/scripts/qualify-kvm-guest.mjs`, recording WSL 2 and native Linux evidence
+  under distinct labels separate from HA results.
 - **Hardened Linux runs under the root host-operation Agent.** Keep the engine
   immutable, the systemd management socket private, and the Project's data
   separate from other Projects. Qualify namespace, seccomp and cgroup settings

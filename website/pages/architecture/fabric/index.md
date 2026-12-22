@@ -267,10 +267,107 @@ A leader election can extend the wait. Existing connections can break.
 This mode covers stateless site requests only. Platform data, database
 writers and singleton jobs retain their existing placement and lease rules.
 
+#### Failover recovery order, exclusions, and qualification boundary
+
+Three separate availability layers exist and are qualified independently:
+
+1. **Optional Platform HA profile (experimental, operator-managed Linux):**
+   Three diskful Linux nodes run DRBD 9 (`protocol C`, single primary,
+   `quorum majority`, `on-no-quorum io-error`, `quorum-minimum-redundancy 2`,
+   flushes and barriers enabled, `fencing resource-and-stonith`) under
+   Pacemaker/Corosync with mandatory independent STONITH power fencing,
+   `no-quorum-policy=stop`, disabled automatic failback, and disabled local
+   `zelavis.service` auto-start (`distribution/ha/platform/`). Recovery runs in
+   strict order: verify quorum and exclusive demotion or power fence -> promote
+   an UpToDate DRBD replica -> mount filesystem -> run `zelavis-ha-preflight.sh`
+   (mount check, installation ID, existing System Store, master secret custody)
+   -> start Platform writers -> publish stable private service address; stop
+   runs in exact reverse. Node-local Agent identities, replay state, sockets,
+   and Project disks stay off the replicated volume. Offline backup restore
+   requires draining and fencing surviving authority consumers and reconciling
+   fencing high-water marks before reconnects.
+2. **Lease-guarded App writer failover:**
+   Protected App Projects configured with `ZELAVIS_PROJECT_LEASES_*` run a
+   designated standby that follows the writer log and promotes via a single
+   System Store CAS after release or lease expiry only when its log head reaches
+   `acknowledgedHead` (`lostPositions === 0`; `allowDataLoss` omitted). Fabric
+   reconciles committed placement to the winning writer epoch and rejects stale
+   dispatch and old Gateway grants. When the Platform runs on a third control
+   host (`localNodeId` outside `{node, standby}`), Fabric keeps that host in
+   `["gateway", "control"]` roles and preserves placement on the active lease
+   owner across Platform restarts after the prior placement lease expires.
+   Ordinary remote shard replicas remain non-promotable.
+3. **Redundant public HTTPS ingress for replicated HTTP pools:**
+   Three independent Linux hosts each run one mTLS etcd voter and one HTTPS
+   ingress (`distribution/ha/ingress/ingress-service-example.mjs`), fronted by
+   redundant TCP-passthrough load balancers (`retries 0`, verified HTTPS
+   readiness probes on a separate private port returning `204` only on an active
+   quorum owner and `503` on uncertainty). Retain the **3000 ms** default lease;
+   `2000 ms` is only for separately enrolled, qualified low-latency deployments.
+   Proposed engineering targets at 3000 ms under sustained load (30 min at 60%
+   capacity with 85% bursts, 10 Hz capped probes, >=20 independent trials per
+   single-failure case) are p95 <= 2 s for ingress/frontend loss and p95 <= 6 s
+   for coordinator loss, counting timeouts as misses and failing immediately on
+   any stale success or unplanned promotion.
+
+**Exclusions:** No shared writable SQLite, no automatic promotion of remote
+shard replicas, no embedded cluster manager inside the single-node installer,
+no WebSocket migration, no singleton failover, and no transparent replay of
+non-idempotent requests.
+
+**Support boundary and measured evidence (2026-12-22):**
+
+- **Single-Mac three-guest Lima rehearsals** (shared Apple Silicon hardware,
+  private loopback HAProxy, 2 s test lease, one observation per cell — local
+  rehearsals only, not independent-host proof):
+  - Historical baseline: preferred ingress + voter loss `1.026 s` (Hardened
+    Linux module) / `1.013 s` (Docker); coordinator + ingress + voter loss
+    `4.508 s` (module) / `5.264 s` (Docker).
+  - 2026-12-22 `dev` rehearsal (`qualify-http-failover.mjs` `module quorum` /
+    `docker quorum`, release `2.0.0-alpha.47`, Docker `29.10.2`): preferred
+    ingress + voter loss `0.994 s` (module) / `1.028 s` (Docker); coordinator +
+    ingress + voter loss `4.504 s` (module) / `5.319 s` (Docker), with
+    unhealthy-ingress skip while HTTPS stays open, epoch-2 rejoin, expired
+    remote grant retirement, minority `503` refusal, quorum recovery, and clean
+    runtime teardown verified.
+- **Container writer-failover regression gate (`pnpm run release:qualify:failover`):**
+  Passed on 2026-12-22 (`node:22-slim`, 3000 ms lease, single-host Docker
+  Desktop): `kill` (promoted `3566 ms`, epoch 2, 26 acked, 0 lost), `partition`
+  (old writer refused `3217 ms`, promoted `3197 ms`, last commit `1456 ms`
+  before CAS, 0 overlap, returned writer converged in `134 ms`), `project`
+  (`MODE=database`, `TENANTS=100`, `LeaseStillHeld` early-start refusal, epoch 3
+  takeover holding all 13 B-acked writes), and `unacknowledged-tail` (0 lost
+  acked positions, 4 unacked writes replaced). Container regression evidence is
+  separate from independent-host proof.
+- **Verified offline and single-host suites (`distribution/test/` + Linux guard rehearsal):**
+  `failover-lab.test.mjs`, `platform-ha.test.mjs`, `writer-hosts.test.mjs`, and
+  `public-ingress.test.mjs` verify inventory validation, exclusive run
+  journaling, reverse-order teardown on interruption, HA template and preflight
+  startup guards, CAS races, exclusive ownership, standalone backup continuity,
+  seeded writer-lease races and paused-writer fencing, remote-to-remote Agent
+  two-promotion failover across an independent Platform restart, delayed
+  old-owner reply fencing across two observers, private `204`/`503` readiness
+  probes, non-retrying POST handling, minority refusal, and percentile/timeout
+  grading. `distribution/ha/platform/zelavis-ha-preflight.sh` also passed all 6
+  mount/ID/System-Store/master-secret guard cases on Debian 13 Linux
+  (`mountpoint -q` with an ephemeral `tmpfs` mount).
+- **Blocked pending independent hardware labs (`ZELAVIS_LAB_FILE`):**
+  Live three-node DRBD 9 + Pacemaker/STONITH power-loss matrix
+  (`qualify-platform-ha.mjs --run-disposable`), live multi-host Agent network
+  partitions and combined Platform outage (`qualify-writer-hosts.mjs --run-disposable`),
+  public HTTPS external-observer sustained-load trials across independent
+  failure domains (`qualify-public-ingress.mjs --run-disposable`), and combined
+  multi-role hardware outage. Reproducing live proof requires recording the
+  exact Git revision, topology, software versions, lease settings, workloads,
+  failure domains, and redacted per-trial JSON output lines.
+
 ## What is not operational
 
-- **A replicated System Store.** Shard grants still depend on the Platform. Lease-guarded Projects also require a separate
-  design for remote shards.
+- **Qualified multi-host Platform HA.** An opt-in DRBD 9 + Pacemaker profile and
+  qualification runner exist (`distribution/ha/platform/`), but live three-node
+  power-loss and STONITH proof remains experimental until qualified on
+  independent Linux hardware. Shard grants still depend on the Platform.
+  Lease-guarded Projects also require a separate design for remote shards.
 - **Project Cells.** A Project that manages nested Apps inside its own allocation
   is a design direction. The parent would place the whole cell as one group and
   keep provider and Node authority.

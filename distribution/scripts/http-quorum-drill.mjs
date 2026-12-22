@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 
-export function quorumDrill({ guests, addresses, id, unit, root, run, inside, issue, stop, reboot, launch, ready, poll, publicUrl }) {
+export function quorumDrill({ guests, addresses, id, unit, root, run, inside, issue, stop, reboot, launch, ready, poll, publicUrl, leaseMs = 2000, readinessPort }) {
+  assert.ok([2000, 3000, 5000, 10000].includes(leaseMs), "Expected leaseMs of 2000, 3000, 5000 or 10000");
   const { primary, secondary, witness } = guests;
   const hosts = Object.keys(guests);
   const members = hosts.map(name => name + "=https://" + addresses[name] + ":19380").join(",");
@@ -68,14 +69,14 @@ listen pool
   option httpchk
   http-check send meth GET uri /_qualification/ready ver HTTP/1.1 hdr Host pool.example.test
   http-check expect status 204
-${hosts.map(h => "  server " + h + " " + addresses[h] + ":19445 check check-ssl check-sni pool.example.test verify required verifyhost pool.example.test ca-file " + root + "/sites.pem inter 200ms fall 2 rise 2" + (h === first ? "" : " backup")).join("\n")}
+${hosts.map(h => "  server " + h + " " + addresses[h] + ":19445" + (readinessPort ? " port " + readinessPort : "") + " check check-ssl check-sni pool.example.test verify required verifyhost pool.example.test ca-file " + root + "/sites.pem inter 200ms fall 2 rise 2" + (h === first ? "" : " backup")).join("\n")}
 `);
       voter(name);
     }
     const clusterId = await cluster(primary);
     for (const [name, vm] of Object.entries(guests)) {
       assert.equal(await cluster(vm), clusterId);
-      inside(vm, "cat > config.json", JSON.stringify({ ...config, voter: name, ingress: pins, clusterId, leaseMs: 2000 }));
+      inside(vm, "cat > config.json", JSON.stringify({ ...config, voter: name, ingress: pins, clusterId, leaseMs, ...(readinessPort ? { readinessPort } : {}) }));
       inside(vm, "sync -f .");
     }
     inside(primary, "./node test/_http-failover-guest.mjs witness initialize");

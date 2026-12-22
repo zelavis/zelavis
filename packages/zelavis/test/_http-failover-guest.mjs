@@ -58,9 +58,23 @@ if (node === "witness") {
 }
 
 async function serveWitness(witness) {
-  const site = createServer({ cert: await fileText("site.pem"), key: await fileText("site.key") }, async (req, res) => {
+  const siteTls = { cert: await fileText("site.pem"), key: await fileText("site.key") };
+  const privateReadiness = config.ingress && Number.isSafeInteger(config.readinessPort) && config.readinessPort > 0;
+  const readiness = privateReadiness
+    ? createServer(siteTls, async (req, res) => {
+        try {
+          if (req.method !== "GET" || req.url !== "/_qualification/ready") {
+            res.writeHead(404, { "cache-control": "no-store" }).end();
+            return;
+          }
+          const owner = await witness.current().catch(() => undefined);
+          res.writeHead(owner?.state === "active" ? 204 : 503, { "cache-control": "no-store" }).end();
+        } catch { res.destroy(); }
+      })
+    : undefined;
+  const site = createServer(siteTls, async (req, res) => {
     try {
-      if (config.ingress && req.url === "/_qualification/ready") {
+      if (config.ingress && !privateReadiness && req.url === "/_qualification/ready") {
         const owner = await witness.current().catch(() => undefined);
         res.writeHead(owner?.state === "active" ? 204 : 503).end();
         return;
@@ -72,6 +86,7 @@ async function serveWitness(witness) {
     } catch { res.destroy(); }
   });
   await listen(witness.control, 19444);
+  if (readiness) await listen(readiness, config.readinessPort);
   await listen(site, 19445);
   if (config.ingress) await writeFile("ingress-ready", "ok");
   else await ready();
@@ -83,6 +98,7 @@ async function serveWitness(witness) {
   }, 250);
   await finished;
   clearInterval(timer);
+  readiness?.close();
   site.close();
   await witness.close();
 }

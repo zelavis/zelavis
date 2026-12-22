@@ -8005,13 +8005,26 @@ export function zelavis(
                 },
                 ...(projectRuntime?.fencePrevious
                   ? {
-                      fencePrevious: (previous: ProjectPlacementRecord) =>
-                        projectRuntime.fencePrevious!({
+                      fencePrevious: (previous: ProjectPlacementRecord) => {
+                        const localNode = options.projectDispatcher?.localNodeId ?? "local";
+                        if (
+                          previous.nodeId !== localNode &&
+                          options.projectLeases !== undefined &&
+                          (previous.nodeId === options.projectLeases.nodeId ||
+                            previous.nodeId === options.projectLeases.standbyNodeId)
+                        ) {
+                          // Remote lease-guarded Agents enforce local process fencing
+                          // before accepting the next placement epoch, and cross-node
+                          // writes are fenced by the writer-lease epoch.
+                          return true;
+                        }
+                        return projectRuntime.fencePrevious!({
                           projectId: previous.projectId,
                           nodeId: previous.nodeId,
                           ownerSession: previous.ownerSession,
                           epoch: previous.epoch,
-                        }),
+                        });
+                      },
                     }
                   : {}),
               });
