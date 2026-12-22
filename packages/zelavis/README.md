@@ -947,6 +947,46 @@ loopback servers and compares warm hits, cold misses and a 95% read workload
 across both engines with caching off, native, shared only and combined.
 `bench:api` disables the query cache for engine comparisons.
 
+For sustained document traffic, build first and run each engine separately on
+a disposable Linux volume with at least 12 GiB free. Each invocation creates a
+fresh database under the working directory and removes it when finished.
+The default document bodies total 1.75 GiB. To exceed available memory, use
+a 1.25 GiB VM with no swap or increase `ROWS_PER_TENANT` and the disk budget.
+
+```sh
+ENGINE=sqlite pnpm --filter zelavis bench:sustained
+ENGINE=rocksdb ROCKSDB_BUFFER_MIB=128 pnpm --filter zelavis bench:sustained
+PROFILE=paced ENGINE=rocksdb ROCKSDB_BUFFER_MIB=128 pnpm --filter zelavis bench:sustained
+PROFILE=paced ENGINE=sqlite pnpm --filter zelavis bench:sustained
+```
+
+The examples give RocksDB a shared 128 MiB write-buffer budget in the
+benchmark process. This does not cap total memory. Omit `ROCKSDB_BUFFER_MIB`
+to test the shipped defaults. On a 1.25 GiB guest without swap the Linux OOM
+killer terminated the default RocksDB run during loading. Only use a
+disposable VM for memory pressure tests.
+
+For a comparison at the shipped defaults with 3 GiB of document bodies,
+use a 2.5 GiB VM without swap and at least 14 GiB of free disk space.
+
+```sh
+ENGINE=rocksdb ROWS_PER_TENANT=12288 SECONDS_PER_PHASE=60 pnpm --filter zelavis bench:sustained
+ENGINE=sqlite ROWS_PER_TENANT=12288 SECONDS_PER_PHASE=60 pnpm --filter zelavis bench:sustained
+```
+
+Sixteen clients share four shards. Each Tenant defaults to 7,168 documents with
+16 KiB bodies. The capacity run disables query caching and measures 20% and
+50% updates under `crash`, then 20% under `power`. Ordered ten-document pages
+make up 5% of requests and the rest are point reads. The paced run uses local
+caching, `crash` durability, 20% updates and 300 scheduled requests per second.
+It directs 80% of point reads and updates to a hot 10% of each Tenant's data.
+Capacity latency measures time inside the API call. Paced latency starts at
+the scheduled arrival and includes queuing. Each phase has a ten-second warmup
+and 90 measured seconds by default. Override `SECONDS_PER_PHASE` to change the
+measurement length. The JSON lines include per-operation latency percentiles,
+ten-second throughput samples, Linux process I/O counters and disk usage
+after close. A reopen checks the last acknowledged update per Tenant.
+
 Run `pnpm --filter zelavis bench:cache:cluster` for two reader processes and two
 TLS Agent processes. The readers start from separate copies of a closed SQLite
 fixture at the same revision. The benchmark checks the serving tier for every

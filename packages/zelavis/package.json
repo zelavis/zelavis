@@ -196,6 +196,7 @@
     "bench:related": "node scripts/bench-related.mjs",
     "bench:scatter": "node scripts/bench-scatter.mjs",
     "bench:seal": "node scripts/bench-seal.mjs",
+    "bench:sustained": "node scripts/bench-sustained.mjs",
     "bench:timeseries": "node scripts/bench-timeseries.mjs"
   },
   "files": [
