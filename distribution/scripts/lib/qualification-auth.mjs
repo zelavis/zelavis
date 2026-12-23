@@ -80,15 +80,55 @@ export async function rotateQualificationOwner(baseUrl, cookie) {
   return next;
 }
 
-export async function refreshQualificationOwner(baseUrl) {
+export async function refreshQualificationOwner(baseUrl, { force = false } = {}) {
   const cookie = await readFile(qualificationSessionFile, "utf8");
-  const status = await call(baseUrl, "/session", undefined, cookie);
-  if (status.ok) {
+  if (!force) {
+    const status = await call(baseUrl, "/session", undefined, cookie);
+    if (status.ok) {
+      await status.body?.cancel();
+      return cookie;
+    }
     await status.body?.cancel();
-    return cookie;
   }
-  await status.body?.cancel();
+  const rotated = await call(baseUrl, "/session/refresh", {}, cookie).catch(() => undefined);
+  if (rotated?.ok) {
+    const body = await rotated.json().catch(() => undefined);
+    const next = cookies(rotated);
+    if (body?.kind === "rotated" && next) {
+      await writeFile(qualificationSessionFile, next, { mode: 0o600 });
+      return next;
+    }
+  } else {
+    await rotated?.body?.cancel();
+  }
   const next = await signInQualificationOwner(baseUrl);
   await writeFile(qualificationSessionFile, next, { mode: 0o600 });
   return next;
+}
+
+export function createQualificationFetch(baseUrl, initialCookie) {
+  let cookie = initialCookie;
+  let refreshing;
+  const refresh = () => {
+    refreshing ??= refreshQualificationOwner(baseUrl, { force: true })
+      .then((next) => { cookie = next; return next; })
+      .finally(() => { refreshing = undefined; });
+    return refreshing;
+  };
+  return async (input, init = {}) => {
+    const send = () => {
+      const headers = new Headers(init.headers);
+      headers.set("cookie", cookie);
+      headers.set("origin", baseUrl);
+      return fetch(input, { ...init, headers });
+    };
+    const response = await send();
+    const replayable = typeof ReadableStream === "undefined" || !(init.body instanceof ReadableStream);
+    if (response.status !== 401 || !replayable) return response;
+    const body = await response.clone().json().catch(() => undefined);
+    if (body?.code !== "access_token_expired") return response;
+    await response.body?.cancel();
+    await refresh();
+    return send();
+  };
 }

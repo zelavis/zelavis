@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
 import { Agent, get as httpGet } from "node:http";
 import { pathToFileURL } from "node:url";
-import { claimQualificationOwner } from "/workspace/distribution/scripts/lib/qualification-auth.mjs";
+import { claimQualificationOwner, createQualificationFetch } from "/workspace/distribution/scripts/lib/qualification-auth.mjs";
 import { installRecipeIfAvailable } from "/workspace/distribution/scripts/lib/install-recipe.mjs";
 if (process.env.ZELAVIS_PROVISIONING_DISPOSABLE !== "1") throw new Error("Run through wordpress-provisioning-container.sh on a disposable container.");
 await access("/.dockerenv");
@@ -30,7 +30,7 @@ if (phase === "claim") {
   assert.notEqual(process.getuid(), 0, "the qualification client and Project must be unprivileged");
   assert.equal(execFileSync("systemctl", ["show", "zelavis.service", "-p", "User", "--value"], { encoding: "utf8" }).trim(), "zelavis");
   const cookie = await readFile("/var/lib/zelavis/qualification-session", "utf8");
-  const client = createZelavisClient({ baseUrl, headers: { cookie, origin: baseUrl } });
+  const client = createZelavisClient({ baseUrl, headers: { cookie, origin: baseUrl }, fetch: createQualificationFetch(baseUrl, cookie) });
   if (phase === "seed-upgrade" || phase === "seed-live") {
     // Controlled historical-lock fixture on a stopped disposable installation.
     // No live System Store is edited, and this is not a released recipe version.

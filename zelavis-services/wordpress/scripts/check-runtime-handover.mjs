@@ -5,6 +5,7 @@ import { cp, mkdir, readFile, readdir, realpath, unlink, writeFile } from "node:
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
+import { createQualificationFetch } from "/workspace/distribution/scripts/lib/qualification-auth.mjs";
 if (process.env.ZELAVIS_PROVISIONING_DISPOSABLE !== "1" || process.getuid() !== 0) throw new Error("Disposable root qualification only.");
 await readFile("/.dockerenv");
 const previous = await realpath("/opt/zelavis/current");
@@ -29,7 +30,7 @@ await Effect.runPromise(sealNodeRuntimeArtifact(target));
 const { selectNodeInstallationRuntime } = await import(pathToFileURL(join(target, "platform/dist/adapters/runtime/_node-runtime-selection.js")));
 const { createZelavisClient } = await import(pathToFileURL(join(previous, "platform/dist/sdk/fetch.js")));
 const cookie = await readFile("/var/lib/zelavis/qualification-session", "utf8");
-const client = createZelavisClient({ baseUrl: "http://127.0.0.1:3000", headers: { cookie, origin: "http://127.0.0.1:3000" } });
+const client = createZelavisClient({ baseUrl: "http://127.0.0.1:3000", headers: { cookie, origin: "http://127.0.0.1:3000" }, fetch: createQualificationFetch("http://127.0.0.1:3000", cookie) });
 const wp = await client.projects.get("qualification-wordpress");
 assert.equal(wp.runtime.status, "running");
 const app = await client.projects.create({ id: "handover-app", name: "Handover App", start: false });

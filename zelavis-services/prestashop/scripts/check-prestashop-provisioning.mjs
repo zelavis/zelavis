@@ -10,6 +10,7 @@ import { randomBytes } from "node:crypto";
 import { access, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { Agent, get as httpGet } from "node:http";
 import { pathToFileURL } from "node:url";
+import { createQualificationFetch } from "/workspace/distribution/scripts/lib/qualification-auth.mjs";
 if (process.env.ZELAVIS_PROVISIONING_DISPOSABLE !== "1") throw new Error("Run through the provisioning container on a disposable container.");
 await access("/.dockerenv");
 const platform = process.env.ZELAVIS_QUALIFICATION_PLATFORM ?? "/opt/zelavis/current/platform";
@@ -19,7 +20,7 @@ const id = "qualification-prestashop";
 const directory = `/var/lib/zelavis/projects/${id}`;
 const { createZelavisClient } = await import(pathToFileURL(`${platform}/dist/sdk/fetch.js`).href);
 const cookie = await readFile("/var/lib/zelavis/qualification-session", "utf8");
-const client = createZelavisClient({ baseUrl, headers: { cookie, origin: baseUrl } });
+const client = createZelavisClient({ baseUrl, headers: { cookie, origin: baseUrl }, fetch: createQualificationFetch(baseUrl, cookie) });
 /** The site's preview address once the Platform serves it there (Caddy's own loopback port is no visitor's path). */
 const previewOf = async (project) => {
   for (let attempt = 0; attempt < 60; attempt += 1) {
