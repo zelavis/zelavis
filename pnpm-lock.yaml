@@ -301,7 +301,7 @@ importers:
         version: link:services/zelavis-ui
       alchemy:
         specifier: 2.0.0-beta.81
-        version: 2.0.0-beta.81(@effect/platform-node@4.0.0(effect@4.0.0)(redis@6.3.0))(@types/node@26.6.6)(@types/react@19.3.0)(effect@4.0.0)(hono@4.13.27)(typescript@7.0.2)(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(ws@8.22.0)
+        version: 2.0.0-beta.81(@effect/platform-node@4.0.0(effect@4.0.0)(redis@6.3.0))(@types/node@26.6.6)(@types/react@19.3.4)(effect@4.0.0)(hono@4.13.27)(typescript@7.0.2)(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(ws@8.22.0)
       h3-js:
         specifier: ^4.5.0
         version: 4.5.0
@@ -368,7 +368,7 @@ importers:
         version: 6.43.13
       '@glideapps/glide-data-grid':
         specifier: 6.0.3
-        version: 6.0.3(lodash@4.18.1)(marked@4.3.0)(react-dom@19.3.0(react@19.3.0))(react-responsive-carousel@3.2.23)(react@19.3.0)
+        version: 6.0.3(lodash@4.18.1)(marked@4.3.0)(react-dom@19.3.1(react@19.3.1))(react-responsive-carousel@3.2.23)(react@19.3.1)
       '@lexical/history':
         specifier: ^0.53.0
         version: 0.53.0(typescript@6.0.3)
@@ -394,11 +394,11 @@ importers:
         specifier: ^26.6.6
         version: 26.6.6
       '@types/react':
-        specifier: ^19.3.0
-        version: 19.3.0
+        specifier: ^19.3.4
+        version: 19.3.4
       '@types/react-dom':
         specifier: ^19.3.0
-        version: 19.3.0(@types/react@19.3.0)
+        version: 19.3.0(@types/react@19.3.4)
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -413,7 +413,7 @@ importers:
         version: 4.0.0
       fuzor:
         specifier: 0.10.0
-        version: 0.10.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.4.3)(vite@6.4.6(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0))
+        version: 0.10.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(shiki@4.4.3)(vite@6.4.6(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0))
       fuzor-language-tools:
         specifier: 0.10.0
         version: 0.10.0(typescript@6.0.3)
@@ -421,11 +421,11 @@ importers:
         specifier: ^0.53.0
         version: 0.53.0(typescript@6.0.3)
       react:
-        specifier: 19.3.0
-        version: 19.3.0
+        specifier: 19.3.1
+        version: 19.3.1
       react-dom:
-        specifier: 19.3.0
-        version: 19.3.0(react@19.3.0)
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
       swiper:
         specifier: ^14.4.0
         version: 14.4.0
@@ -2460,8 +2460,8 @@ packages:
     peerDependencies:
       '@types/react': ^19.3.0
 
-  '@types/react@19.3.0':
-    resolution: {integrity: sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==}
+  '@types/react@19.3.4':
+    resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
 
   '@types/trusted-types@2.0.7':
     resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
@@ -3657,11 +3657,6 @@ packages:
     resolution: {integrity: sha512-BbubeCEyTuQjVMakvJQ/Sxbc93F2pwmbsxONT/ZRrwU7Ua38d8unYTwXpTVLAKJ4BDuH9IGztCjQcd/N/39Dvg==}
     engines: {node: '>=16.0.0'}
 
-  react-dom@19.3.0:
-    resolution: {integrity: sha512-JDk8dgif51OjFoDE70+OT9ICyYr+69HlmihNwp1+Nsfbna3t5sIiCa9ZJktDmQ4/1b/rn26hIAR2uYXDMr5r0Q==}
-    peerDependencies:
-      react: ^19.3.0
-
   react-dom@19.3.1:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
     peerDependencies:
@@ -3685,10 +3680,6 @@ packages:
 
   react-responsive-carousel@3.2.23:
     resolution: {integrity: sha512-pqJLsBaKHWJhw/ItODgbVoziR2z4lpcJg+YwmRlSk4rKH32VE633mAtZZ9kDXjy4wFO+pgUZmDKPsPe1fPmHCg==}
-
-  react@19.3.0:
-    resolution: {integrity: sha512-E8LUcbtBWt20bbl2YoHfx4ZDBdxVTfOKtCZn9cDSJ4l6/nuoApcpIBcj47t2wZoVX8g2ZHuMHbiShgCR1T5Sog==}
-    engines: {node: '>=0.10.0'}
 
   react@19.3.1:
     resolution: {integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==}
@@ -4161,9 +4152,9 @@ snapshots:
       chokidar: 5.0.0
       rolldown: 1.2.5
 
-  '@alchemy.run/sigil@0.1.0-alpha.1(@types/react@19.3.0)':
+  '@alchemy.run/sigil@0.1.0-alpha.1(@types/react@19.3.4)':
     optionalDependencies:
-      '@types/react': 19.3.0
+      '@types/react': 19.3.4
 
   '@apimatic/authentication-adapters@0.5.14':
     dependencies:
@@ -4838,15 +4829,15 @@ snapshots:
 
   '@fontsource/poppins@5.3.0': {}
 
-  '@glideapps/glide-data-grid@6.0.3(lodash@4.18.1)(marked@4.3.0)(react-dom@19.3.0(react@19.3.0))(react-responsive-carousel@3.2.23)(react@19.3.0)':
+  '@glideapps/glide-data-grid@6.0.3(lodash@4.18.1)(marked@4.3.0)(react-dom@19.3.1(react@19.3.1))(react-responsive-carousel@3.2.23)(react@19.3.1)':
     dependencies:
-      '@linaria/react': 4.5.4(react@19.3.0)
+      '@linaria/react': 4.5.4(react@19.3.1)
       canvas-hypertxt: 1.0.3
       lodash: 4.18.1
       marked: 4.3.0
-      react: 19.3.0
-      react-dom: 19.3.0(react@19.3.0)
-      react-number-format: 5.4.5(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      react-number-format: 5.4.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-responsive-carousel: 3.2.23
     transitivePeerDependencies:
       - supports-color
@@ -5230,14 +5221,14 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@linaria/react@4.5.4(react@19.3.0)':
+  '@linaria/react@4.5.4(react@19.3.1)':
     dependencies:
       '@emotion/is-prop-valid': 1.4.0
       '@linaria/core': 4.5.4
       '@linaria/tags': 4.5.4
       '@linaria/utils': 4.5.3
       minimatch: 9.0.9
-      react: 19.3.0
+      react: 19.3.1
       react-html-attributes: 1.4.6
       ts-invariant: 0.10.3
     transitivePeerDependencies:
@@ -5804,10 +5795,6 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
-  '@tanstack/markdown@0.0.15(react@19.3.0)':
-    optionalDependencies:
-      react: 19.3.0
-
   '@tanstack/markdown@0.0.15(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1
@@ -5833,11 +5820,11 @@ snapshots:
     dependencies:
       undici-types: 8.9.0
 
-  '@types/react-dom@19.3.0(@types/react@19.3.0)':
+  '@types/react-dom@19.3.0(@types/react@19.3.4)':
     dependencies:
-      '@types/react': 19.3.0
+      '@types/react': 19.3.4
 
-  '@types/react@19.3.0':
+  '@types/react@19.3.4':
     dependencies:
       csstype: 3.2.3
 
@@ -6514,12 +6501,12 @@ snapshots:
 
   agent-base@7.1.4: {}
 
-  alchemy@2.0.0-beta.81(@effect/platform-node@4.0.0(effect@4.0.0)(redis@6.3.0))(@types/node@26.6.6)(@types/react@19.3.0)(effect@4.0.0)(hono@4.13.27)(typescript@7.0.2)(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(ws@8.22.0):
+  alchemy@2.0.0-beta.81(@effect/platform-node@4.0.0(effect@4.0.0)(redis@6.3.0))(@types/node@26.6.6)(@types/react@19.3.4)(effect@4.0.0)(hono@4.13.27)(typescript@7.0.2)(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(ws@8.22.0):
     dependencies:
       '@alchemy.run/cloudflare-runtime': 2.0.0-beta.81(@distilled.cloud/cloudflare@1.0.0-rc.13(effect@4.0.0))(@effect/platform-node@4.0.0(effect@4.0.0)(redis@6.3.0))(@types/node@26.6.6)(effect@4.0.0)(rolldown@1.2.5)(typescript@7.0.2)(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@alchemy.run/floci': 2.0.0-beta.81(effect@4.0.0)
       '@alchemy.run/node-utils': 2.0.0-beta.81
-      '@alchemy.run/sigil': 0.1.0-alpha.1(@types/react@19.3.0)
+      '@alchemy.run/sigil': 0.1.0-alpha.1(@types/react@19.3.4)
       '@distilled.cloud/acme': 1.0.0-rc.13(effect@4.0.0)
       '@distilled.cloud/aws': 1.0.0-rc.13(effect@4.0.0)
       '@distilled.cloud/axiom': 1.0.0-rc.13(effect@4.0.0)
@@ -6828,80 +6815,6 @@ snapshots:
       parse5: 8.0.1
       typescript: 6.0.3
 
-  fuzor@0.10.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.4.3)(vite@6.4.6(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0)):
-    dependencies:
-      '@babel/parser': 7.29.9
-      '@clack/prompts': 1.8.1
-      '@internationalized/date': 3.12.4
-      '@tanstack/markdown': 0.0.15(react@19.3.0)
-      '@zag-js/accordion': 1.44.0
-      '@zag-js/angle-slider': 1.44.0
-      '@zag-js/async-list': 1.44.0
-      '@zag-js/avatar': 1.44.0
-      '@zag-js/carousel': 1.44.0
-      '@zag-js/cascade-select': 1.44.0
-      '@zag-js/checkbox': 1.44.0
-      '@zag-js/clipboard': 1.44.0
-      '@zag-js/collapsible': 1.44.0
-      '@zag-js/color-picker': 1.44.0
-      '@zag-js/combobox': 1.44.0
-      '@zag-js/core': 1.44.0
-      '@zag-js/date-input': 1.44.0(@internationalized/date@3.12.4)
-      '@zag-js/date-picker': 1.44.0(@internationalized/date@3.12.4)
-      '@zag-js/dialog': 1.44.0
-      '@zag-js/drawer': 1.44.0
-      '@zag-js/editable': 1.44.0
-      '@zag-js/file-upload': 1.44.0
-      '@zag-js/floating-panel': 1.44.0
-      '@zag-js/hover-card': 1.44.0
-      '@zag-js/image-cropper': 1.44.0
-      '@zag-js/listbox': 1.44.0
-      '@zag-js/marquee': 1.44.0
-      '@zag-js/menu': 1.44.0
-      '@zag-js/navigation-menu': 1.44.0
-      '@zag-js/number-input': 1.44.0
-      '@zag-js/pagination': 1.44.0
-      '@zag-js/password-input': 1.44.0
-      '@zag-js/pin-input': 1.44.0
-      '@zag-js/popover': 1.44.0
-      '@zag-js/presence': 1.44.0
-      '@zag-js/progress': 1.44.0
-      '@zag-js/qr-code': 1.44.0
-      '@zag-js/radio-group': 1.44.0
-      '@zag-js/rating-group': 1.44.0
-      '@zag-js/scroll-area': 1.44.0
-      '@zag-js/select': 1.44.0
-      '@zag-js/signature-pad': 1.44.0
-      '@zag-js/slider': 1.44.0
-      '@zag-js/splitter': 1.44.0
-      '@zag-js/steps': 1.44.0
-      '@zag-js/switch': 1.44.0
-      '@zag-js/tabs': 1.44.0
-      '@zag-js/tags-input': 1.44.0
-      '@zag-js/timer': 1.44.0
-      '@zag-js/toast': 1.44.0
-      '@zag-js/toc': 1.44.0
-      '@zag-js/toggle': 1.44.0
-      '@zag-js/toggle-group': 1.44.0
-      '@zag-js/tooltip': 1.44.0
-      '@zag-js/tour': 1.44.0
-      '@zag-js/tree-view': 1.44.0
-      '@zag-js/types': 1.44.0
-      '@zag-js/vanilla': 1.44.0
-      citty: 0.2.2
-      effect: 4.0.1
-      fuzor-yaml: yaml@2.9.1
-      magic-string: 0.30.21
-      parse5: 8.0.1
-      picocolors: 1.1.1
-      vite: 6.4.6(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0)
-    optionalDependencies:
-      react: 19.3.0
-      react-dom: 19.3.0(react@19.3.0)
-      shiki: 4.4.3
-    transitivePeerDependencies:
-      - octane
-
   fuzor@0.10.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(shiki@4.4.3)(vite@6.4.4(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0)):
     dependencies:
       '@babel/parser': 7.29.9
@@ -6969,6 +6882,80 @@ snapshots:
       parse5: 8.0.1
       picocolors: 1.1.1
       vite: 6.4.4(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0)
+    optionalDependencies:
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      shiki: 4.4.3
+    transitivePeerDependencies:
+      - octane
+
+  fuzor@0.10.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(shiki@4.4.3)(vite@6.4.6(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0)):
+    dependencies:
+      '@babel/parser': 7.29.9
+      '@clack/prompts': 1.8.1
+      '@internationalized/date': 3.12.4
+      '@tanstack/markdown': 0.0.15(react@19.3.1)
+      '@zag-js/accordion': 1.44.0
+      '@zag-js/angle-slider': 1.44.0
+      '@zag-js/async-list': 1.44.0
+      '@zag-js/avatar': 1.44.0
+      '@zag-js/carousel': 1.44.0
+      '@zag-js/cascade-select': 1.44.0
+      '@zag-js/checkbox': 1.44.0
+      '@zag-js/clipboard': 1.44.0
+      '@zag-js/collapsible': 1.44.0
+      '@zag-js/color-picker': 1.44.0
+      '@zag-js/combobox': 1.44.0
+      '@zag-js/core': 1.44.0
+      '@zag-js/date-input': 1.44.0(@internationalized/date@3.12.4)
+      '@zag-js/date-picker': 1.44.0(@internationalized/date@3.12.4)
+      '@zag-js/dialog': 1.44.0
+      '@zag-js/drawer': 1.44.0
+      '@zag-js/editable': 1.44.0
+      '@zag-js/file-upload': 1.44.0
+      '@zag-js/floating-panel': 1.44.0
+      '@zag-js/hover-card': 1.44.0
+      '@zag-js/image-cropper': 1.44.0
+      '@zag-js/listbox': 1.44.0
+      '@zag-js/marquee': 1.44.0
+      '@zag-js/menu': 1.44.0
+      '@zag-js/navigation-menu': 1.44.0
+      '@zag-js/number-input': 1.44.0
+      '@zag-js/pagination': 1.44.0
+      '@zag-js/password-input': 1.44.0
+      '@zag-js/pin-input': 1.44.0
+      '@zag-js/popover': 1.44.0
+      '@zag-js/presence': 1.44.0
+      '@zag-js/progress': 1.44.0
+      '@zag-js/qr-code': 1.44.0
+      '@zag-js/radio-group': 1.44.0
+      '@zag-js/rating-group': 1.44.0
+      '@zag-js/scroll-area': 1.44.0
+      '@zag-js/select': 1.44.0
+      '@zag-js/signature-pad': 1.44.0
+      '@zag-js/slider': 1.44.0
+      '@zag-js/splitter': 1.44.0
+      '@zag-js/steps': 1.44.0
+      '@zag-js/switch': 1.44.0
+      '@zag-js/tabs': 1.44.0
+      '@zag-js/tags-input': 1.44.0
+      '@zag-js/timer': 1.44.0
+      '@zag-js/toast': 1.44.0
+      '@zag-js/toc': 1.44.0
+      '@zag-js/toggle': 1.44.0
+      '@zag-js/toggle-group': 1.44.0
+      '@zag-js/tooltip': 1.44.0
+      '@zag-js/tour': 1.44.0
+      '@zag-js/tree-view': 1.44.0
+      '@zag-js/types': 1.44.0
+      '@zag-js/vanilla': 1.44.0
+      citty: 0.2.2
+      effect: 4.0.1
+      fuzor-yaml: yaml@2.9.1
+      magic-string: 0.30.21
+      parse5: 8.0.1
+      picocolors: 1.1.1
+      vite: 6.4.6(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0)
     optionalDependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -7380,16 +7367,10 @@ snapshots:
 
   pvutils@1.2.0: {}
 
-  react-dom@19.3.0(react@19.3.0):
-    dependencies:
-      react: 19.3.0
-      scheduler: 0.28.0
-
   react-dom@19.3.1(react@19.3.1):
     dependencies:
       react: 19.3.1
       scheduler: 0.28.0
-    optional: true
 
   react-easy-swipe@0.0.21:
     dependencies:
@@ -7401,10 +7382,10 @@ snapshots:
 
   react-is@16.13.1: {}
 
-  react-number-format@5.4.5(react-dom@19.3.0(react@19.3.0))(react@19.3.0):
+  react-number-format@5.4.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
-      react: 19.3.0
-      react-dom: 19.3.0(react@19.3.0)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   react-responsive-carousel@3.2.23:
     dependencies:
@@ -7412,10 +7393,7 @@ snapshots:
       prop-types: 15.8.1
       react-easy-swipe: 0.0.21
 
-  react@19.3.0: {}
-
-  react@19.3.1:
-    optional: true
+  react@19.3.1: {}
 
   readdirp@5.0.0: {}
 
