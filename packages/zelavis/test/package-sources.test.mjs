@@ -15,7 +15,7 @@ import {
   stripPackagePrefix,
   stripSingleRootDirectory,
   verifyIntegrity,
-} from "../dist/adapters/_package-acquisition.js";
+} from "../dist/adapters/services/_package-acquisition.js";
 
 const NPM = "https://registry.npmjs.org";
 const POLICY = { npm: { registries: [NPM], scopes: ["@zelavis"] } };

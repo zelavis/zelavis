@@ -14,8 +14,8 @@ import {
   ZelavisHostOperationForbiddenError,
   ZelavisHostOperationNotFoundError,
 } from "../dist/index.js";
-import { readOrCreatePlatformAuthorityKey } from "../dist/adapters/_platform-authority-key.js";
-import { createAgentProcessClient } from "../dist/adapters/_agent-ipc.js";
+import { readOrCreatePlatformAuthorityKey } from "../dist/adapters/agent/_platform-authority-key.js";
+import { createAgentProcessClient } from "../dist/adapters/agent/_agent-ipc.js";
 import { runAgentCommand } from "../dist/cli/agent.js";
 import { runCli } from "../dist/cli/commands.js";
 import { createZelavisClient, ZelavisClientHttpError } from "../dist/sdk/fetch.js";
@@ -55,13 +55,21 @@ function fakeAgent() {
 
 const user = (id, extra = {}) => ({ id, type: "user", ...extra });
 
-async function brokerWith() {
+async function brokerWith(options = {}) {
   const platform = await createAuthorityKey({ keyId: "platform-unit" });
   const store = createMemorySystemStore();
   const { agent, submitted } = fakeAgent();
-  const broker = createHostOperationBroker({ agent, store, signer: { keyId: "platform-unit", privateKey: platform.privateKey } });
+  const broker = createHostOperationBroker({ agent, store, signer: { keyId: "platform-unit", privateKey: platform.privateKey }, ...options });
   return { broker, store, submitted, platform };
 }
+
+test("the public broker never submits operations reserved for an internal lifecycle", async () => {
+  const { broker, submitted } = await brokerWith({ allowsOperation: id => id !== "native.host-report" });
+  const administrator = user("root", { permissions: ["*"] });
+  assert.deepEqual((await broker.catalog(administrator)).map(entry => entry.operation), ["native.site-reload"]);
+  await assert.rejects(broker.submit({ operation: "native.host-report" }, administrator), ZelavisHostOperationNotFoundError);
+  assert.deepEqual(submitted, []);
+});
 
 test("authority is issued only for the permission and scope the installed manifest names", async () => {
   const { broker, store, submitted, platform } = await brokerWith();
@@ -233,7 +241,7 @@ test("a Platform broker drives a real Agent end to end with its own authority ke
     id: "native.mark", version: "v1", sha256: sha(body), interpreter: "/bin/sh",
     arguments: { value: { required: true, pattern: "^[a-z]+$" }, output: { required: true, maxLength: 1024 } },
     authorization: { permission: "project.hosting.mark", scope: "project" },
-  }));
+  }), { mode: 0o644 });
   const authority = await readOrCreatePlatformAuthorityKey(join(root, "platform", "system", "agent-authority"));
 
   const controller = new AbortController();

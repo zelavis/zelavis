@@ -23,6 +23,12 @@ export function scanTigerStyle(source, file = "packages/zelavis/src/db/example.t
         if (specifier.type === "ImportSpecifier" && specifier.imported.name === "Effect") effectNames.add(specifier.local.name);
       }
     }
+    // The module itself, as files a Project's persistent host loads import it (the barrel costs that host memory).
+    if (node.type === "ImportDeclaration" && node.source.value === "effect/Effect") {
+      for (const specifier of node.specifiers) {
+        if (specifier.type === "ImportNamespaceSpecifier") effectNames.add(specifier.local.name);
+      }
+    }
   }
   const effectMember = (node, names) => [...effectNames].some(name => names.some(method => member(node, name, method)));
   const add = (node, rule, owner) => findings.push({ file, line: node.loc.start.line, rule, owner });
@@ -87,7 +93,7 @@ async function main() {
   const problems = await inventory();
   if (problems.length) {
     for (const problem of problems) console.error(`${problem.file}:${problem.line} ${problem.rule} (${problem.owner})`);
-    console.error("TigerStyle check failed. Preserve typed failures, bound concurrency, and validate decoded data. See .agents/references/tigerstyle-typescript.md. No baseline or suppression allowances exist.");
+    console.error("TigerStyle check failed. Preserve typed failures, bound concurrency, and validate decoded data. See docs/references/tigerstyle-typescript.md. No baseline or suppression allowances exist.");
     process.exitCode = 1;
     return;
   }

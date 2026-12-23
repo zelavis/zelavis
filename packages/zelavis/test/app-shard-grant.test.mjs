@@ -66,7 +66,27 @@ test("the high-water only moves forward, through epochs and states", async () =>
   await assert.rejects(store.accept(grant(1, "preparing")), /stale/);
   await store.accept(grant(2, "committed"));
   await assert.rejects(store.accept(grant(1, "committed")), /stale/);
-  assert.deepEqual(await store.read(key), { schemaVersion: 1, projectId: "p", incarnation: "inc", shardId: "shard-1", epoch: 2, state: "committed", durability: "crash" });
+  assert.deepEqual(await store.read(key), { schemaVersion: 1, projectId: "p", incarnation: "inc", shardId: "shard-1", epoch: 2, state: "committed", durability: "crash", engine: "sqlite" });
+});
+
+test("RocksDB grants authenticate the engine and its persisted choice survives a higher epoch", async () => {
+  const { privateKey, trust, now } = await setup();
+  const rocks = grantOf(now, { engine: "rocksdb" });
+  const token = await signAppShardGrant(privateKey, rocks);
+  assert.deepEqual(await verifyAppShardGrant(trust, token, "agent-b", "node-b", now), rocks);
+  const [claims, signature] = token.split(".");
+  const downgraded = JSON.parse(Buffer.from(claims, "base64url").toString("utf8")).slice(0, -1);
+  assert.equal(await verifyAppShardGrant(trust, `${Buffer.from(JSON.stringify(downgraded)).toString("base64url")}.${signature}`,
+    "agent-b", "node-b", now), undefined);
+  await assert.rejects(signAppShardGrant(privateKey, grantOf(now, { engine: "unknown" })), TypeError);
+  const raw = createMemorySystemStore();
+  await createAppShardHighWaterStore(raw).accept({ ...rocks, state: "preparing" });
+  const reopened = createAppShardHighWaterStore(raw);
+  await assert.rejects(reopened.accept(grantOf(now, { epoch: 2, engine: "sqlite" })), /cannot change the storage engine/);
+  const held = await reopened.read(appShardKey("p", "inc", "shard-1"));
+  assert.equal(held.engine, "rocksdb");
+  assert.equal(held.schemaVersion, 2);
+  assert.equal(held.epoch, 1);
 });
 
 test("concurrent grants end at the highest epoch", async () => {
@@ -103,7 +123,7 @@ test("an Agent host forgets a released shard's record once the retention has pas
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const { createRemoteShardHost } = await import("../dist/adapters/_remote-shard-host.js");
+  const { createRemoteShardHost } = await import("../dist/adapters/agent/_remote-shard-host.js");
   const directory = await mkdtemp(join(tmpdir(), "zv-prune-"));
   const store = createMemorySystemStore();
   const host = createRemoteShardHost({ dataDirectory: directory, store, trust: () => trust, agentId: "agent-b", nodeId: "node-b", sweepEveryMillis: 20, retainReleasedMillis: 150 });

@@ -4,7 +4,7 @@ import { evaluate, integration, present } from "../core/runtime/effect-boundary.
 import type { ZelavisAssistantEvent } from "../sdk/fetch.js";
 
 const usage =
-  "zelavis assistant <audit|provider|set-provider|clear-provider|project-provider|set-project-provider|clear-project-provider|threads|create-thread|thread|delete-thread|send|stream|decide> [id] [text|approval-id] [--data JSON] [--project ID] [--title TEXT] [--decision approve|deny] [--confirm ID] [--limit N] [--before CURSOR] [--principal ID] [--tool NAME] [--audit-decision D] [--url URL] [--token TOKEN] [--json]";
+  "zelavis assistant <audit|limits|set-limits|cleanup-owner|provider|set-provider|clear-provider|project-provider|set-project-provider|clear-project-provider|threads|create-thread|thread|delete-thread|send|stream|decide> [id] [text|approval-id] [--data JSON] [--project ID] [--title TEXT] [--decision approve|deny] [--confirm ID] [--limit N] [--before CURSOR] [--principal ID] [--tool NAME] [--audit-decision D] [--url URL] [--token TOKEN] [--json]";
 
 const table: CliTable = {
   name: "assistant",
@@ -20,6 +20,9 @@ const table: CliTable = {
         ...(input.flags.has("--audit-decision") ? { decision: input.flags.get("--audit-decision")! } : {}),
       }),
     },
+    limits: { run: (input) => input.client.assistant.limits() },
+    "set-limits": { run: (input) => input.client.assistant.setLimits(bodyFlag(input, "--data", "assistant set-limits")) },
+    "cleanup-owner": { run: (input) => input.client.assistant.cleanupOwnerThreads(required(input, 0, "An owner id")) },
     provider: { run: (input) => input.client.assistant.provider() },
     "set-provider": { run: (input) => input.client.assistant.setProvider(bodyFlag(input, "--data", "assistant set-provider")) },
     "clear-provider": { run: (input) => input.client.assistant.clearProvider() },

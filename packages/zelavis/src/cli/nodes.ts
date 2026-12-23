@@ -5,7 +5,8 @@ import { createZelavisClient } from "../sdk/fetch.js";
 import { ZELAVIS_VERSION } from "../version.js";
 
 const usage =
-  "zelavis nodes <list|platform|trust|audit|enroll-token|enroll|remove> [node-id] [--ttl-minutes N] [--replace] " +
+  "zelavis nodes <list|platform|trust|audit|update-policy|set-update-policy|enroll-token|enroll|remove> [node-id] [--ttl-minutes N] [--replace] " +
+  "[--mode manual|auto] [--channel patch|minor] [--drain true|false] [--max-concurrent N] [--window-start H] [--window-end H] " +
   "[--enrollment-token TOKEN --cert-file FILE --agent-url URL [--trust-out FILE]] " +
   "[--url URL] [--token API_TOKEN] [--json]";
 
@@ -17,6 +18,12 @@ interface NodesArgs {
   readonly json: boolean;
   readonly ttlMinutes: number | undefined;
   readonly replace: boolean;
+  readonly mode: string | undefined;
+  readonly channel: string | undefined;
+  readonly drain: boolean | undefined;
+  readonly maxConcurrent: number | undefined;
+  readonly windowStart: number | undefined;
+  readonly windowEnd: number | undefined;
   readonly enrollmentToken: string | undefined;
   readonly certFile: string | undefined;
   readonly agentUrl: string | undefined;
@@ -24,7 +31,21 @@ interface NodesArgs {
   readonly help: boolean;
 }
 
-const VALUE_FLAGS = ["--url", "--token", "--ttl-minutes", "--enrollment-token", "--cert-file", "--agent-url", "--trust-out"];
+const VALUE_FLAGS = [
+  "--url",
+  "--token",
+  "--ttl-minutes",
+  "--mode",
+  "--channel",
+  "--drain",
+  "--max-concurrent",
+  "--window-start",
+  "--window-end",
+  "--enrollment-token",
+  "--cert-file",
+  "--agent-url",
+  "--trust-out",
+];
 
 /** Plain synchronous parsing; every failure is a thrown Error the dispatcher reports. */
 function parseNodesArgs(args: readonly string[]): NodesArgs {
@@ -50,11 +71,33 @@ function parseNodesArgs(args: readonly string[]): NodesArgs {
   if (rest.length > 0) throw new Error(`Unexpected argument "${rest[0]}". ${usage}`);
   const ttl = values.get("--ttl-minutes");
   if (ttl !== undefined && !/^[1-9][0-9]*$/.test(ttl)) throw new Error("--ttl-minutes must be a whole number.");
+  const drainRaw = values.get("--drain");
+  if (drainRaw !== undefined && drainRaw !== "true" && drainRaw !== "false") {
+    throw new Error("--drain must be true or false.");
+  }
+  const maxConcurrentRaw = values.get("--max-concurrent");
+  if (maxConcurrentRaw !== undefined && !/^[1-9][0-9]*$/.test(maxConcurrentRaw)) {
+    throw new Error("--max-concurrent must be a whole number.");
+  }
+  const windowStartRaw = values.get("--window-start");
+  if (windowStartRaw !== undefined && !/^[0-9]{1,2}$/.test(windowStartRaw)) {
+    throw new Error("--window-start must be an integer hour 0-23.");
+  }
+  const windowEndRaw = values.get("--window-end");
+  if (windowEndRaw !== undefined && !/^[0-9]{1,2}$/.test(windowEndRaw)) {
+    throw new Error("--window-end must be an integer hour 0-23.");
+  }
   return {
     action, nodeId, json, replace, help,
     url: values.get("--url") ?? "http://localhost:3000/zelavis",
     apiToken: values.get("--token"),
     ttlMinutes: ttl === undefined ? undefined : Number(ttl),
+    mode: values.get("--mode"),
+    channel: values.get("--channel"),
+    drain: drainRaw === undefined ? undefined : drainRaw === "true",
+    maxConcurrent: maxConcurrentRaw === undefined ? undefined : Number(maxConcurrentRaw),
+    windowStart: windowStartRaw === undefined ? undefined : Number(windowStartRaw),
+    windowEnd: windowEndRaw === undefined ? undefined : Number(windowEndRaw),
     enrollmentToken: values.get("--enrollment-token"),
     certFile: values.get("--cert-file"),
     agentUrl: values.get("--agent-url"),
@@ -119,6 +162,43 @@ export function runNodesCommand(args: readonly string[]): Promise<void> {
       case "audit": {
         const entries = yield* integration(() => client.nodes.audit());
         print({ entries }, () => entries.map((entry) => `${new Date(entry.at).toISOString()}  ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ""}${entry.nodeId ? `  ${entry.nodeId}` : ""}${entry.version ? `  ${entry.version}` : ""}`).join("\n") || "No enrollment attempts recorded.");
+        return;
+      }
+      case "update-policy": {
+        const policy = yield* integration(() => client.nodes.updatePolicy());
+        print({ policy }, () =>
+          `mode=${policy.mode}  channel=${policy.channel}  drain=${policy.drainBeforeUpdate}  maxConcurrent=${policy.maxConcurrent}${policy.window ? `  window=${policy.window.startHourUtc}:00-${policy.window.endHourUtc}:00 UTC` : ""}`);
+        return;
+      }
+      case "set-update-policy": {
+        let mode: "manual" | "auto" | undefined;
+        if (parsed.mode !== undefined) {
+          if (parsed.mode !== "manual" && parsed.mode !== "auto") {
+            return yield* new NodesUsageError({ message: '--mode must be "manual" or "auto".' });
+          }
+          mode = parsed.mode;
+        }
+        let channel: "patch" | "minor" | undefined;
+        if (parsed.channel !== undefined) {
+          if (parsed.channel !== "patch" && parsed.channel !== "minor") {
+            return yield* new NodesUsageError({ message: '--channel must be "patch" or "minor".' });
+          }
+          channel = parsed.channel;
+        }
+        if ((parsed.windowStart !== undefined) !== (parsed.windowEnd !== undefined)) {
+          return yield* new NodesUsageError({ message: "Provide both --window-start and --window-end together." });
+        }
+        const policy = yield* integration(() => client.nodes.setUpdatePolicy({
+          ...(mode ? { mode } : {}),
+          ...(channel ? { channel } : {}),
+          ...(parsed.drain === undefined ? {} : { drainBeforeUpdate: parsed.drain }),
+          ...(parsed.maxConcurrent === undefined ? {} : { maxConcurrent: parsed.maxConcurrent }),
+          ...(parsed.windowStart !== undefined && parsed.windowEnd !== undefined
+            ? { window: { startHourUtc: parsed.windowStart, endHourUtc: parsed.windowEnd } }
+            : {}),
+        }));
+        print({ policy }, () =>
+          `Updated worker policy: mode=${policy.mode} channel=${policy.channel} drain=${policy.drainBeforeUpdate} maxConcurrent=${policy.maxConcurrent}`);
         return;
       }
       case "enroll-token": {

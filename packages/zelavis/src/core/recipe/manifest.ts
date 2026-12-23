@@ -1,3 +1,4 @@
+import { FABRIC_MAX_REPLICAS } from "../workload/replicas.js";
 import { Schema } from "effect";
 
 const Name = Schema.String.check(
@@ -88,6 +89,19 @@ export const SETUP_TOKEN = /\{(ports|dir|secret)\.([a-z][a-z0-9-]{0,63})\}|\{(ro
  * lets every Project run the PHP (or any other runtime) its application needs, whatever the host has.
  */
 export const RUNTIME_PLATFORMS = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64"] as const;
+const ReplicaCount = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: FABRIC_MAX_REPLICAS }));
+const httpPool = {
+  /** Lower bound, or fixed count when maxReplicas is omitted. */
+  replicas: Schema.optionalKey(ReplicaCount),
+  maxReplicas: Schema.optionalKey(ReplicaCount),
+  requestsPerSecondPerReplica: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000000 }))),
+  connectionsPerReplica: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4096 }))),
+};
+function validPool(method: { replicas?: number; maxReplicas?: number; connectionsPerReplica?: number; requestsPerSecondPerReplica?: number }) {
+  return (method.maxReplicas === undefined || method.maxReplicas >= (method.replicas ?? 1)) &&
+    ((method.connectionsPerReplica === undefined && method.requestsPerSecondPerReplica === undefined) || method.maxReplicas !== undefined);
+}
+
 const ContainerImage = Schema.String.check(
   Schema.isPattern(/^[a-z0-9]+(?:[a-z0-9._:/-]*[a-z0-9])?@sha256:[a-f0-9]{64}$/),
   Schema.isMaxLength(512),
@@ -131,15 +145,24 @@ export const RecipeManifest = Schema.Struct({
   methods: Schema.Array(Schema.Union([
     Schema.Struct({
       id: Name, driver: Schema.Literal("js"), entry: Entry, requires: Requirements,
+      /** SHA-256 of a preinstalled standalone socket-activated Node module. */
+      httpModule: Schema.optionalKey(Digest),
+      ...httpPool,
       /** Images this method runs in containers instead of host programs, by role (`database`), pinned by digest. */
       containers: Schema.optionalKey(Schema.Record(Name, ContainerImage).check(Schema.makeFilter((value) => Object.keys(value).length <= 4))),
-    }),
+    }).check(Schema.makeFilter(method => validPool(method) && (method.httpModule
+      ? !method.containers : !method.replicas && !method.maxReplicas))),
     Schema.Struct({
       id: Name,
       driver: Schema.Literal("oci"),
       image: ContainerImage,
+      /** A single local writer at /data, or explicitly interchangeable HTTP replicas. */
+      persistent: Schema.optionalKey(Schema.Boolean),
+      outbound: Schema.optionalKey(Schema.Boolean),
+      ...httpPool,
+      httpPort: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1024, maximum: 65535 }))),
       requires: Requirements,
-    }),
+    }).check(Schema.makeFilter(method => validPool(method) && (!method.persistent || ((method.replicas ?? 1) === 1 && !method.maxReplicas)))),
   ])).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
   software: Schema.Array(Schema.Struct({
     version: Version,

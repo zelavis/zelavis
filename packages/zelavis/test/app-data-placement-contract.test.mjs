@@ -16,8 +16,8 @@ const allocation = {
   diskBytes: 200,
 };
 const nodes = [
-  { id: "node-a", ready: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 },
-  { id: "node-b", ready: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 },
+  { id: "node-a", ready: true, rocksdb: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 },
+  { id: "node-b", ready: true, rocksdb: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 },
 ];
 const request = (overrides = {}) => ({
   protocolVersion: 1,
@@ -62,6 +62,8 @@ test("caller identity, requested fields, allocation and node policy are enforced
   assert.deepEqual(await requestFrom(service, "project-b", request()),
     { granted: false, reason: "foreign-project", currentRevision: 0 });
   assert.equal((await requestFrom(service, "project-a", request({ nodeId: "node-b" }))).reason,
+    "invalid-request");
+  assert.equal((await requestFrom(service, "project-a", request({ engine: "sqlite" }))).reason,
     "invalid-request");
   assert.equal((await requestFrom(service, "project-a", request({ protocolVersion: 2 }))).reason,
     "invalid-request");
@@ -161,7 +163,7 @@ test("Project deletion cleanup removes reservations and is idempotent", async ()
 
 test("shards of one Project spread over the eligible Nodes within the load cap, and a repeated request keeps its Node", async () => {
   const wide = { ...allocation, allowedNodeIds: ["node-a", "node-b", "node-c"], cpuCores: 30, memoryBytes: 3000, diskBytes: 3000 };
-  const three = ["node-a", "node-b", "node-c"].map((id) => ({ id, ready: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 }));
+  const three = ["node-a", "node-b", "node-c"].map((id) => ({ id, ready: true, rocksdb: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 }));
   const service = authority(createMemorySystemStore(), { allocation: () => wide, nodes: () => three });
   const placed = new Map();
   let revision = 0;
@@ -272,6 +274,46 @@ const replicaRequest = (of, expectedRevision, overrides = {}) => request({
   intent: "replica", operationId: `replicate-${of}`, shardId: `${of}.replica`, of,
   expectedRevision, virtualRanges: [], resources: { cpuCores: 0, memoryBytes: 0, diskBytes: 100 },
   ...overrides,
+});
+
+test("engine choice persists across restarts, released shards and replica placement", async () => {
+  const store = createMemorySystemStore();
+  let allowedNodeIds = ["node-b"];
+  let available = [nodes[0], { ...nodes[1], rocksdb: undefined }];
+  const setup = () => authority(store, {
+    allocation: () => ({ ...allocation, allowedNodeIds, diskBytes: 500 }),
+    nodes: () => available,
+  });
+  let service = setup();
+  const propose = (input) => requestFrom(service, "project-a", input);
+  const original = await propose(replicaRequest("s0", 0));
+  assert.equal(original.placement.engine, "sqlite");
+  const remote = request({ expectedRevision: 1 });
+  assert.deepEqual(await propose(remote), { granted: false, reason: "rocksdb-unavailable", currentRevision: 1 });
+  available = nodes;
+  assert.equal((await propose(remote)).placement.engine, "rocksdb");
+  assert.equal((await service.beginRelease({ projectId: "project-a", shardId: remote.shardId, operationId: remote.operationId })).placement.engine, "rocksdb");
+
+  service = setup();
+  allowedNodeIds = ["node-a"];
+  const later = await propose(request({ shardId: "later", operationId: "op-later", expectedRevision: 3 }));
+  assert.equal(later.placement.nodeId, "node-a");
+  assert.equal(later.placement.engine, "rocksdb", "release and restart preserve the scale-out decision");
+  assert.equal((await service.current("project-a", "s0.replica")).engine, "sqlite");
+  allowedNodeIds = ["node-b"];
+  assert.equal((await propose(replicaRequest("later", 4))).placement.engine, "rocksdb");
+});
+
+test("published SQLite placement records without an engine retain SQLite", async () => {
+  const store = createMemorySystemStore();
+  const fixture = authority(store);
+  await requestFrom(fixture, "project-a", request());
+  const namespace = "fabric.app-data-placement.v1";
+  const record = await store.get(namespace, "project-a");
+  const { engine, ...legacy } = record.value.placements[0];
+  assert.equal(engine, "sqlite");
+  await store.set(namespace, "project-a", { ...record.value, placements: [legacy] });
+  assert.equal((await authority(store).current("project-a", legacy.shardId)).engine, "sqlite");
 });
 
 test("replica admission: anti-affinity, one per shard, no ranges, envelope", async () => {

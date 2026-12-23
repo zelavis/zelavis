@@ -140,6 +140,10 @@ export function createAppShardProjectRoutes(options: {
         const checked = yield* authorize(request, params.projectId);
         if (checked.refused) return checked.refused;
         if (!authority) return unavailable;
+        if (request?.headers.get("x-zelavis-query-cache") === "1") {
+          const directory = yield* integration(() => activation?.cacheDirectory?.(checked.claims.scope, checked.claims.epoch));
+          return { headers: noStore, body: { directory: directory ?? null } };
+        }
         const view = yield* integration(() => authority.list(params.projectId!));
         return { headers: noStore, body: { ...view, callerNodeId: checked.claims.node } };
       })),

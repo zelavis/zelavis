@@ -9,7 +9,7 @@ import test from "node:test";
 import { execFile } from "node:child_process";
 import { Cause, Effect, Exit, Fiber } from "effect";
 
-import { runRecipePhase } from "../dist/adapters/_recipe-phase.js";
+import { runRecipePhase } from "../dist/adapters/recipes/_recipe-phase.js";
 
 const HEADER = `import { Effect } from "effect";
 import { RecipeHost, RecipeError, defineRecipe } from "zelavis/recipe";

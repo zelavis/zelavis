@@ -1,14 +1,104 @@
-import type { AddProjectDomainInput, ProjectDomain, ProjectDomainList, RemoveProjectDomainResult, VerifyProjectDomainInput } from "../edge/project-domains.js";
-import type { RegistrationSettings, RegistrationStatus, SetRegistrationSettingsInput } from "../app/identity/domain/registration.js";
-export type { RegistrationSettings, RegistrationStatus, SetRegistrationSettingsInput } from "../app/identity/domain/registration.js";
-import type { AccountAccessResult, SetAccountAccessInput } from "../app/identity/domain/account-access.js";
-export type { AccountAccessResult, SetAccountAccessInput, ConcreteAccountGrant, HumanAccountRole } from "../app/identity/domain/account-access.js";
-import type { AccountImportInput, AccountImportResult } from "../app/identity/account-import.js";
+import { createAppClient, createMcpSubclient, type ZelavisAppClient, type ZelavisAppClientOptions, type ZelavisAppClientShape, type ZelavisTypedAppConnection } from "./app-client.js";
+export type * from "./app-client.js";
+import type { EngineName } from "../db/storage-engine.js";
+import type {
+  ZelavisDrDrillRecord,
+  ZelavisProjectUsageSummary,
+  ZelavisUsageQuotaInput,
+  ZelavisUsageQuotaPolicy,
+  ZelavisUsageRecordInput,
+  ZelavisUsageRecordResult,
+} from "../platform/usage-metering.js";
+export type {
+  ZelavisBudgetAlert,
+  ZelavisDrDrillRecord,
+  ZelavisProjectUsageSummary,
+  ZelavisSloReport,
+  ZelavisUsageMetricKind,
+  ZelavisUsageQuotaInput,
+  ZelavisUsageQuotaPolicy,
+  ZelavisUsageRecord,
+  ZelavisUsageRecordInput,
+  ZelavisUsageRecordResult,
+} from "../platform/usage-metering.js";
+import type {
+  ZelavisPlanningCycle,
+  ZelavisPlanningCycleInput,
+  ZelavisPlanningCycleWithProgress,
+  ZelavisPlanningIssue,
+  ZelavisPlanningIssueFilter,
+  ZelavisPlanningIssueInput,
+  ZelavisPlanningIssuePatch,
+  ZelavisPlanningMilestone,
+  ZelavisPlanningMilestoneInput,
+  ZelavisPlanningMilestoneWithProgress,
+} from "../platform/planning.js";
+export type {
+  ZelavisPlanningCycle,
+  ZelavisPlanningCycleInput,
+  ZelavisPlanningCycleWithProgress,
+  ZelavisPlanningIssue,
+  ZelavisPlanningIssueFilter,
+  ZelavisPlanningIssueInput,
+  ZelavisPlanningIssuePatch,
+  ZelavisPlanningMilestone,
+  ZelavisPlanningMilestoneInput,
+  ZelavisPlanningMilestoneWithProgress,
+} from "../platform/planning.js";
+import type {
+  ZelavisCollaborationComment,
+  ZelavisPresenceCursor,
+  ZelavisPresenceEntry,
+  ZelavisSharedDocumentState,
+} from "../platform/collaboration.js";
+export type {
+  ZelavisCollaborationComment,
+  ZelavisCollaborationEvent,
+  ZelavisPresenceCursor,
+  ZelavisPresenceEntry,
+  ZelavisSharedDocumentState,
+} from "../platform/collaboration.js";
+import type { CloudCapacityPolicy } from "../platform/cloud-capacity.js";
+export type { CloudCapacityPolicy } from "../platform/cloud-capacity.js";
+import type {
+  ZelavisWorkerUpdatePolicy,
+  ZelavisWorkerUpdatePolicyInput,
+} from "../platform/node-routes.js";
+export type {
+  ZelavisWorkerUpdateChannel,
+  ZelavisWorkerUpdatePolicy,
+  ZelavisWorkerUpdatePolicyInput,
+  ZelavisWorkerUpdatePolicyMode,
+  ZelavisWorkerUpdateWindow,
+} from "../platform/node-routes.js";
+import type { RegistrarController, RegistrarOrder, RegistrarOrderInput } from "../edge/registrar.js";
+export type { RegistrarOrder, RegistrarOrderInput, ConnectRegistrarInput, SetRegistrarContactInput } from "../edge/registrar.js";
+export type { RegistrarContact, RegistrarPrice } from "../edge/registrar-provider.js";
+export interface ZelavisRegistrarClient extends Pick<RegistrarController, "providers" | "connection" | "connect" | "disconnect" | "contact" | "setContact" | "check" | "quote" | "orders" | "getOrder" | "domains" | "setNameservers"> {
+  order(input: RegistrarOrderInput): Promise<RegistrarOrder>;
+}
+import { createBrowserAuthSession, isAuthTokenBundle, type BrowserAuthSessionOptions } from "./auth-session.js";
+import type { AddProjectDomainInput, ProjectDomain, ProjectDomainList, ProjectHostedZones, RemoveProjectDomainResult, VerifyProjectDomainInput } from "../edge/project-domains.js";
+import type { AdoptDnsZoneInput, ConnectDnsProviderInput, EdgeDnsProviderSummary, EdgeDnsZoneSummary } from "../edge/dns-connections.js";
+import type { DnsProviderZone } from "../edge/dns-provider.js";
+import type { RegistrationSettings, SetRegistrationSettingsInput } from "../auth/registration/policy.js";
+export type { RegistrationSettings, RegistrationStatus, SetRegistrationSettingsInput } from "../auth/registration/policy.js";
+import type { AccountAccessResult, SetAccountAccessInput } from "../auth/access/access.js";
+import { createAuthClient, invitationPageQuery, revisionQuery, type ZelavisAuthClient } from "./auth-client.js";
+import type { RoleCatalogueView, RoleDefinitionInput } from "../auth/roles/catalogue.js";
+export type * from "./auth-client.js";
+import type { CreateInvitationInput, InvitationListOptions, InvitationPage, PublicInvitation } from "../auth/invitations/tables.js";
+export type { AcceptInvitationInput, CreateInvitationInput, InvitationListOptions, InvitationPage, PublicInvitation } from "../auth/invitations/tables.js";
+export type { RoleCatalogueView, RoleDefinition, RoleDefinitionInput } from "../auth/roles/catalogue.js";
+import type { EmailDeliveryPage, EmailSettings, EmailSettingsInput } from "../app/email/contracts.js";
+export type { EmailDelivery, EmailDeliveryPage, EmailSettings, EmailSettingsInput } from "../app/email/contracts.js";
+export type { AccountAccessResult, SetAccountAccessInput, ConcreteAccountGrant, HumanAccountRole } from "../auth/access/access.js";
+export type { AccountImportInput, AccountImportResult } from "../auth/admin/import.js";
 import {
-  createAgentClient, createAssistantClient, createDeploymentBackendsClient, createFabricClient, createServicesClient, createWriterLeasesClient,
-  type ZelavisServicesClient, type ZelavisAgentClient, type ZelavisAssistantClient, type ZelavisDeploymentBackendsClient, type ZelavisFabricClient, type ZelavisWriterLeasesClient,
+  createAgentClient, createAssistantClient, createIsolationClient, createFabricClient, createServicesClient, createWriterLeasesClient,
+  type ZelavisServicesClient, type ZelavisAgentClient, type ZelavisAssistantClient, type ZelavisIsolationClient, type ZelavisFabricClient, type ZelavisWriterLeasesClient,
 } from "./platform-clients.js";
-export type { ZelavisServicesClient, ZelavisAgentClient, ZelavisAssistantClient, ZelavisAssistantEvent, ZelavisDeploymentBackendsClient, ZelavisFabricClient, ZelavisWriterLeasesClient, ZelavisWriterLeaseRecord } from "./platform-clients.js";
+export type { ZelavisServicesClient, ZelavisAgentClient, ZelavisAssistantClient, ZelavisAssistantEvent, ZelavisIsolationClient, ZelavisFabricClient, ZelavisWriterLeasesClient, ZelavisWriterLeaseRecord } from "./platform-clients.js";
 import type { SystemView, SystemViewResult } from "../db/system-views.js";
 import type {
   CrossTenantIndexDefinition, CrossTenantIndexSummary, CrossTenantQueryInput, CrossTenantQueryResult,
@@ -37,12 +127,20 @@ import type {
   TimeSeriesPoint, TimeSeriesSummary, WindowsInput,
 } from "../db/time-series.js";
 import type { ZelavisProcessReport, ZelavisProjectDiagnostics } from "../diagnostics.js";
+import type {
+  ZelavisHostTelemetrySnapshot,
+  ZelavisProjectTelemetrySnapshot,
+  ZelavisTelemetryQuery,
+} from "../platform/telemetry.js";
+import type {
+  ZelavisProjectCloneInput,
+  ZelavisPrunePreviewsInput,
+  ZelavisPrunePreviewsResult,
+} from "../platform/project-cloning.js";
 import { Data, Duration, Effect, Schedule } from "effect";
 import type { ZelavisTerminalOutput, ZelavisTerminalSession, ZelavisTerminalSize, ZelavisTerminalStatus } from "../terminal.js";
 import { present, integration, evaluate, integrationValue, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 import type { ZelavisSystemStoreNamespace, ZelavisSystemStorePage } from "../system-store.js";
-import type { IdentityApi } from "../app/identity/index.js";
-import type { IdentityBootstrapCapability } from "../app/identity/core/types.js";
 import type { ZelavisUpdateRun, ZelavisUpdateStatus } from "../updates.js";
 import { stringifyJsonRequest } from "../core/runtime/json-request.js";
 import type { PublicServiceRegistryIdentity, ServiceSourceDiagnostic, ServiceUpdateResult } from "../platform/service-registry-view.js";
@@ -52,7 +150,11 @@ import type {
   ZelavisProjectSetupValue,
   ZelavisProjectVersions,
   ZelavisProjectRetainedData,
+  ZelavisProjectUpdatePolicy,
 } from "../project.js";
+export type { ZelavisProjectUpdatePolicy };
+import type { FirecrackerMigrationPolicy, FirecrackerMigrationState } from "../isolation/firecracker/migration-policy.js";
+export type { FirecrackerMigrationPolicy, FirecrackerMigrationState };
 import type { ZelavisProjectIsolationIntent } from "../project-isolation.js";
 import type {
   ZelavisEdgeAdapterStatus,
@@ -99,23 +201,56 @@ import {
 } from "../core/service/context.js";
 import type {
   ZelavisServerRoute,
-  ZelavisPrincipal,
-  ZelavisPrincipalGrant,
 } from "../core/runtime/contracts.js";
 import { createPluginClients, validateOperationName, type RegisteredPluginClients, type PluginOperation } from "./plugins.js";
 export type { PluginClients, PluginApiRegistry, RegisteredPluginClients, PluginOperation, PluginOperationOptions } from "./plugins.js";
-import { createAPI, pluginsProxy, type CreateApiOptions, type PluginApiTree, type RegisteredPluginApis } from "./create-api.js";
-export { createAPI, type CreateApiOptions, type PluginApiTree, type RegisteredPluginApis };
+import {
+  createAPI,
+  definePluginAction,
+  defineWorkload,
+  pluginsProxy,
+  WORKLOAD_META,
+  workloadContractSource,
+  type WorkloadMessageMetadata,
+  type AnnotatedPluginAction,
+  type AnnotatedWorkloadHandler,
+  type CreateApiOptions,
+  type PluginActionMetadata,
+  type PluginApiTree,
+  type RegisteredPluginApis,
+  type WorkloadMetadata,
+} from "./create-api.js";
+export {
+  createAPI,
+  definePluginAction,
+  defineWorkload,
+  WORKLOAD_META,
+  workloadContractSource,
+  type WorkloadMessageMetadata,
+  type AnnotatedPluginAction,
+  type AnnotatedWorkloadHandler,
+  type CreateApiOptions,
+  type PluginActionMetadata,
+  type PluginApiTree,
+  type RegisteredPluginApis,
+  type WorkloadMetadata,
+};
+import {
+  compileOperationSpec,
+  type ZelavisOperationSchemas,
+} from "../core/runtime/schema-spec.js";
+import { extractFunctionDocstring, mergeDocstrings, parseDocstring } from "../core/runtime/docstring.js";
 export type { PluginAuthoringApiRegistry, ZelavisCreateApiFunction, ZelavisMenuApi } from "./create-api.js";
 import { isSandboxedServicePage, createServicePageFetch } from "./service-page.js";
 
-export type { IdentityApi, DatabaseRuntimeApi, DatabaseJsonObject };
-export {
-  IdentityDomainError,
-  IdentityNotFoundError,
-  IdentityValidationError,
-  identityEndpointGroup,
-} from "../app/identity/index.js";
+export type { DatabaseRuntimeApi, DatabaseJsonObject };
+export type {
+  ZelavisRuntimeMenuItem,
+  ZelavisRuntimeMenuResponse,
+  ZelavisRuntimeMenuServiceRef,
+  ZelavisRuntimeMenuTarget,
+} from "../platform/runtime-menu.js";
+import type { ZelavisRuntimeMenuResponse } from "../platform/runtime-menu.js";
 // The database is reached through `zelavis/db`, not re-exported here: its
 // store is a host resource that opens files, and an SDK bundle a browser can
 // load must not carry one.
@@ -130,7 +265,7 @@ export type { GeneratedSchemaTypes, LogicalSchemaBundle, SchemaExportOptions, Sc
 export type ZelavisSdkSurfaceTarget = "fetch" | "browser" | "node";
 export type ZelavisSdkRuntimeName = "node" | "bun" | "deno";
 export type ZelavisSdkServiceName =
-  | "zelavis/app/identity"
+  | "zelavis/auth"
   | "zelavis/db"
   | "zelavis/app/workloads"
   | "zelavis/runtime"
@@ -152,6 +287,8 @@ export interface ZelavisSdkSurfaceManifest {
 }
 
 export interface ZelavisClientOptions {
+  /** Manage bearer sessions and transparently refresh an expired access token. */
+  authSession?: BrowserAuthSessionOptions;
   baseUrl?: string | URL;
   rootPath?: string;
   apiPrefix?: string;
@@ -283,134 +420,32 @@ export interface ZelavisRuntimeAccessResponse {
   };
 }
 
-export interface ZelavisAuthAccount {
-  readonly id: string;
-  readonly email?: string;
-  readonly username?: string;
-  readonly displayName?: string;
-  readonly verified: boolean;
-  readonly roles?: readonly string[];
-  readonly permissions?: readonly string[];
-  readonly grants?: readonly ZelavisPrincipalGrant[];
-  readonly metadata?: Readonly<Record<string, unknown>>;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-}
-
-export interface ZelavisAdministrativeAuthAccount extends ZelavisAuthAccount {
-  readonly accessRevision: number;
-}
-
-export interface ZelavisAuthSession {
-  readonly id: string;
-  readonly accountId: string;
-  readonly status: "active" | "revoked" | "expired";
-  readonly expiresAt: string;
-  readonly metadata?: Readonly<Record<string, unknown>>;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-}
-
-export interface ZelavisAuthSessionResult {
-  readonly account: ZelavisAuthAccount;
-  readonly session?: {
-    readonly token: string;
-    readonly session: ZelavisAuthSession;
-  };
-}
-
-export interface ZelavisOAuthConnection {
-  readonly provider: string;
-  readonly title?: string;
-  readonly issuer?: string;
-  readonly clientId: string;
-  readonly redirectUri: string;
-  readonly scopes?: readonly string[];
-  readonly enabled: boolean;
-  readonly configured: boolean;
-  readonly hasClientSecret: boolean;
-  readonly updatedAt: string;
-}
-
-export interface ZelavisServiceAccountCreateInput {
+export interface ZelavisMcpClientTool {
   readonly name: string;
-  readonly permissions?: readonly string[];
-  readonly grants?: readonly ZelavisPrincipalGrant[];
-  readonly expiresInDays?: number;
-  /**
-   * The App Tenant this account acts in.
-   *
-   * Omitted, the account is its own Tenant — a generated id no operator will
-   * recognise, and one no second client can ever join. Name it when more than
-   * one credential belongs to the same customer.
-   */
-  readonly tenantId?: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly inputSchema: Record<string, unknown>;
+  readonly outputSchema?: Record<string, unknown>;
+  readonly annotations?: Record<string, unknown>;
 }
 
-export interface ZelavisAuthClient {
-  registrationStatus(): Promise<RegistrationStatus>;
-  providers(): Promise<readonly string[]>;
-  oauthProviders(): Promise<readonly string[]>;
-  signUp(provider: string, input: { identifier: string; password?: string; displayName?: string; [key: string]: unknown }): Promise<ZelavisAuthSessionResult>;
-  signUpWithPassword(input: { identifier: string; password: string; displayName?: string }): Promise<ZelavisAuthSessionResult>;
-  signIn(provider: string, input: { identifier: string; password?: string; [key: string]: unknown }): Promise<ZelavisAuthSessionResult>;
-  signInWithPassword(input: { identifier: string; password: string }): Promise<ZelavisAuthSessionResult>;
-  signInWithOAuth(provider: string): Promise<{ readonly authorizationUrl: string; readonly expiresAt: string }>;
-  linkIdentity(provider: string): Promise<{ readonly authorizationUrl: string; readonly expiresAt: string }>;
-  getSession(): Promise<{ readonly principal: ZelavisPrincipal }>;
-  refreshSession(): Promise<{ readonly token: string; readonly session: ZelavisAuthSession }>;
-  signOut(): Promise<void>;
-  /** The signed-in account's own sessions, and ending one of them. */
-  sessions(): Promise<{ readonly sessions: readonly ZelavisAuthSession[]; readonly currentSessionId?: string }>;
-  revokeSession(sessionId: string): Promise<void>;
-  /** The providers that can recover a credential, and the two steps of a recovery: ask, then complete with what was sent. */
-  recoveryProviders(): Promise<ZelavisIdentityResult<"authentication", "listRecoveryProviders">>;
-  beginRecovery(provider: string, input: Parameters<IdentityApi["authentication"]["beginRecovery"]>[1]): Promise<ZelavisIdentityResult<"authentication", "beginRecovery">>;
-  completeRecovery(provider: string, input: Parameters<IdentityApi["authentication"]["completeRecovery"]>[1]): Promise<void>;
-  /** Whether a first owner still has to be created, and creating one with the bootstrap token (`{ bootstrapToken, … }`). */
-  bootstrapStatus(): Promise<Awaited<ReturnType<IdentityBootstrapCapability["status"]>> & { readonly available: boolean; readonly tokenRequired: boolean }>;
-  bootstrap(input: Parameters<IdentityBootstrapCapability["bootstrap"]>[0]): Promise<{ readonly account: Awaited<ReturnType<IdentityBootstrapCapability["bootstrap"]>>["account"]; readonly session: { readonly token: string; readonly session: ZelavisAuthSession } }>;
-  readonly admin: {
-    registrationSettings(): Promise<RegistrationSettings>;
-    setRegistrationSettings(input: SetRegistrationSettingsInput): Promise<RegistrationSettings>;
-    accounts(accountId?: string): Promise<readonly ZelavisAdministrativeAuthAccount[]>;
-    setAccountAccess(accountId: string, input: SetAccountAccessInput): Promise<AccountAccessResult>;
-    createAccount(input: Parameters<IdentityApi["accounts"]["create"]>[0]): Promise<ZelavisAdministrativeAuthAccount>;
-    /** Import accounts from another system; see `AccountImportInput`. Same contract as `zelavis auth import-accounts`. */
-    importAccounts(input: AccountImportInput): Promise<AccountImportResult>;
-    /** Credentials for an account: `{ accountId, provider, … }`, as the provider defines them. */
-    createCredentials(input: Parameters<IdentityApi["credentials"]["create"]>[0]): Promise<Omit<ZelavisIdentityResult<"credentials", "create">, "secretHash">>;
-    accountSessions(accountId: string): Promise<readonly ZelavisAuthSession[]>;
-    revokeAccountSessions(accountId: string): Promise<{ readonly revoked: readonly ZelavisAuthSession[] }>;
-    revokeAccountSession(accountId: string, sessionId: string): Promise<void>;
-    securityEvents(): Promise<{ readonly events: ZelavisIdentityResult<"security", "listEvents"> }>;
-    oauthConnections(): Promise<readonly ZelavisOAuthConnection[]>;
-    configureOAuth(provider: string, input: {
-      readonly issuer?: string;
-      readonly clientId: string;
-      readonly clientSecret?: string;
-      readonly redirectUri: string;
-      readonly scopes?: readonly string[];
-      readonly enabled?: boolean;
-    }): Promise<ZelavisOAuthConnection>;
-    removeOAuth(provider: string): Promise<void>;
-    serviceAccounts(): Promise<readonly ZelavisAuthAccount[]>;
-    createServiceAccount(input: ZelavisServiceAccountCreateInput): Promise<{
-      readonly serviceAccount: ZelavisAuthAccount;
-      readonly token: string;
-      readonly session: ZelavisAuthSession;
-    }>;
-    rotateServiceAccountToken(accountId: string, expiresInDays?: number): Promise<{
-      readonly token: string;
-      readonly session: ZelavisAuthSession;
-    }>;
-    /** Names the App Tenant an existing service account acts in. */
-    setServiceAccountTenant(accountId: string, tenantId: string): Promise<ZelavisAuthAccount>;
-    revokeServiceAccount(accountId: string): Promise<void>;
-  };
+export interface ZelavisMcpCallResult {
+  readonly content: readonly { readonly type: string; readonly text?: string; readonly [key: string]: unknown }[];
+  readonly structuredContent?: unknown;
+  readonly isError?: boolean;
+}
+
+export interface ZelavisMcpClient {
+  readonly endpoint: string;
+  request(message?: unknown, headers?: HeadersInit, signal?: AbortSignal): Promise<Response>;
+  rpc<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
+  listTools(): Promise<readonly ZelavisMcpClientTool[]>;
+  callTool(name: string, args?: Record<string, unknown>): Promise<ZelavisMcpCallResult>;
 }
 
 export interface ZelavisClient {
+  readonly mcp: ZelavisMcpClient;
+  app<Shape extends ZelavisAppClientShape = ZelavisAppClient>(projectId?: string, options?: ZelavisAppClientOptions): ZelavisTypedAppConnection<Shape>;
   readonly plugins: RegisteredPluginClients;
   readonly baseUrl: URL;
   readonly rootPath: string;
@@ -430,12 +465,23 @@ export interface ZelavisClient {
   readonly updates: ZelavisUpdatesClient;
   readonly logs: ZelavisLogsClient;
   readonly debug: ZelavisDebugClient;
+  /** Operational host and per-Project telemetry, over `/runtime/metrics`. Same contract as `zelavis metrics`. */
+  readonly metrics: ZelavisMetricsClient;
+  /** Attributable usage metering, quotas/alerts, and DR drills, over `/runtime/usage`. Same contract as `zelavis usage`. */
+  readonly usage: ZelavisUsageClient;
+  /** Project-scoped planning (issues, cycles, roadmap), over `/runtime/projects/:id/planning`. Same contract as `zelavis planning`. */
+  planning(projectId: string): ZelavisPlanningClient;
+  /** Project-scoped real-time collaboration (presence, shared editing, comments, SSE stream). Same contract as `zelavis collaboration`. */
+  collaboration(projectId: string): ZelavisCollaborationClient;
   readonly terminal: ZelavisTerminalClient;
   /** Nodes that join this Platform, over `/runtime/nodes`. Same contract as `zelavis nodes`. */
   readonly nodes: ZelavisNodesClient;
   readonly shardPlacement: ZelavisShardPlacementClient;
   /** Cloud capacity, over `/runtime/cloud`. Same contract as `zelavis cloud`. */
   readonly cloud: ZelavisCloudClient;
+  /** The Platform's own email delivery, over `/email` (`system.settings.manage`). Same contract as `zelavis email`. */
+  readonly email: ZelavisEmailClient;
+  readonly registrar: ZelavisRegistrarClient;
   /**
    * App data in one App Project, as the caller's own Tenant.
    *
@@ -476,8 +522,8 @@ export interface ZelavisClient {
   readonly writerLeases: ZelavisWriterLeasesClient;
   /** The Assistant's threads, replies, approvals, providers and audit. Same contract as `zelavis assistant`. */
   readonly assistant: ZelavisAssistantClient;
-  /** Where Projects may run. Same contract as `zelavis backends`. */
-  readonly deploymentBackends: ZelavisDeploymentBackendsClient;
+  /** Where Projects may run. Same contract as `zelavis isolation`. */
+  readonly isolation: ZelavisIsolationClient;
   /** Registering, installing and listing the services that extend others. Same contract as `zelavis services`. */
   readonly services: ZelavisServicesClient;
   /** The Agent's status and operations. Same contract as `zelavis agent status`. */
@@ -521,6 +567,10 @@ export interface ZelavisClient {
     access(): Promise<ZelavisRuntimeAccessResponse>;
     serviceSources(): Promise<{ sources: readonly ServiceSourceDiagnostic[] }>;
     config(): Promise<ZelavisRuntimeConfigResponse>;
+    menu(options?: {
+      readonly includeDynamic?: boolean;
+      readonly projectId?: string;
+    }): Promise<ZelavisRuntimeMenuResponse>;
     settings(): Promise<ZelavisDashboardSettingsResponse>;
     updateSettings(
       update: ZelavisDashboardSettingsUpdate,
@@ -578,6 +628,8 @@ export interface ZelavisDataClient {
   readonly documents: {
     insert(collection: string, input: ZelavisDataInsertInput): Promise<ZelavisDataDocument>;
     get(collection: string, id: string): Promise<ZelavisDataDocument | undefined>;
+    /** Retrieve multiple documents by ID in one batch, preserving requested order for found IDs. */
+    getMany(collection: string, input: { readonly ids: readonly string[]; readonly select?: readonly string[] }): Promise<readonly ZelavisDataDocument[]>;
     /** Documents matching a query, up to `limit`. */
     query(collection: string, input?: ZelavisDataQueryInput): Promise<readonly ZelavisDataDocument[]>;
     /** Matching-corpus statistics, summed across partitions for global BM25 scoring. */
@@ -921,6 +973,7 @@ export interface ZelavisShardReplica {
   readonly nodeId?: string;
   readonly epoch?: number;
   readonly state?: string;
+  readonly engine?: "sqlite" | "rocksdb";
   readonly status: "seeding" | "following" | "behind" | "unavailable";
   readonly heldAsOf?: string;
   readonly lagMillis?: number;
@@ -934,6 +987,7 @@ export interface ZelavisShardDescription {
   readonly nodeId?: string;
   readonly epoch?: number;
   readonly state?: string;
+  readonly engine?: "sqlite" | "rocksdb";
   /** False for a remote shard the Project could not open because its Node is not answering; it is tried again in the background. */
   readonly available?: boolean;
   readonly replica?: ZelavisShardReplica;
@@ -1050,8 +1104,10 @@ export interface ZelavisStorageClient {
 }
 
 /** What a workload definition may carry; the Project is the client's. */
-export interface ZelavisWorkloadInput {
+export interface ZelavisWorkloadInput extends Pick<WorkloadDefinition, "description" | "inputSchema" | "outputSchema" | "interfaces" | "messages"> {
   readonly name?: string; readonly code?: string; readonly route?: string; readonly enabled?: boolean;
+  /** Locally authored Effect metadata converted to a declarative export before upload. */
+  readonly contract?: WorkloadMetadata | AnnotatedWorkloadHandler;
   /** A schedule's cron expression: five fields, or six with seconds first. */
   readonly schedule?: string;
   /** The Tenant a job, schedule or webhook works in. */
@@ -1099,9 +1155,6 @@ export interface ZelavisWorkloadsClient {
 /** What a database operation answers on success, taken from the server's own signature so the two cannot drift. */
 export type ZelavisDataSuccess<Operation extends keyof DocumentsApi> =
   DocumentsApi[Operation] extends (...args: never[]) => Effect.Effect<infer Success, unknown> ? Success : never;
-/** What an identity operation answers, taken from the identity API's own signature. */
-export type ZelavisIdentityResult<Group extends keyof IdentityApi, Operation extends keyof IdentityApi[Group]> =
-  IdentityApi[Group][Operation] extends (...args: never[]) => infer Result ? Awaited<Result> : never;
 /** What the Project's database reports about itself. */
 export interface ZelavisDataHealth {
   readonly status: "ok"; readonly nodeId: string; readonly shards: number; readonly virtualRanges: number; readonly partitionMapVersion: number;
@@ -1180,6 +1233,16 @@ export type ZelavisDataWritten =
   | { readonly _tag: "Inserted"; readonly document: ZelavisDataDocument }
   | { readonly _tag: "Updated"; readonly document: ZelavisDataDocument }
   | { readonly _tag: "Deleted"; readonly collection: string; readonly id: string };
+
+export type {
+  ZelavisCloneMaskRule,
+  ZelavisCloneMaskStrategy,
+  ZelavisProjectCloneInput,
+  ZelavisProjectCloneMetadata,
+  ZelavisProjectCloneSummary,
+  ZelavisPrunePreviewsInput,
+  ZelavisPrunePreviewsResult,
+} from "../platform/project-cloning.js";
 
 export interface ZelavisProjectCreateInput {
   /** Explicitly approve the recipe's fixed host package sets; requires server.packages.install. */
@@ -1260,7 +1323,7 @@ export interface ZelavisMarketplaceClient {
    * Installs the newer version the list offers for an installed service; needs `system.services.manage`.
    * The Platform chooses the version from the list; a recipe's Projects then offer its upgrade.
    */
-  update(name: string): Promise<ServiceUpdateResult>;
+  update(name: string, options?: { readonly approvePermissions?: readonly string[] }): Promise<ServiceUpdateResult>;
 }
 
 /** Whether a terminal can be opened on this server, and the caller's own open sessions. */
@@ -1318,6 +1381,34 @@ export interface ZelavisLogsClient {
 }
 
 export type { ZelavisProcessReport, ZelavisProcessEntry, ZelavisDuplicateProcesses, ZelavisProjectDiagnostics } from "../diagnostics.js";
+export type {
+  MetricValue,
+  ZelavisAlertMetricKey,
+  ZelavisAlertStatus,
+  ZelavisHostMetricsSample,
+  ZelavisHostTelemetrySnapshot,
+  ZelavisMetricAlertEvaluation,
+  ZelavisMetricAlertRule,
+  ZelavisProjectMetricsSample,
+  ZelavisProjectTelemetrySnapshot,
+  ZelavisRequestWindowMetrics,
+  ZelavisTelemetryQuery,
+} from "../platform/telemetry.js";
+
+export interface ZelavisMetricsClient {
+  /** Host and per-Project operational metrics, bounded history, and evaluated alerts (`server.resources.view`). */
+  host(query?: ZelavisTelemetryQuery): Promise<ZelavisHostTelemetrySnapshot>;
+  /** Prometheus text exposition of host and per-Project metrics (`server.resources.view`). */
+  hostPrometheus(): Promise<string>;
+  /** OTLP/JSON export of host metrics (`server.resources.view`). */
+  hostOtlp(): Promise<Record<string, unknown>>;
+  /** Scoped operational metrics, bounded history, and alerts for one Project (`project.view`). */
+  project(projectId: string, query?: ZelavisTelemetryQuery): Promise<ZelavisProjectTelemetrySnapshot>;
+  /** Prometheus text exposition of one Project's metrics (`project.view`). */
+  projectPrometheus(projectId: string): Promise<string>;
+  /** OTLP/JSON export of one Project's metrics (`project.view`). */
+  projectOtlp(projectId: string): Promise<Record<string, unknown>>;
+}
 
 export interface ZelavisDebugClient {
   /**
@@ -1331,11 +1422,53 @@ export interface ZelavisDebugClient {
    * needs `server.debug.read` in system scope.
    */
   project(projectId: string): Promise<ZelavisProjectDiagnostics>;
+  /** Bounded, deeply-redacted support diagnostics bundle; needs `server.debug.read` in system scope. */
+  bundle(): Promise<Record<string, unknown>>;
   /**
    * The current update status and the last finished updates, each with the installer's output tail, so a failed
    * or rolled-back update can be read after the next attempt. Needs `server.debug.read` in system scope.
    */
   updates(): Promise<{ readonly status: ZelavisUpdateStatus; readonly history: readonly ZelavisUpdateRun[] }>;
+}
+
+export interface ZelavisUsageClient {
+  record(input: ZelavisUsageRecordInput): Promise<ZelavisUsageRecordResult>;
+  projectSummary(projectId: string, periodMonth?: string): Promise<ZelavisProjectUsageSummary>;
+  setQuota(projectId: string, input: ZelavisUsageQuotaInput): Promise<{ readonly quota: ZelavisUsageQuotaPolicy }>;
+  drDrills(): Promise<{ readonly drills: readonly ZelavisDrDrillRecord[] }>;
+  recordDrDrill(input: {
+    readonly id?: string;
+    readonly scenario: string;
+    readonly measuredRpoSeconds: number;
+    readonly measuredRtoSeconds: number;
+    readonly targetRpoSeconds: number;
+    readonly targetRtoSeconds: number;
+    readonly notes?: string;
+  }): Promise<{ readonly drill: ZelavisDrDrillRecord }>;
+}
+
+export interface ZelavisPlanningClient {
+  listIssues(filter?: ZelavisPlanningIssueFilter): Promise<{ readonly issues: readonly ZelavisPlanningIssue[] }>;
+  createIssue(input: ZelavisPlanningIssueInput): Promise<{ readonly issue: ZelavisPlanningIssue }>;
+  updateIssue(issueId: string, patch: ZelavisPlanningIssuePatch): Promise<{ readonly issue: ZelavisPlanningIssue }>;
+  deleteIssue(issueId: string): Promise<{ readonly deleted: boolean }>;
+  listCycles(): Promise<{ readonly cycles: readonly ZelavisPlanningCycleWithProgress[] }>;
+  createCycle(input: ZelavisPlanningCycleInput): Promise<{ readonly cycle: ZelavisPlanningCycle }>;
+  roadmap(): Promise<{ readonly milestones: readonly ZelavisPlanningMilestoneWithProgress[] }>;
+  createMilestone(input: ZelavisPlanningMilestoneInput): Promise<{ readonly milestone: ZelavisPlanningMilestone }>;
+}
+
+export interface ZelavisCollaborationClient {
+  heartbeat(input: { readonly surfaceId: string; readonly status?: "active" | "idle"; readonly cursor?: ZelavisPresenceCursor; readonly displayName?: string }): Promise<{ readonly entry: ZelavisPresenceEntry; readonly peers: readonly ZelavisPresenceEntry[] }>;
+  presence(surfaceId?: string): Promise<{ readonly peers: readonly ZelavisPresenceEntry[] }>;
+  getDocument(surfaceId: string): Promise<{ readonly document: ZelavisSharedDocumentState }>;
+  updateDocument(input: { readonly surfaceId: string; readonly expectedRevision: number; readonly content: string }): Promise<{ readonly document: ZelavisSharedDocumentState }>;
+  listComments(surfaceId?: string): Promise<{ readonly comments: readonly ZelavisCollaborationComment[] }>;
+  addComment(input: { readonly surfaceId: string; readonly body: string; readonly parentId?: string }): Promise<{ readonly comment: ZelavisCollaborationComment }>;
+  updateComment(commentId: string, patch: { readonly body?: string; readonly resolved?: boolean }): Promise<{ readonly comment: ZelavisCollaborationComment }>;
+  deleteComment(commentId: string): Promise<{ readonly deleted: boolean }>;
+  /** Opens the SSE collaboration stream and reads the initial ready event frame. */
+  streamSnapshot(): Promise<{ readonly contentType: string; readonly initialEvent: string }>;
 }
 
 export interface ZelavisUpdatesClient {
@@ -1437,6 +1570,7 @@ export interface ZelavisShardPlacement {
   readonly virtualRanges: readonly number[];
   readonly resources: ZelavisShardPlacementResources;
   readonly durability: "crash" | "power";
+  readonly engine?: "sqlite" | "rocksdb";
   readonly revision: number;
   readonly requestFingerprint: string;
   readonly epoch: number;
@@ -1480,6 +1614,10 @@ export interface ZelavisNodesClient {
   trust(): Promise<{ readonly keys: readonly { readonly keyId: string; readonly publicKey: string; readonly notBefore: string; readonly notAfter: string }[]; readonly revokedKeyIds?: readonly string[] }>;
   /** Recent enrollment attempts, newest first, with the reason a refusal had; needs `server.nodes.manage`. */
   audit(): Promise<readonly ZelavisNodeEnrollmentAuditEntry[]>;
+  /** Current fleet worker update policy; needs `server.nodes.manage`. */
+  updatePolicy(): Promise<ZelavisWorkerUpdatePolicy>;
+  /** Updates the fleet worker update policy; needs `server.nodes.manage`. */
+  setUpdatePolicy(input: ZelavisWorkerUpdatePolicyInput): Promise<ZelavisWorkerUpdatePolicy>;
   /** Enrolled nodes and pending enrollments; needs `server.nodes.view`. */
   list(): Promise<ZelavisNodeList>;
   /**
@@ -1498,7 +1636,13 @@ export interface ZelavisNodesClient {
   remove(nodeId: string): Promise<{ readonly removed: boolean }>;
 }
 
+export interface ZelavisCloudPolicy {
+  readonly policy: CloudCapacityPolicy | null;
+  readonly updatedAt?: number;
+}
+
 export interface ZelavisCloudConnection {
+  readonly endpoint?: string;
   readonly provider: string;
   readonly label: string;
   readonly connectedAt: number;
@@ -1530,7 +1674,23 @@ export interface ZelavisCloudScaling {
   readonly last?: { readonly outcome: string; readonly at: number };
 }
 
+/** One runtime's email delivery: SMTP settings, a test send and the deliveries listing. */
+export interface ZelavisEmailClient {
+  /** The settings; the SMTP password only as `smtp.hasPassword`. */
+  settings(): Promise<EmailSettings>;
+  /** Replaces the settings; pass `expectedRevision` from the last read (409 when it changed). */
+  setSettings(input: EmailSettingsInput): Promise<EmailSettings>;
+  /** Queues a test message to one address (202); follow it in `deliveries`. */
+  sendTest(to: string): Promise<{ readonly id: string }>;
+  /** Deliveries oldest first, a page at a time; content is never returned. */
+  deliveries(options?: { readonly limit?: number; readonly after?: string }): Promise<EmailDeliveryPage>;
+}
+
 export interface ZelavisCloudClient {
+  /** Machine policy; needs server.cloud.view. */
+  policy(): Promise<ZelavisCloudPolicy>;
+  /** Save a machine policy, refusing a stale revision; needs server.cloud.connect. */
+  setPolicy(policy: CloudCapacityPolicy, options?: { readonly expectedUpdatedAt?: number }): Promise<ZelavisCloudPolicy>;
   /** Whether automatic machine requests are allowed, and the last decision; needs `server.cloud.view`. */
   scaling(): Promise<ZelavisCloudScaling>;
   /** Allows or forbids automatic machine requests, with limits; 409 when not connected; needs `server.cloud.connect`. */
@@ -1538,7 +1698,7 @@ export interface ZelavisCloudClient {
   /** The provider connection, or null; needs `server.cloud.view`. */
   connection(): Promise<ZelavisCloudConnection | null>;
   /** Connects a provider. The token is proved by use, sealed, and never returned; needs `server.cloud.connect`. */
-  connect(input: { readonly provider: string; readonly token: string; readonly label?: string }): Promise<ZelavisCloudConnection>;
+  connect(input: { readonly provider: string; readonly token: string; readonly label?: string; readonly endpoint?: string }): Promise<ZelavisCloudConnection>;
   /** Forgets the token; 409 while machines this Platform created still exist; needs `server.cloud.connect`. */
   disconnect(): Promise<{ readonly disconnected: boolean }>;
   /** Machines this Platform created in its cloud; needs `server.cloud.view`. */
@@ -1561,11 +1721,38 @@ export interface ZelavisProjectSetupReveal {
 export interface ZelavisProjectsClient {
   domains(projectId: string): Promise<ProjectDomainList>;
   addDomain(projectId: string, input: AddProjectDomainInput): Promise<ProjectDomain>;
+  /** The operator zones this Project may take a hosted subdomain under (`project.domains.manage`). */
+  hostedZones(projectId: string): Promise<ProjectHostedZones>;
   verifyDomain(projectId: string, hostname: string, input: VerifyProjectDomainInput): Promise<ProjectDomain>;
   removeDomain(projectId: string, hostname: string, expectedRevision: number): Promise<RemoveProjectDomainResult>;
   registrationSettings(projectId: string): Promise<RegistrationSettings>;
   setRegistrationSettings(projectId: string, input: SetRegistrationSettingsInput): Promise<RegistrationSettings>;
+  /** An App's own Auth settings, through the Gateway (`project.settings.manage` on that Project). */
+  authMethodSettings(projectId: string): Promise<{ readonly enabled: readonly string[]; readonly revision: number }>;
+  setAuthMethodSettings(projectId: string, input: { readonly enabled: readonly string[]; readonly expectedRevision: number }): Promise<unknown>;
+  passkeySettings(projectId: string): Promise<unknown>;
+  setPasskeySettings(projectId: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;
+  oauthConnections(projectId: string): Promise<unknown>;
+  configureOAuthConnection(projectId: string, provider: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;
+  removeOAuthConnection(projectId: string, provider: string): Promise<void>;
+  mfaPolicy(projectId: string): Promise<unknown>;
+  setMfaPolicy(projectId: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;
+  rotateAuthKeys(projectId: string): Promise<unknown>;
+  /** An App's own email settings, through the Gateway (`project.settings.manage` on that Project). */
+  emailSettings(projectId: string): Promise<EmailSettings>;
+  setEmailSettings(projectId: string, input: EmailSettingsInput): Promise<EmailSettings>;
+  sendTestEmail(projectId: string, to: string): Promise<{ readonly id: string }>;
+  emailDeliveries(projectId: string, options?: { readonly limit?: number; readonly after?: string }): Promise<EmailDeliveryPage>;
+  invitations(projectId: string, options?: InvitationListOptions): Promise<InvitationPage>;
+  invite(projectId: string, input: CreateInvitationInput): Promise<PublicInvitation>;
+  resendInvitation(projectId: string, id: string): Promise<PublicInvitation>;
+  revokeInvitation(projectId: string, id: string): Promise<PublicInvitation>;
   setAccountAccess(projectId: string, accountId: string, input: SetAccountAccessInput): Promise<AccountAccessResult>;
+  /** An App's own custom roles, through the Gateway (`project.users.manage` on that Project). */
+  roles(projectId: string): Promise<RoleCatalogueView>;
+  createRole(projectId: string, input: RoleDefinitionInput): Promise<RoleCatalogueView>;
+  updateRole(projectId: string, roleId: string, input: RoleDefinitionInput): Promise<RoleCatalogueView>;
+  deleteRole(projectId: string, roleId: string, expectedRevision: number): Promise<RoleCatalogueView>;
   versions(projectId?: string): Promise<ZelavisProjectVersions>;
   /** What a person needs to finish the application's own setup; a secret carries no value. Needs `project.view`. */
   setup(projectId: string): Promise<readonly ZelavisProjectSetupValue[]>;
@@ -1581,6 +1768,10 @@ export interface ZelavisProjectsClient {
   list(): Promise<ZelavisProjectListResponse>;
   get(projectId: string): Promise<ZelavisProjectRecord>;
   create(input: ZelavisProjectCreateInput): Promise<ZelavisProjectRecord>;
+  /** Clone a Project over verified backup/restore with masking, secret/session exclusion, paused workloads, and optional preview expiry. */
+  clone(sourceProjectId: string, input?: ZelavisProjectCloneInput): Promise<ZelavisProjectRecord>;
+  /** Delete expired preview branch Projects through the complete deletion pipeline (or list them with `dryRun: true`). */
+  pruneExpiredPreviews(input?: ZelavisPrunePreviewsInput): Promise<ZelavisPrunePreviewsResult>;
   update(projectId: string, input: ZelavisProjectUpdateInput): Promise<ZelavisProjectRecord>;
   start(projectId: string): Promise<ZelavisProjectRecord>;
   stop(projectId: string): Promise<ZelavisProjectRecord>;
@@ -1590,8 +1781,16 @@ export interface ZelavisProjectsClient {
    * `restart: true` takes a running Project down for an upgrade that cannot be done live, and starts
    * it again afterwards (also when the upgrade fails). Without it that upgrade is refused (409)
    * until the Project is stopped.
+   * `async: true` starts the upgrade in the background (HTTP 202) and returns immediately with
+   * `project.upgrade.state === "running"` so callers can poll `list()` or `get(projectId)`.
    */
-  upgrade(projectId: string, input?: { readonly recipeName?: string; readonly engineVersion?: string; readonly restart?: boolean }): Promise<ZelavisProjectRecord>;
+  upgrade(projectId: string, input?: { readonly recipeName?: string; readonly engineVersion?: string; readonly restart?: boolean; readonly async?: boolean; readonly dataLayoutOnly?: boolean }): Promise<ZelavisProjectRecord>;
+  /** Reads the Project's automatic recipe update policy (`manual` by default). Needs `project.view`. */
+  updatePolicy(projectId: string): Promise<ZelavisProjectUpdatePolicy>;
+  /** Configures the Project's automatic recipe update policy (`manual` or `auto` with `channel` and optional UTC `window`). Needs `project.runtime.manage`. */
+  setUpdatePolicy(projectId: string, policy: ZelavisProjectUpdatePolicy): Promise<ZelavisProjectUpdatePolicy>;
+  firecrackerMigration(projectId: string): Promise<{ available: boolean; migration?: FirecrackerMigrationState }>;
+  setFirecrackerMigration(projectId: string, policy: FirecrackerMigrationPolicy): Promise<FirecrackerMigrationState>;
   logs(projectId: string): Promise<readonly ZelavisProjectLogEntry[]>;
   remove(projectId: string): Promise<{ readonly deleted: boolean }>;
   recipes(): Promise<readonly ZelavisProjectRecipeSummary[]>;
@@ -1617,7 +1816,7 @@ export interface ZelavisProjectsClient {
    * database, which the operator does with the Project stopped, so there is no SDK operation for it. Needs
    * `database.backup`. Same contract as `zelavis projects create-image`.
    */
-  createDatabaseImage(projectId: string, input: { readonly name: string; readonly engine?: "sqlite" | "lmdb" | "rocksdb" }): Promise<ZelavisDatabaseImage>;
+  createDatabaseImage(projectId: string, input: { readonly name: string; readonly engine?: EngineName }): Promise<ZelavisDatabaseImage>;
   /** The images the host holds. Needs `database.backup`. Same contract as `zelavis projects images`. */
   databaseImages(projectId: string): Promise<readonly ZelavisDatabaseImage[]>;
   /** Remove an image for good; `confirm` repeats its name. Needs `database.backup`. Same contract as `zelavis projects delete-image`. */
@@ -1976,6 +2175,19 @@ export interface ZelavisEdgeClient {
   renewCertificates(
     input?: ZelavisEdgeRenewCertificatesInput,
   ): Promise<ZelavisEdgeRenewCertificatesResponse>;
+  /** Operator DNS automation: provider connections, adopted zones, wildcard certificates. */
+  dns: ZelavisEdgeDnsClient;
+}
+
+export interface ZelavisEdgeDnsClient {
+  providers(): Promise<{ readonly providers: readonly EdgeDnsProviderSummary[] }>;
+  connect(provider: string, input: ConnectDnsProviderInput): Promise<{ readonly provider: string; readonly revision: number; readonly connected: true }>;
+  disconnect(provider: string): Promise<void>;
+  providerZones(provider: string, cursor?: string): Promise<{ readonly zones: readonly DnsProviderZone[]; readonly next?: string }>;
+  zones(): Promise<{ readonly zones: readonly EdgeDnsZoneSummary[] }>;
+  adoptZone(apex: string, input: AdoptDnsZoneInput): Promise<EdgeDnsZoneSummary>;
+  releaseZone(apex: string): Promise<void>;
+  orderWildcard(apex: string): Promise<{ readonly certificate: ZelavisEdgeCertificateSummary }>;
 }
 
 export const fetchSdkSurface: ZelavisSdkSurfaceManifest = {
@@ -1984,7 +2196,7 @@ export const fetchSdkSurface: ZelavisSdkSurfaceManifest = {
     contracts: true,
     fetchClient: true,
     localDatabaseCore: true,
-    services: ["zelavis/app/identity", "zelavis/db"],
+    services: ["zelavis/auth", "zelavis/db"],
   },
   excludes: {
     ui: true,
@@ -2040,7 +2252,7 @@ export function createZelavisClient(
   }));
   }
 
-  function request(
+  function requestTransport(
     path: string,
     requestOptions: ZelavisClientRequestOptions = {},
   ): Promise<Response> {
@@ -2114,12 +2326,13 @@ export function createZelavisClient(
     return new URL(`${prefix}${path.startsWith("/") ? path : `/${path}`}`.replace(/\/+/g, "/"), baseUrl).toString();
   }
 
-  function json<T = unknown>(
+  function rawJson<T = unknown>(
     path: string,
     requestOptions?: ZelavisClientRequestOptions,
+    send = requestTransport,
   ): Promise<T> {
     return present(Effect.gen(function* (): Effect.fn.Return<T, IntegrationFailure> {
-    const response = (yield* integrationValue(request(path, requestOptions)));
+    const response = (yield* integrationValue(send(path, requestOptions)));
     if (!response.ok) {
       const body = (yield* integrationValue(response.clone().json().catch(() => undefined)));
       throw new ZelavisClientHttpError(response, body, `${(requestOptions?.method ?? "GET").toUpperCase()} ${path.startsWith("/") ? path : `/${path}`}`);
@@ -2128,6 +2341,61 @@ export function createZelavisClient(
     return (yield* integrationValue(response.json() as Promise<T>));
   }));
   }
+
+  const bearerHeaders = { "x-zelavis-auth-mode": "bearer" };
+  const bearerApi = createAuthClient(<T>(path: string, requestOptions?: ZelavisClientRequestOptions) =>
+    rawJson<T>(path, { ...requestOptions, credentials: "omit", headers: bearerHeaders }));
+  const session = options.authSession === undefined ? undefined
+    : createBrowserAuthSession(absoluteUrl("/auth"), bearerApi.session, options.authSession);
+
+  function request(path: string, requestOptions?: ZelavisClientRequestOptions): Promise<Response> {
+    if (session === undefined) return requestTransport(path, requestOptions);
+    return present(Effect.gen(function* () {
+      const headers = yield* integration(() => resolveHeaders(requestOptions?.headers));
+      if (headers.has("authorization")) return yield* integration(() => requestTransport(path, { ...requestOptions, headers }));
+      const tokens = yield* integration(() => Effect.runPromise(session.load()));
+      const attempt = (accessToken?: string) => integration(() => {
+        if (accessToken === undefined) headers.delete("authorization");
+        else headers.set("authorization", `Bearer ${accessToken}`);
+        headers.set("x-zelavis-auth-mode", "bearer");
+        return requestTransport(path, { ...requestOptions, headers, credentials: "omit" });
+      });
+      let response = yield* attempt(tokens?.accessToken);
+      const replayable = typeof ReadableStream === "undefined" || !(requestOptions?.body instanceof ReadableStream);
+      if (tokens !== undefined && replayable && response.status === 401) {
+        const error: unknown = yield* integration(() => response.clone().json().catch(() => undefined));
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "access_token_expired" &&
+            (yield* integration(() => Effect.runPromise(session.refresh(tokens.accessToken))))) {
+          const current = yield* integration(() => Effect.runPromise(session.load()));
+          if (current !== undefined) response = yield* attempt(current.accessToken);
+        }
+      }
+      // Auth methods that establish a bearer session return its tokens in the same envelope.
+      if (response.ok && /^\/?auth\//u.test(path) && requestOptions?.method?.toUpperCase() === "POST" &&
+          response.headers.get("content-type")?.includes("application/json")) {
+        const result: unknown = yield* integration(() => response.clone().json());
+        if (typeof result === "object" && result !== null && "status" in result && result.status === "complete" &&
+            "tokens" in result && isAuthTokenBundle(result.tokens)) {
+          const fresh = result.tokens;
+          yield* integration(() => Effect.runPromise(session.accept(fresh)));
+        }
+      }
+      return response;
+    }));
+  }
+
+  const json = <T = unknown>(path: string, requestOptions?: ZelavisClientRequestOptions): Promise<T> => rawJson<T>(path, requestOptions, request);
+  const authClient = createAuthClient(json);
+  const auth = session === undefined ? authClient : {
+    ...authClient,
+    session: {
+      ...authClient.session,
+      refresh: (input?: { readonly refreshToken?: string }) =>
+        input?.refreshToken === undefined ? Effect.runPromise(session.refreshCurrent()) : bearerApi.session.refresh(input),
+      signOut: (input?: { readonly refreshToken?: string }) =>
+        input?.refreshToken === undefined ? Effect.runPromise(session.signOut()) : bearerApi.session.signOut(input),
+    },
+  };
 
   // The last catalogue and its ETag. Every discovery still asks the server,
   // so revocation is immediate; an unchanged catalogue answers 304 and is not
@@ -2152,6 +2420,9 @@ export function createZelavisClient(
   }
 
   return {
+    mcp: createMcpSubclient({ endpoint: absoluteUrl("/runtime/mcp"), mcpPath: "/runtime/mcp", request }),
+    app: <Shape extends ZelavisAppClientShape = ZelavisAppClient>(projectId?: string, options?: ZelavisAppClientOptions) =>
+      createAppClient({ projectId, options, absoluteUrl, request, json }) as ZelavisTypedAppConnection<Shape>,
     plugins: createPluginClients(
       discoverPluginOperations,
       (path, method, body) => present(integration(() => json(path, { method, body: body as object | undefined }))),
@@ -2163,7 +2434,7 @@ export function createZelavisClient(
       refresh: () =>
         json<ZelavisMarketplaceRefreshResult>("/runtime/marketplace/allowlist/refresh", { method: "POST" }),
       services: () => json<{ services: readonly PublicServiceRegistryIdentity[] }>("/runtime/services").then((result) => result.services),
-      update: (name) => json<ServiceUpdateResult>(`/runtime/services/${encodeURIComponent(name)}/update`, { method: "POST", body: {} }),
+      update: (name, options = {}) => json<ServiceUpdateResult>(`/runtime/services/${encodeURIComponent(name)}/update`, { method: "POST", body: options }),
     },
     terminal: {
       status: () => json<ZelavisTerminalOverview>("/runtime/terminal"),
@@ -2186,13 +2457,164 @@ export function createZelavisClient(
       processes: () => json<ZelavisProcessReport>("/runtime/debug/processes"),
       updates: () => json<{ status: ZelavisUpdateStatus; history: readonly ZelavisUpdateRun[] }>("/runtime/debug/updates"),
       project: (projectId) => json<ZelavisProjectDiagnostics>(`/runtime/debug/projects/${encodeURIComponent(projectId)}`),
+      bundle: () => json<Record<string, unknown>>("/runtime/debug/bundle"),
+    },
+    usage: {
+      record: (input) => json<ZelavisUsageRecordResult>("/runtime/usage/records", { method: "POST", body: input }),
+      projectSummary: (projectId, periodMonth) =>
+        json<ZelavisProjectUsageSummary>(
+          `/runtime/usage/projects/${encodeURIComponent(projectId)}${periodMonth ? `?periodMonth=${encodeURIComponent(periodMonth)}` : ""}`,
+        ),
+      setQuota: (projectId, input) =>
+        json<{ readonly quota: ZelavisUsageQuotaPolicy }>(
+          `/runtime/usage/projects/${encodeURIComponent(projectId)}/quota`,
+          { method: "PUT", body: input },
+        ),
+      drDrills: () => json<{ readonly drills: readonly ZelavisDrDrillRecord[] }>("/runtime/usage/dr-drills"),
+      recordDrDrill: (input) =>
+        json<{ readonly drill: ZelavisDrDrillRecord }>("/runtime/usage/dr-drills", { method: "POST", body: input }),
+    },
+    planning: (projectId) => {
+      const base = `/runtime/projects/${encodeURIComponent(projectId)}/planning`;
+      return {
+        listIssues: (filter = {}) => {
+          const params = new URLSearchParams();
+          if (filter.status) params.set("status", filter.status);
+          if (filter.priority) params.set("priority", filter.priority);
+          if (filter.cycleId) params.set("cycleId", filter.cycleId);
+          if (filter.milestoneId) params.set("milestoneId", filter.milestoneId);
+          if (filter.assigneeId) params.set("assigneeId", filter.assigneeId);
+          if (filter.label) params.set("label", filter.label);
+          const q = params.toString();
+          return json<{ readonly issues: readonly ZelavisPlanningIssue[] }>(`${base}/issues${q ? `?${q}` : ""}`);
+        },
+        createIssue: (input) => json<{ readonly issue: ZelavisPlanningIssue }>(`${base}/issues`, { method: "POST", body: input }),
+        updateIssue: (issueId, patch) =>
+          json<{ readonly issue: ZelavisPlanningIssue }>(`${base}/issues/${encodeURIComponent(issueId)}`, { method: "PATCH", body: patch }),
+        deleteIssue: (issueId) =>
+          json<{ readonly deleted: boolean }>(`${base}/issues/${encodeURIComponent(issueId)}`, { method: "DELETE" }),
+        listCycles: () => json<{ readonly cycles: readonly ZelavisPlanningCycleWithProgress[] }>(`${base}/cycles`),
+        createCycle: (input) => json<{ readonly cycle: ZelavisPlanningCycle }>(`${base}/cycles`, { method: "POST", body: input }),
+        roadmap: () => json<{ readonly milestones: readonly ZelavisPlanningMilestoneWithProgress[] }>(`${base}/roadmap`),
+        createMilestone: (input) => json<{ readonly milestone: ZelavisPlanningMilestone }>(`${base}/roadmap`, { method: "POST", body: input }),
+      };
+    },
+    collaboration: (projectId) => {
+      const base = `/runtime/projects/${encodeURIComponent(projectId)}/collaboration`;
+      return {
+        heartbeat: (input) =>
+          json<{ readonly entry: ZelavisPresenceEntry; readonly peers: readonly ZelavisPresenceEntry[] }>(
+            `${base}/presence`,
+            { method: "POST", body: input },
+          ),
+        presence: (surfaceId) =>
+          json<{ readonly peers: readonly ZelavisPresenceEntry[] }>(
+            `${base}/presence${surfaceId ? `?surfaceId=${encodeURIComponent(surfaceId)}` : ""}`,
+          ),
+        getDocument: (surfaceId) =>
+          json<{ readonly document: ZelavisSharedDocumentState }>(
+            `${base}/document?surfaceId=${encodeURIComponent(surfaceId)}`,
+          ),
+        updateDocument: (input) =>
+          json<{ readonly document: ZelavisSharedDocumentState }>(`${base}/document`, { method: "PUT", body: input }),
+        listComments: (surfaceId) =>
+          json<{ readonly comments: readonly ZelavisCollaborationComment[] }>(
+            `${base}/comments${surfaceId ? `?surfaceId=${encodeURIComponent(surfaceId)}` : ""}`,
+          ),
+        addComment: (input) =>
+          json<{ readonly comment: ZelavisCollaborationComment }>(`${base}/comments`, { method: "POST", body: input }),
+        updateComment: (commentId, patch) =>
+          json<{ readonly comment: ZelavisCollaborationComment }>(
+            `${base}/comments/${encodeURIComponent(commentId)}`,
+            { method: "PATCH", body: patch },
+          ),
+        deleteComment: (commentId) =>
+          json<{ readonly deleted: boolean }>(`${base}/comments/${encodeURIComponent(commentId)}`, { method: "DELETE" }),
+        streamSnapshot: () =>
+          present(Effect.gen(function* () {
+            const response = yield* integrationValue(request(`${base}/stream`));
+            if (!response.ok || !response.body) {
+              const body = yield* integrationValue(response.clone().json().catch(() => undefined));
+              throw new ZelavisClientHttpError(response, body);
+            }
+            const reader = response.body.getReader();
+            const first = yield* integrationValue(reader.read());
+            yield* integrationValue(reader.cancel().catch(() => undefined));
+            return {
+              contentType: response.headers.get("content-type") ?? "",
+              initialEvent: first.value ? new TextDecoder().decode(first.value) : "",
+            };
+          })),
+      };
+    },
+    metrics: {
+      host: (query = {}) => {
+        const params = new URLSearchParams();
+        if (query.limit !== undefined) params.set("limit", String(query.limit));
+        if (query.since !== undefined) params.set("since", query.since);
+        const text = params.toString();
+        return json<ZelavisHostTelemetrySnapshot>(`/runtime/metrics${text ? `?${text}` : ""}`);
+      },
+      hostPrometheus: () => present(Effect.gen(function* () {
+        const response = yield* integrationValue(request("/runtime/metrics?format=prometheus"));
+        if (!response.ok) {
+          const body = yield* integrationValue(response.clone().json().catch(() => undefined));
+          throw new ZelavisClientHttpError(response, body);
+        }
+        return yield* integrationValue(response.text());
+      })),
+      hostOtlp: () => json<Record<string, unknown>>("/runtime/metrics?format=otlp"),
+      project: (projectId, query = {}) => {
+        const params = new URLSearchParams();
+        if (query.limit !== undefined) params.set("limit", String(query.limit));
+        if (query.since !== undefined) params.set("since", query.since);
+        const text = params.toString();
+        return json<ZelavisProjectTelemetrySnapshot>(`/runtime/projects/${encodeURIComponent(projectId)}/metrics${text ? `?${text}` : ""}`);
+      },
+      projectPrometheus: (projectId) => present(Effect.gen(function* () {
+        const response = yield* integrationValue(request(`/runtime/projects/${encodeURIComponent(projectId)}/metrics?format=prometheus`));
+        if (!response.ok) {
+          const body = yield* integrationValue(response.clone().json().catch(() => undefined));
+          throw new ZelavisClientHttpError(response, body);
+        }
+        return yield* integrationValue(response.text());
+      })),
+      projectOtlp: (projectId) => json<Record<string, unknown>>(`/runtime/projects/${encodeURIComponent(projectId)}/metrics?format=otlp`),
     },
     updates: {
       status: () => json<ZelavisUpdateStatus>("/runtime/updates"),
       check: () => json<ZelavisUpdateStatus>("/runtime/updates/check", { method: "POST" }),
       apply: () => json<ZelavisUpdateStatus>("/runtime/updates/apply", { method: "POST" }),
     },
+    registrar: {
+      providers: () => json("/runtime/registrar/providers"),
+      connection: () => json("/runtime/registrar/connection"),
+      connect: input => json("/runtime/registrar/connection", { method: "PUT", body: input }),
+      disconnect: () => json("/runtime/registrar/connection", { method: "DELETE" }),
+      contact: () => json("/runtime/registrar/contact"),
+      setContact: input => json("/runtime/registrar/contact", { method: "PUT", body: input }),
+      check: domains => json("/runtime/registrar/availability", { method: "POST", body: { domains } }),
+      quote: input => json("/runtime/registrar/quote", { method: "POST", body: input }),
+      order: input => json("/runtime/registrar/orders", { method: "POST", body: input }),
+      orders: (page = {}) => {
+        const query = new URLSearchParams();
+        if (page.limit !== undefined) query.set("limit", String(page.limit));
+        if (page.after !== undefined) query.set("after", page.after);
+        return json(`/runtime/registrar/orders${query.size ? `?${query}` : ""}`);
+      },
+      getOrder: id => json(`/runtime/registrar/orders/${encodeURIComponent(id)}`),
+      domains: cursor => json(`/runtime/registrar/domains${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`),
+      setNameservers: (domain, nameservers) => json(`/runtime/registrar/domains/${encodeURIComponent(domain)}/nameservers`, { method: "PUT", body: { nameservers } }),
+    },
+    email: {
+      settings: () => json<EmailSettings>("/email/settings"),
+      setSettings: (input) => json<EmailSettings>("/email/settings", { method: "PUT", body: input }),
+      sendTest: (to) => json<{ readonly id: string }>("/email/test", { method: "POST", body: { to } }),
+      deliveries: (options) => json<EmailDeliveryPage>(`/email/deliveries${emailPageQuery(options)}`),
+    },
     cloud: {
+      policy: () => json<ZelavisCloudPolicy>("/runtime/cloud/policy"),
+      setPolicy: (policy, options) => json<ZelavisCloudPolicy>("/runtime/cloud/policy", { method: "PUT", body: { policy, ...options } }),
       scaling: () => json<{ scaling: ZelavisCloudScaling }>("/runtime/cloud/scaling").then((r) => r.scaling),
       setScaling: (input) => json<{ settings: ZelavisCloudScalingSettings }>("/runtime/cloud/scaling", { method: "PUT", body: input }).then((r) => r.settings),
       connection: () => json<{ connection: ZelavisCloudConnection | null }>("/runtime/cloud").then((r) => r.connection),
@@ -2205,6 +2627,8 @@ export function createZelavisClient(
     nodes: {
       trust: () => json<{ trust: Awaited<ReturnType<ZelavisNodesClient["trust"]>> }>("/runtime/nodes/trust", { method: "POST", body: {} }).then((r) => r.trust),
       audit: () => json<{ entries: readonly ZelavisNodeEnrollmentAuditEntry[] }>("/runtime/nodes/audit").then((r) => r.entries),
+      updatePolicy: () => json<{ policy: ZelavisWorkerUpdatePolicy }>("/runtime/nodes/update-policy").then((r) => r.policy),
+      setUpdatePolicy: (input) => json<{ policy: ZelavisWorkerUpdatePolicy }>("/runtime/nodes/update-policy", { method: "PUT", body: input }).then((r) => r.policy),
       list: () => json<ZelavisNodeList>("/runtime/nodes"),
       createEnrollment: (input) => json<ZelavisNodeEnrollmentToken>("/runtime/nodes/enrollments", { method: "POST", body: input }),
       enroll: (input) => json<ZelavisNodeEnrollResult>("/runtime/nodes/enroll", { method: "POST", body: input }),
@@ -2225,124 +2649,11 @@ export function createZelavisClient(
     fabric: createFabricClient(json),
     writerLeases: createWriterLeasesClient(json),
     assistant: createAssistantClient(json, request),
-    deploymentBackends: createDeploymentBackendsClient(json),
+    isolation: createIsolationClient(json),
     agent: createAgentClient(json),
     services: createServicesClient(json),
     workloads: (projectId) => createWorkloadsClient(json, projectId),
-    auth: {
-      registrationStatus: () => json<RegistrationStatus>("/auth/registration"),
-      providers: () => json<readonly string[]>("/auth/providers"),
-      oauthProviders: () => json<readonly string[]>("/auth/oauth/providers"),
-      signUp: (provider, input) =>
-        json<ZelavisAuthSessionResult>(
-          `/auth/sign-up/${encodeURIComponent(provider)}`,
-          { method: "POST", body: input },
-        ),
-      signUpWithPassword: (input) =>
-        json<ZelavisAuthSessionResult>("/auth/sign-up/password", {
-          method: "POST",
-          body: input,
-        }),
-      signIn: (provider, input) =>
-        json<ZelavisAuthSessionResult>(
-          `/auth/authenticate/${encodeURIComponent(provider)}`,
-          { method: "POST", body: input },
-        ),
-      signInWithPassword: (input) =>
-        json<ZelavisAuthSessionResult>("/auth/authenticate/password", {
-          method: "POST",
-          body: input,
-        }),
-      signInWithOAuth: (provider) =>
-        json<{ readonly authorizationUrl: string; readonly expiresAt: string }>(
-          `/auth/oauth/${encodeURIComponent(provider)}/start`,
-          { method: "POST" },
-        ),
-      linkIdentity: (provider) =>
-        json<{ readonly authorizationUrl: string; readonly expiresAt: string }>(
-          `/auth/oauth/${encodeURIComponent(provider)}/link/start`,
-          { method: "POST" },
-        ),
-      getSession: () =>
-        json<{ readonly principal: ZelavisPrincipal }>("/auth/session"),
-      refreshSession: () =>
-        json<{ readonly token: string; readonly session: ZelavisAuthSession }>(
-          "/auth/session/rotate",
-          { method: "POST" },
-        ),
-      signOut: () => json<void>("/auth/session", { method: "DELETE" }),
-      sessions: () => json("/auth/sessions"),
-      revokeSession: (sessionId) => json<void>(`/auth/sessions/${dataName(sessionId, "session id")}`, { method: "DELETE" }),
-      recoveryProviders: () => json("/auth/recovery/providers"),
-      beginRecovery: (provider, input) => json(`/auth/recovery/${dataName(provider, "provider")}`, { method: "POST", body: input }),
-      completeRecovery: (provider, input) => json<void>(`/auth/recovery/${dataName(provider, "provider")}/complete`, { method: "POST", body: input }),
-      bootstrapStatus: () => json("/auth/bootstrap"),
-      bootstrap: (input) => json("/auth/bootstrap", { method: "POST", body: input }),
-      admin: {
-        registrationSettings: () => json<RegistrationSettings>("/auth/registration/settings"),
-        setRegistrationSettings: (input) => json<RegistrationSettings>("/auth/registration/settings", { method: "PUT", body: input }),
-        accounts: (accountId) => json(accountId === undefined ? "/auth/accounts"
-          : `/auth/accounts?${new URLSearchParams({ accountId })}`),
-        setAccountAccess: (accountId, input) => json<AccountAccessResult>(
-          `/auth/accounts/${dataName(accountId, "account id")}/access`, { method: "PUT", body: input },
-        ),
-        createAccount: (input) => json("/auth/accounts", { method: "POST", body: input }),
-        importAccounts: (input) => json("/auth/accounts/import", { method: "POST", body: input }),
-        createCredentials: (input) => json("/auth/credentials", { method: "POST", body: input }),
-        accountSessions: (accountId) => json(`/auth/accounts/${dataName(accountId, "account id")}/sessions`),
-        revokeAccountSessions: (accountId) => json(`/auth/accounts/${dataName(accountId, "account id")}/sessions`, { method: "DELETE" }),
-        revokeAccountSession: (accountId, sessionId) => json(`/auth/accounts/${dataName(accountId, "account id")}/sessions/${dataName(sessionId, "session id")}`, { method: "DELETE" }),
-        securityEvents: () => json("/auth/security/events"),
-        oauthConnections: () =>
-          present(Effect.gen(function* () {
-    return ((yield* integrationValue(json<{ readonly providers: readonly ZelavisOAuthConnection[] }>(
-            "/auth/oauth/connections",
-          )))).providers;
-  })),
-        configureOAuth: (provider, input) =>
-          present(Effect.gen(function* () {
-    return ((yield* integrationValue(json<{ readonly connection: ZelavisOAuthConnection }>(
-            `/auth/oauth/connections/${encodeURIComponent(provider)}`,
-            { method: "PUT", body: input },
-          )))).connection;
-  })),
-        removeOAuth: (provider) =>
-          json<void>(`/auth/oauth/connections/${encodeURIComponent(provider)}`, {
-            method: "DELETE",
-          }),
-        serviceAccounts: () =>
-          present(Effect.gen(function* () {
-    return ((yield* integrationValue(json<{ readonly serviceAccounts: readonly ZelavisAuthAccount[] }>(
-            "/auth/service-accounts",
-          )))).serviceAccounts;
-  })),
-        createServiceAccount: (input) =>
-          json<{
-            readonly serviceAccount: ZelavisAuthAccount;
-            readonly token: string;
-            readonly session: ZelavisAuthSession;
-          }>("/auth/service-accounts", { method: "POST", body: input }),
-        rotateServiceAccountToken: (accountId, expiresInDays) =>
-          json<{ readonly token: string; readonly session: ZelavisAuthSession }>(
-            `/auth/service-accounts/${encodeURIComponent(accountId)}/token`,
-            {
-              method: "POST",
-              body: expiresInDays === undefined ? {} : { expiresInDays },
-            },
-          ),
-        setServiceAccountTenant: (accountId, tenantId) =>
-          present(Effect.gen(function* () {
-    return ((yield* integrationValue(json<{ serviceAccount: ZelavisAuthAccount }>(
-            `/auth/service-accounts/${encodeURIComponent(accountId)}`,
-            { method: "PATCH", body: { tenantId } },
-          )))).serviceAccount;
-  })),
-        revokeServiceAccount: (accountId) =>
-          json<void>(`/auth/service-accounts/${encodeURIComponent(accountId)}`, {
-            method: "DELETE",
-          }),
-      },
-    },
+    auth,
     edge: {
       status: () => json<ZelavisEdgeStatusResponse>("/runtime/edge"),
       plan: (input) =>
@@ -2407,6 +2718,19 @@ export function createZelavisClient(
             body: input,
           },
         ))),
+      dns: {
+        providers: () => json("/runtime/edge/dns/providers"),
+        connect: (provider, input) => json(`/runtime/edge/dns/connections/${encodeURIComponent(provider)}`, { method: "PUT", body: input }),
+        disconnect: (provider) => present(integration(() => json(`/runtime/edge/dns/connections/${encodeURIComponent(provider)}`, { method: "DELETE" }))
+          .pipe(Effect.asVoid)),
+        providerZones: (provider, cursor) => json(`/runtime/edge/dns/connections/${encodeURIComponent(provider)}/zones${
+          cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`),
+        zones: () => json("/runtime/edge/dns/zones"),
+        adoptZone: (apex, input) => json(`/runtime/edge/dns/zones/${encodeURIComponent(apex)}`, { method: "PUT", body: input }),
+        releaseZone: (apex) => present(integration(() => json(`/runtime/edge/dns/zones/${encodeURIComponent(apex)}`, { method: "DELETE" }))
+          .pipe(Effect.asVoid)),
+        orderWildcard: (apex) => json(`/runtime/edge/dns/zones/${encodeURIComponent(apex)}/wildcard-certificate`, { method: "POST" }),
+      },
     },
     hostOperations: {
       catalog: () =>
@@ -2547,6 +2871,17 @@ export function createZelavisClient(
       },
       config() {
         return json<ZelavisRuntimeConfigResponse>("/runtime/config");
+      },
+      menu(options) {
+        const qs = new URLSearchParams();
+        if (options && typeof options === "object") {
+          if (options.includeDynamic === false) qs.set("includeDynamic", "false");
+          if (typeof options.projectId === "string" && options.projectId.trim()) {
+            qs.set("projectId", options.projectId.trim());
+          }
+        }
+        const suffix = qs.toString() ? `?${qs.toString()}` : "";
+        return json<ZelavisRuntimeMenuResponse>(`/runtime/menu${suffix}`);
       },
       settings() {
         return json<ZelavisDashboardSettingsResponse>("/runtime/settings");
@@ -2697,6 +3032,13 @@ function createDataClient(
           Effect.catchIf(isNotFound, () => Effect.succeed(undefined)),
         );
       })),
+      getMany: (collection, input) =>
+        present(Effect.gen(function* () {
+          return ((yield* integrationValue(post<{ documents: readonly ZelavisDataDocument[] }>(
+            `documents/${dataName(collection, "collection name")}/by-ids`,
+            input,
+          )))).documents;
+        })),
       query: (collection, input = {}) =>
         present(Effect.gen(function* () {
     return ((yield* integrationValue(post<{ documents: readonly ZelavisDataDocument[] }>(
@@ -2968,16 +3310,30 @@ function createWorkloadsClient(
     return projectPath(projectId, `${base}${suffix}`) + (params.size ? `?${params}` : "");
   };
   const id = (value: string) => dataName(value, "workload id");
+  const upload = ({ contract, ...body }: ZelavisWorkloadInput) => {
+    if (!contract) return body;
+    if (body.code === undefined) throw new TypeError("A workload contract must accompany its module source.");
+    return { ...body, code: workloadContractSource(contract) + body.code };
+  };
   return {
     health: () => json(at("/health")),
     menu: (section) => json(at(`/menu/${dataName(section, "workload section")}`)),
     list: (options) => json(at("", { projectId, type: options?.type })),
-    create: (input) => json(at(""), { method: "POST", body: { projectId, ...input } }),
+    create: (input) => json(at(""), { method: "POST", body: { projectId, type: input.type, ...upload(input) } }),
     get: (workload) => json(at(`/${id(workload)}`)),
-    update: (workload, input) => json(at(`/${id(workload)}`), { method: "PUT", body: input }),
+    update: (workload, input) => json(at(`/${id(workload)}`), { method: "PUT", body: upload(input) }),
     run: (workload, options) => json(at(`/${id(workload)}/run`), { method: "POST", body: options ?? {} }),
     logs: (options) => json(at("/logs", { projectId, workloadId: options?.workloadId })),
   };
+}
+
+/** The deliveries listing's page options as a query string. */
+function emailPageQuery(options?: { readonly limit?: number; readonly after?: string }): string {
+  const query = new URLSearchParams();
+  if (options?.limit !== undefined) query.set("limit", String(options.limit));
+  if (options?.after !== undefined) query.set("after", options.after);
+  const text = query.toString();
+  return text ? `?${text}` : "";
 }
 
 function projectPath(projectId: string, action?: string): string {
@@ -3020,13 +3376,40 @@ function createProjectsClient(
   return {
     domains: projectId => json<ProjectDomainList>(projectPath(projectId, "domains")),
     addDomain: (projectId, input) => json<ProjectDomain>(projectPath(projectId, "domains"), { method: "POST", body: input }),
+    hostedZones: projectId => json<ProjectHostedZones>(projectPath(projectId, "domains/hosted-zones")),
     verifyDomain: (projectId, hostname, input) => json<ProjectDomain>(
       projectPath(projectId, `domains/${encodeURIComponent(hostname)}/verify`), { method: "POST", body: input }),
     removeDomain: (projectId, hostname, expectedRevision) => json<RemoveProjectDomainResult>(
       projectPath(projectId, `domains/${encodeURIComponent(hostname)}?revision=${expectedRevision}`), { method: "DELETE" }),
     registrationSettings: (projectId) => json<RegistrationSettings>(projectPath(projectId, "auth/registration/settings")),
+    authMethodSettings: (projectId) => json(projectPath(projectId, "auth/methods/settings")),
+    setAuthMethodSettings: (projectId, input) => json(projectPath(projectId, "auth/methods/settings"), { method: "PUT", body: input }),
+    passkeySettings: (projectId) => json(projectPath(projectId, "auth/passkeys/settings")),
+    setPasskeySettings: (projectId, input) => json(projectPath(projectId, "auth/passkeys/settings"), { method: "PUT", body: input }),
+    oauthConnections: (projectId) => json(projectPath(projectId, "auth/oauth/connections")),
+    configureOAuthConnection: (projectId, provider, input) =>
+      json(projectPath(projectId, `auth/oauth/connections/${dataName(provider, "provider")}`), { method: "PUT", body: input }),
+    removeOAuthConnection: (projectId, provider) =>
+      json<void>(projectPath(projectId, `auth/oauth/connections/${dataName(provider, "provider")}`), { method: "DELETE" }),
+    mfaPolicy: (projectId) => json(projectPath(projectId, "auth/mfa/policy")),
+    setMfaPolicy: (projectId, input) => json(projectPath(projectId, "auth/mfa/policy"), { method: "PUT", body: input }),
+    rotateAuthKeys: (projectId) => json(projectPath(projectId, "auth/keys/rotate"), { method: "POST", body: {} }),
     setRegistrationSettings: (projectId, input) => json<RegistrationSettings>(
       projectPath(projectId, "auth/registration/settings"), { method: "PUT", body: input },
+    ),
+    emailSettings: (projectId) => json<EmailSettings>(projectPath(projectId, "email/settings")),
+    setEmailSettings: (projectId, input) => json<EmailSettings>(projectPath(projectId, "email/settings"), { method: "PUT", body: input }),
+    sendTestEmail: (projectId, to) => json<{ readonly id: string }>(projectPath(projectId, "email/test"), { method: "POST", body: { to } }),
+    emailDeliveries: (projectId, options) => json<EmailDeliveryPage>(`${projectPath(projectId, "email/deliveries")}${emailPageQuery(options)}`),
+    invitations: (projectId, options) => json(`${projectPath(projectId, "auth/invitations")}${invitationPageQuery(options)}`),
+    invite: (projectId, input) => json(projectPath(projectId, "auth/invitations"), { method: "POST", body: input }),
+    resendInvitation: (projectId, id) => json(projectPath(projectId, `auth/invitations/${dataName(id, "invitation id")}/resend`), { method: "POST" }),
+    revokeInvitation: (projectId, id) => json(projectPath(projectId, `auth/invitations/${dataName(id, "invitation id")}`), { method: "DELETE" }),
+    roles: (projectId) => json<RoleCatalogueView>(projectPath(projectId, "auth/roles")),
+    createRole: (projectId, input) => json<RoleCatalogueView>(projectPath(projectId, "auth/roles"), { method: "POST", body: input }),
+    updateRole: (projectId, roleId, input) => json<RoleCatalogueView>(projectPath(projectId, `auth/roles/${dataName(roleId, "role id")}`), { method: "PUT", body: input }),
+    deleteRole: (projectId, roleId, expectedRevision) => json<RoleCatalogueView>(
+      `${projectPath(projectId, `auth/roles/${dataName(roleId, "role id")}`)}${revisionQuery(expectedRevision)}`, { method: "DELETE" },
     ),
     setAccountAccess: (projectId, accountId, input) => json<AccountAccessResult>(
       projectPath(projectId, `auth/accounts/${dataName(accountId, "account id")}/access`),
@@ -3047,6 +3430,12 @@ function createProjectsClient(
       present(Effect.gen(function* () {
     return ((yield* integrationValue(json<ProjectBody>("/runtime/projects", { method: "POST", body: input })))).project;
   })),
+    clone: (sourceProjectId, input = {}) =>
+      present(Effect.gen(function* () {
+    return ((yield* integrationValue(json<ProjectBody>(projectPath(sourceProjectId, "clone"), { method: "POST", body: input })))).project;
+  })),
+    pruneExpiredPreviews: (input = {}) =>
+      json<ZelavisPrunePreviewsResult>("/runtime/projects/previews/prune", { method: "POST", body: input }),
     update: (projectId, input) =>
       present(Effect.gen(function* () {
     return ((yield* integrationValue(json<ProjectBody>(projectPath(projectId), { method: "PATCH", body: input })))).project;
@@ -3061,6 +3450,17 @@ function createProjectsClient(
         body: input ?? {},
       })))).project;
   })),
+    updatePolicy: (projectId) =>
+      json<{ policy: ZelavisProjectUpdatePolicy }>(projectPath(projectId, "update-policy")).then((result) => result.policy),
+    setUpdatePolicy: (projectId, policy) =>
+      json<{ policy: ZelavisProjectUpdatePolicy }>(projectPath(projectId, "update-policy"), {
+        method: "PUT",
+        body: policy,
+      }).then((result) => result.policy),
+    firecrackerMigration: (projectId) => json(projectPath(projectId, "firecracker-migration")),
+    setFirecrackerMigration: (projectId, policy) => json<{ migration: FirecrackerMigrationState }>(
+      projectPath(projectId, "firecracker-migration"), { method: "PUT", body: policy },
+    ).then((result) => result.migration),
     logs: (projectId) =>
       present(Effect.gen(function* () {
     return ((yield* integrationValue(json<{ logs: readonly ZelavisProjectLogEntry[] }>(projectPath(projectId, "logs"))))).logs;
@@ -3235,10 +3635,19 @@ export interface ZelavisEventsApi {
 
 export type { PluginFrontendBehavior, PluginSetupHandler } from "../core/service/context.js";
 
+export interface ZelavisOperationDeclaration extends ZelavisServerRoute {
+  resource: string;
+  action: string;
+  docstring?: string;
+  schemas?: ZelavisOperationSchemas;
+}
+
 export interface ZelavisSdk {
   readonly operations: {
-    create(operation: ZelavisServerRoute & { resource: string; action: string }): void;
+    create(operation: ZelavisOperationDeclaration): void;
   };
+  readonly action: typeof definePluginAction;
+  readonly workload: typeof defineWorkload;
   readonly plugins: RegisteredPluginApis;
   readonly routes: ZelavisRoutesApi;
   readonly commands: ZelavisCommandsApi;
@@ -3252,20 +3661,46 @@ export interface ZelavisSdk {
 
 export const zelavis: ZelavisSdk = {
   operations: {
-    create({ resource, action, ...route }) {
+    create({ resource, action, docstring, schemas, ...route }) {
       const context = requireActivePluginContext("zelavis.operations.create");
       validateOperationName(resource);
       validateOperationName(action);
       if (!/^\/(?:[a-zA-Z0-9_-]+|:[a-zA-Z][a-zA-Z0-9]*)(?:\/(?:[a-zA-Z0-9_-]+|:[a-zA-Z][a-zA-Z0-9]*))*$/.test(route.path)) {
         throw new TypeError("Plugin operations require a resource path beginning with / without wildcards, queries or traversal.");
       }
-      if (!route.spec) throw new TypeError("Plugin operations require a documented route spec.");
+      if (!route.spec && !schemas) {
+        throw new TypeError("Plugin operations require a documented route spec.");
+      }
       if (context.routes.some((item) => item.meta?.pluginResource === resource && item.meta?.pluginAction === action)) {
         throw new TypeError(`Duplicate plugin operation: ${resource}.${action}`);
       }
-      context.routes.push({ ...route, meta: { ...route.meta, pluginResource: resource, pluginAction: action } });
+      const moduleDoc =
+        context.docstrings.get(route.id) ??
+        (route.spec?.operationId ? context.docstrings.get(route.spec.operationId) : undefined) ??
+        context.docstrings.get(`${resource}.${action}`);
+      const fnDoc = extractFunctionDocstring(route.handler);
+      const explicitDoc = docstring ? parseDocstring(docstring) : undefined;
+      const mergedDoc = mergeDocstrings(explicitDoc, mergeDocstrings(moduleDoc, fnDoc));
+      const spec = (schemas || mergedDoc)
+        ? compileOperationSpec({
+            id: route.id,
+            operationId: route.spec?.operationId ?? `${context.manifest.zelavis?.namespace ?? "plugin"}_${resource}_${action}`,
+            method: route.method,
+            path: route.path,
+            summary: route.spec?.summary,
+            description: route.spec?.description,
+            docstring: mergedDoc,
+            tags: route.spec?.tags,
+            schemas,
+            mcp: route.spec?.mcp,
+            baseSpec: route.spec,
+          })
+        : route.spec!;
+      context.routes.push({ ...route, spec, meta: { ...route.meta, pluginResource: resource, pluginAction: action } });
     },
   },
+  action: definePluginAction,
+  workload: defineWorkload,
   plugins: pluginsProxy,
   routes: {
     create(routes) {

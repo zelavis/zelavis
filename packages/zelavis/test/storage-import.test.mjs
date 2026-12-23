@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createLocalFileStorage } from "../dist/adapters/_shared.js";
+import { createLocalFileStorage } from "../dist/adapters/storage/local-storage.js";
 import { copyStorageFiles, resolveStorageEndpointGroup } from "../dist/platform/storage.js";
 
 const scratch = (t) => { const d = mkdtempSync(join(tmpdir(), "zv-media-import-")); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };

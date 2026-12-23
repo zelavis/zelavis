@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { pruneServicePackages } from "../dist/adapters/_local-runtime.js";
+import { pruneServicePackages } from "../dist/adapters/services/package-installer.js";
 
 async function scratch(t) {
   const directory = await mkdtemp(join(tmpdir(), "zv-lifecycle-"));

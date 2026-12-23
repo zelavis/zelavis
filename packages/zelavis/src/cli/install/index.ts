@@ -2,11 +2,12 @@ import { Effect, Scope } from "effect";
 import { integration, IntegrationFailure, present, type TaggedFailure } from "../../core/runtime/effect-boundary.js";
 import { assertInstallationInstance, assertInstallationPort, installationInstanceScope } from "../../core/runtime/installation-instance.js";
 import { runWorkerInstallProgram } from "./worker.js";
-import { acquireNodeInstallerLock } from "../../adapters/_local-ownership.js";
+import { acquireNodeInstallerLock } from "../../adapters/runtime/_local-ownership.js";
 import { preflightZelavisInstallProgram } from "../../core/runtime/installation-health.js";
-import { createNodeInstallHost, nodeInstallationPaths, nodeUserInstallationPaths, assertNodeInstallationPrivilege } from "../../adapters/_install-host.js";
-import { firstRoutableAddress } from "../../adapters/_host-address.js";
-import { assembleNpmReleaseTreeProgram } from "../../adapters/_release-tree.js";
+import { createNodeInstallHost, nodeInstallationPaths, nodeUserInstallationPaths, assertNodeInstallationPrivilege } from "../../adapters/installation/_install-host.js";
+import { firstRoutableAddress } from "../../adapters/network/_host-address.js";
+import { assembleNpmReleaseTreeProgram } from "../../adapters/installation/_release-tree.js";
+import { prepareFirecrackerGuestIfSupportedProgram, STAGE_ONLY_FIRECRACKER_PREPARE_TIMEOUT_MS } from "../../adapters/installation/_firecracker-prepare.js";
 import { executeZelavisInstallationPlanProgram, planZelavisReleaseInstallProgram, validateInstallationPaths, readNativeInstallationReceiptProgram, type ZelavisNativeInstallationReceipt } from "../../core/runtime/installation-plan.js";
 
 /** Host-local acquisition and execution of the shared installation plan. */
@@ -94,11 +95,27 @@ const runReleaseInstallProgram = Effect.fn("InstallationCLI.runReleaseInstall")(
         (yield* integration(() => host.execute({ kind: "copy", source: npmPrepared!, path: release })));
       }
       if (system) yield* integration(() => host.execute({ kind: "command", command: "chown", args: ["-R", "root:root", release] }));
-      console.log(json ? JSON.stringify({ prepared: prepared.version, release }) : `Prepared Zelavis ${prepared.version} at ${release}. Nothing was switched or restarted.`);
+      const firecrackerProfile = yield* prepareFirecrackerGuestIfSupportedProgram({
+        system, user, dryRun: false, instance, prefix: paths.prefix, releasePath: release,
+        timeoutMs: STAGE_ONLY_FIRECRACKER_PREPARE_TIMEOUT_MS,
+      });
+      if (json) {
+        console.log(JSON.stringify({
+          prepared: prepared.version,
+          release,
+          ...(firecrackerProfile.status === "skipped" ? {} : { firecrackerProfile }),
+        }));
+      } else {
+        console.log(`Prepared Zelavis ${prepared.version} at ${release}. Nothing was switched or restarted.`);
+        if (firecrackerProfile.status === "ready") console.log(firecrackerProfile.detail);
+        else if (firecrackerProfile.status === "failed") {
+          console.error(`Warning: Firecracker guest preparation failed (${firecrackerProfile.reason}). Rerun: ${firecrackerProfile.retryCommand}`);
+        }
+      }
       return;
     }
     if (live && !user && !system) return yield* new IntegrationFailure(new Error("--live swaps a running installation; there is nothing to swap here."));
-    const { stopPlatform } = (yield* preflightZelavisInstallProgram({ host, paths, system: probeSystem, user, force, otherPrefixes, port, live }));
+    const { stopPlatform } = (yield* preflightZelavisInstallProgram({ host, paths, system: dryRun ? probeSystem : system, user, force, otherPrefixes, port, live }));
     // The bootstrap fetched the private Node and the package; this completes the tree.
     if (npmPrepared) (yield* assembleNpmReleaseTreeProgram(npmPrepared));
     port ??= ((yield* readNativeInstallationReceiptProgram(host, paths.prefix, instance)))?.port ?? 3000;
@@ -111,8 +128,22 @@ const runReleaseInstallProgram = Effect.fn("InstallationCLI.runReleaseInstall")(
     }
     for (const warning of plan.warnings) console.error(warning);
     const output = (yield* executeZelavisInstallationPlanProgram(host, plan));
-    if (json) console.log(JSON.stringify({ installed: true, plan, output }, null, 2));
-    else {
+    const releasePath = plan.installation.path.endsWith("/platform/dist/cli.js")
+      ? plan.installation.path.slice(0, -"/platform/dist/cli.js".length)
+      : "";
+    const firecrackerProfile = live
+      ? ({ status: "skipped", reason: "Live handover skips guest assembly; stage-only prepares new releases ahead of handover." } as const)
+      : (yield* prepareFirecrackerGuestIfSupportedProgram({
+          system, user, dryRun: false, instance, prefix: paths.prefix, releasePath,
+        }));
+    if (json) {
+      console.log(JSON.stringify({
+        installed: true,
+        plan,
+        output,
+        ...(firecrackerProfile.status === "skipped" ? {} : { firecrackerProfile }),
+      }, null, 2));
+    } else {
       const productionIngress = system && instance === "default";
       const address = productionIngress || (system && bindPublic) ? serverAddress() : "127.0.0.1";
       console.log(`Zelavis instance ${instance} installed.\nOpen the dashboard: http://${address}${productionIngress ? "" : `:${port}`}/zelavis/`);
@@ -120,6 +151,10 @@ const runReleaseInstallProgram = Effect.fn("InstallationCLI.runReleaseInstall")(
       if (productionIngress) console.log(`Traefik serves production ingress on ports 80 and 443. Claim the owner account now and add a hostname with HTTPS in the setup wizard. The management listener uses port ${port}.`);
       if (system && !productionIngress && !bindPublic) console.log(`This instance listens on 127.0.0.1 only. From your local machine: ssh -N -L ${port}:127.0.0.1:${port} <user>@<server>`);
       for (const line of output) console.log(line);
+      if (firecrackerProfile.status === "ready") console.log(firecrackerProfile.detail);
+      else if (firecrackerProfile.status === "failed") {
+        console.error(`Warning: Firecracker guest preparation failed (${firecrackerProfile.reason}). Rerun: ${firecrackerProfile.retryCommand}`);
+      }
     }
   }
 });

@@ -8,7 +8,7 @@ import { readFile, rm, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { isAlive, processAgeMs } from '../dist/adapters/_agent-process-runner.js';
+import { isAlive, processAgeMs } from '../dist/adapters/agent/_agent-process-runner.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/agent-survival-proof.mjs', import.meta.url));
 const posix = process.platform !== 'win32';

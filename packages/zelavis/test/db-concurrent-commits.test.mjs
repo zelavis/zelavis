@@ -5,10 +5,8 @@
 // and writes are asynchronous, two of those in flight at once read the same
 // value, and the second write replaces the first: a transaction that returned
 // successfully and left no trace, or one identifier handed to two objects.
-// SQLite hid this by being synchronous. LMDB and RocksDB each lost 31 of 32
-// concurrent commits without an error, and RocksDB through `rocksdb-js` refused
-// them as write conflicts instead. The store serializes its writers so neither
-// can happen.
+// SQLite hid this by being synchronous. RocksDB can reject overlapping
+// transactions as write conflicts. The store serializes writes per partition.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,10 +22,10 @@ const COUNT = 64;
 const engines = [
   ["sqlite", true,
     async (dir) => (await import("../dist/db/engines/node-sqlite.js")).makeNodeSqliteStore("acme", dir)],
-  ["lmdb", engineAvailable("lmdb"),
-    async (dir) => (await import("../dist/db/engines/lmdb.js")).makeLmdbStore("acme", dir)],
   ["rocksdb-js", engineAvailable("@harperfast/rocksdb-js"),
     async (dir) => (await import("../dist/db/engines/rocksdb-js.js")).makeRocksdbJsStore("acme", dir)],
+  ["rocksdb-js-power", engineAvailable("@harperfast/rocksdb-js"),
+    async (dir) => (await import("../dist/db/engines/rocksdb-js.js")).makeRocksdbJsStore("acme", dir, { durability: "power" })],
 ];
 
 for (const [engine, available, open] of engines) {

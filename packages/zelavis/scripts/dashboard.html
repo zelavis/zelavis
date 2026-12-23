@@ -17,7 +17,6 @@
             border: '#1f2433',
             sqlite: '#06b6d4',
             rocksdb: '#a855f7',
-            lmdb: '#10b981',
             libsql: '#f59e0b',
           }
         }
@@ -55,9 +54,9 @@
     }
   </style>
 </head>
-<!-- Historical benchmark data: libSQL measurements below refer to a retired adapter. Supported current engines are SQLite, LMDB and RocksDB. -->
+<!-- Historical benchmark data: libSQL measurements below refer to a retired adapter. Supported current engines are SQLite and RocksDB. -->
 <body class="min-h-screen flex flex-col custom-scroll">
-  <aside class="p-4 text-center bg-amber-950 text-amber-100">Historical benchmark report. libSQL is retired; current supported engines are SQLite, LMDB and RocksDB.</aside>
+  <aside class="p-4 text-center bg-amber-950 text-amber-100">Historical benchmark report. libSQL is retired; current supported engines are SQLite and RocksDB.</aside>
 
   <!-- Top Navigation Bar -->
   <header class="border-b border-border/80 sticky top-0 z-50 glass-panel">
@@ -100,7 +99,7 @@
         <div>
           <h1 class="text-2xl md:text-3xl font-extrabold text-white tracking-tight">Storage Engine Evaluation</h1>
           <p class="text-slate-400 text-sm mt-1 max-w-2xl">
-            Comparing <code class="text-cyan-400">node-sqlite</code>, <code class="text-emerald-400">lmdb</code>, <code class="text-purple-400">rocksdb-js</code>, and <code class="text-amber-400">libsql</code> on identical multi-model workloads through the unified <code class="text-indigo-400">KvEngine</code> ordered key-value interface.
+            Comparing <code class="text-cyan-400">node-sqlite</code>, <code class="text-purple-400">rocksdb-js</code>, and <code class="text-amber-400">libsql</code> on identical multi-model workloads through the unified <code class="text-indigo-400">KvEngine</code> ordered key-value interface.
           </p>
         </div>
 
@@ -109,10 +108,6 @@
           <div class="flex items-center gap-1.5">
             <span class="w-3 h-3 rounded-full bg-cyan-400 inline-block"></span>
             <span>node-sqlite</span>
-          </div>
-          <div class="flex items-center gap-1.5">
-            <span class="w-3 h-3 rounded-full bg-emerald-400 inline-block"></span>
-            <span>lmdb</span>
           </div>
           <div class="flex items-center gap-1.5">
             <span class="w-3 h-3 rounded-full bg-purple-400 inline-block"></span>
@@ -126,7 +121,7 @@
       </div>
 
       <!-- Quick Executive Summary Cards -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
         <!-- Card 1 -->
         <div class="glass-panel p-4 rounded-2xl relative overflow-hidden group">
           <div class="absolute -right-4 -top-4 w-24 h-24 bg-cyan-500/10 rounded-full blur-xl group-hover:bg-cyan-500/20 transition"></div>
@@ -144,21 +139,6 @@
 
         <!-- Card 2 -->
         <div class="glass-panel p-4 rounded-2xl relative overflow-hidden group">
-          <div class="absolute -right-4 -top-4 w-24 h-24 bg-emerald-500/10 rounded-full blur-xl group-hover:bg-emerald-500/20 transition"></div>
-          <div class="text-xs font-mono uppercase text-slate-400 mb-1 flex items-center justify-between">
-            <span>In-Memory Reads</span>
-            <span class="text-emerald-400 font-bold">2.6ms scans</span>
-          </div>
-          <div class="text-lg font-bold text-white flex items-center gap-2">
-            <span>LMDB</span>
-          </div>
-          <div class="text-xs text-slate-400 mt-2">
-            Fastest read latency via zero-copy mmap. Best for single-node in-RAM read-heavy caches.
-          </div>
-        </div>
-
-        <!-- Card 3 -->
-        <div class="glass-panel p-4 rounded-2xl relative overflow-hidden group">
           <div class="absolute -right-4 -top-4 w-24 h-24 bg-purple-500/10 rounded-full blur-xl group-hover:bg-purple-500/20 transition"></div>
           <div class="text-xs font-mono uppercase text-slate-400 mb-1 flex items-center justify-between">
             <span>Storage Density</span>
@@ -172,7 +152,7 @@
           </div>
         </div>
 
-        <!-- Card 4 -->
+        <!-- Card 3 -->
         <div class="glass-panel p-4 rounded-2xl relative overflow-hidden group">
           <div class="absolute -right-4 -top-4 w-24 h-24 bg-amber-500/10 rounded-full blur-xl group-hover:bg-amber-500/20 transition"></div>
           <div class="text-xs font-mono uppercase text-slate-400 mb-1 flex items-center justify-between">
@@ -202,7 +182,6 @@
               <h3 class="font-bold text-white text-base">Batch Ingestion Throughput</h3>
               <p class="text-xs text-slate-400">Objects ingested per second with all index lenses written (Higher is better)</p>
             </div>
-            <span class="text-xs font-mono text-emerald-400 bg-emerald-500/10 px-2 py-1 rounded-md border border-emerald-500/20">LMDB: 22,604 /s</span>
           </div>
           <div class="h-64">
             <canvas id="chart-ingest"></canvas>
@@ -307,8 +286,8 @@
           </div>
           <div class="bg-slate-900/60 p-4 rounded-xl border border-border">
             <span class="text-xs text-slate-400 font-mono">Point Read by ID</span>
-            <div class="text-2xl font-bold text-emerald-400 mt-1">8.10 μs</div>
-            <div class="text-xs text-slate-500 mt-1">findById with full JSON payload decode</div>
+            <div class="text-2xl font-bold text-emerald-400 mt-1">10.57 μs</div>
+            <div class="text-xs text-slate-500 mt-1">rocksdb-js findById with full JSON payload decode</div>
           </div>
           <div class="bg-slate-900/60 p-4 rounded-xl border border-border">
             <span class="text-xs text-slate-400 font-mono">HTTP Route Overhead</span>
@@ -427,7 +406,6 @@
               <option value="rocksdb-js">rocksdb-js</option>
               <option value="rocksdb">rocksdb</option>
               <option value="libsql">libsql</option>
-              <option value="lmdb">lmdb</option>
             </select>
           </label>
         </div>
@@ -711,23 +689,6 @@
             </ul>
           </div>
 
-          <!-- LMDB -->
-          <div class="p-5 rounded-xl border border-emerald-500/30 bg-emerald-950/10">
-            <div class="flex items-center justify-between mb-2">
-              <span class="font-bold text-emerald-400 text-base">LMDB (In-Memory Microsecond Cache)</span>
-              <span class="text-xs font-mono bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded">Zero-Copy Reads</span>
-            </div>
-            <p class="text-xs text-slate-300 leading-relaxed mb-4">
-              Memory-mapped B+tree delivering sub-microsecond point reads and scans. Shared across multiple Node.js worker processes on a host without IPC overhead.
-            </p>
-            <ul class="text-xs font-mono space-y-1.5 text-slate-400">
-              <li>✔ Blazing-fast in-memory read throughput (22k+ obj/s)</li>
-              <li>✔ Instant cache warmth across host restarts</li>
-              <li>✖ High disk footprint & slow unbatched writes (200 tx/s)</li>
-              <li>✖ Can trigger container cgroup OOM when cold</li>
-            </ul>
-          </div>
-
           <!-- libSQL -->
           <div class="p-5 rounded-xl border border-amber-500/30 bg-amber-950/10">
             <div class="flex items-center justify-between mb-2">
@@ -838,21 +799,6 @@
           measureMs: 39.05,
           diskKb: 6672
         },
-        {
-          engine: "lmdb",
-          ingestMs: 1106,
-          ingestPerSec: 22604,
-          postingScanMs: 2.67,
-          postingRows: 4214,
-          crossModelMs: 7.88,
-          crossRows: 252,
-          orderedPageMs: 0.07,
-          orderedRows: 0,
-          pointReadMs: 1.33,
-          identityLookupMs: 2.35,
-          measureMs: 15.96,
-          diskKb: 51676
-        }
       ]
     };
 
@@ -913,19 +859,6 @@
           createIndexMs: 807.73,
           httpRouteAvgUs: 36.65
         },
-        {
-          engine: "lmdb",
-          singleInsertPerSec: 104,
-          singleInsertAvgMs: 9.572,
-          batchInsertPerSec: 36320,
-          findByIdAvgUs: 8.10,
-          findPage20PagesMs: 6.73,
-          findManyCategoryMs: 4.48,
-          updatePerSec: 181,
-          deletePerSec: 190,
-          createIndexMs: 580.69,
-          httpRouteAvgUs: 15.72
-        }
       ]
     };
 
@@ -948,7 +881,6 @@
 
     const ENGINE_COLORS = {
       'node-sqlite': '#06b6d4',
-      'lmdb': '#10b981',
       'rocksdb-js': '#a855f7',
       'rocksdb': '#9333ea',
       'libsql': '#f59e0b',

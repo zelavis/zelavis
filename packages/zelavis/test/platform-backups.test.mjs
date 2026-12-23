@@ -10,7 +10,7 @@ import { writeFile } from "node:fs/promises";
 import { backupsHost } from "../dist/db/node-backups.js";
 import { InvalidBackup } from "../dist/db/errors.js";
 import { platformBackupRoutes, systemStoreComponent } from "../dist/platform/platform-backups.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 import { runSystemStoreCommand } from "../dist/cli/system-store.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { runBackupsCommand } from "../dist/cli/backups.js";

@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { integration, IntegrationFailure, present, type TaggedFailure } from "../core/runtime/effect-boundary.js";
 import { createZelavisClient, type ZelavisProcessReport } from "../sdk/fetch.js";
 
-const usage = "zelavis debug processes|updates|project <id> [--url URL] [--token TOKEN] [--json]";
+const usage = "zelavis debug processes|updates|bundle|project <id> [--url URL] [--token TOKEN] [--json]";
 
 const render = (report: ZelavisProcessReport) => {
   const lines = [`${report.processes.length} Zelavis process(es) of ${report.user} at ${report.generatedAt}${report.truncated ? " (list truncated)" : ""}`];
@@ -23,7 +23,7 @@ const runDebugCommandProgram = Effect.fn("DebugCLI.run")(function* (args: readon
   let json = false;
   const [subject, ...rest] = args;
   if (subject === "--help" || subject === "-h" || subject === undefined) { console.log(usage); return; }
-  if (subject !== "processes" && subject !== "project" && subject !== "updates") return yield* new IntegrationFailure(new Error(`Unknown debug subject "${subject}". ${usage}`));
+  if (subject !== "processes" && subject !== "project" && subject !== "updates" && subject !== "bundle") return yield* new IntegrationFailure(new Error(`Unknown debug subject "${subject}". ${usage}`));
   let projectId: string | undefined;
   if (subject === "project") {
     projectId = rest.shift();
@@ -63,6 +63,11 @@ const runDebugCommandProgram = Effect.fn("DebugCLI.run")(function* (args: readon
       for (const line of run.log ?? []) lines.push(`    ${line}`);
     }
     console.log(lines.join("\n"));
+    return;
+  }
+  if (subject === "bundle") {
+    const bundle = yield* integration(() => client.debug.bundle());
+    console.log(JSON.stringify(bundle, null, 2));
     return;
   }
   const report = yield* integration(() => client.debug.processes());

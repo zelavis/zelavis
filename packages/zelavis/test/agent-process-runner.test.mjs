@@ -7,7 +7,7 @@ import { join } from "node:path";
 import {
   createLocalAgentProcessRunner,
   MAX_AGENT_PROCESS_LINE_LENGTH,
-} from "../dist/adapters/_agent-process-runner.js";
+} from "../dist/adapters/agent/_agent-process-runner.js";
 
 async function script(source) {
   const directory = await mkdtemp(join(tmpdir(), "zelavis-agent-"));

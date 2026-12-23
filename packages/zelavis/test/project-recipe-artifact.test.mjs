@@ -6,14 +6,14 @@ import { join } from "node:path";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { resolveBundledServiceDirectory } from "../dist/adapters/_local-runtime.js";
+import { resolveBundledServiceDirectory } from "../dist/adapters/services/local-services.js";
 import {
   ensureRecipeArtifact,
   loadRecipeArtifact,
   materializeRecipeArtifact,
   digestArtifactDirectory,
   RecipeArtifactError,
-} from "../dist/adapters/_recipe-artifact.js";
+} from "../dist/adapters/recipes/_recipe-artifact.js";
 
 const OWNER = { principal: { id: "owner", type: "user", roles: ["owner"], permissions: ["*"] } };
 
@@ -205,7 +205,7 @@ test("a recipe the marketplace offered but this install never installed is fetch
 });
 
 test("a host verifies a recipe's identity only, so a manifest newer than its code still verifies; loading judges it", async (t) => {
-  const { verifyRecipeArtifact, loadRecipeArtifact } = await import("../dist/adapters/_recipe-artifact.js");
+  const { verifyRecipeArtifact, loadRecipeArtifact } = await import("../dist/adapters/recipes/_recipe-artifact.js");
   const root = await mkdtemp(join(tmpdir(), "zelavis-identity-only-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, "source");

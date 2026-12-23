@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { present, integrationValue, type IntegrationFailure } from "../../core/runtime/effect-boundary.js";
-import { createNodeInstallHost, nodeInstallationPaths, nodeUserInstallationPaths } from "../../adapters/_install-host.js";
+import { createNodeInstallHost, nodeInstallationPaths, nodeUserInstallationPaths } from "../../adapters/installation/_install-host.js";
 import { inspectZelavisInstallation } from "../../core/runtime/installation-health.js";
 import { readInstallationRole } from "../../core/runtime/installation-plan.js";
 import { inspectZelavisWorker, readWorkerReceipt } from "../../core/runtime/worker-installation-plan.js";

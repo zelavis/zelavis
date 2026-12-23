@@ -7,6 +7,7 @@ import type {
 import type { ZelavisRequestAuthenticator } from "../runtime/authentication.js";
 import type { ZelavisServiceAppDefinition, ZelavisServiceMenuDefinition } from "./definition.js";
 import type { ZelavisPackageManifest } from "./manifest.js";
+import type { ParsedDocstring } from "../runtime/docstring.js";
 
 export interface ZelavisCommandDefinition {
   name: string;
@@ -34,6 +35,7 @@ export interface PluginExecutionContext {
   authenticators: ZelavisRequestAuthenticator[];
   providers: Map<string, unknown>;
   metadata: Record<string, unknown>;
+  docstrings: ReadonlyMap<string, ParsedDocstring>;
   frontend?: PluginFrontendBehavior;
   setup?: PluginSetupHandler;
   /**
@@ -93,6 +95,7 @@ export function getPluginContextStorage(): PluginContextStorage {
 
 export function createPluginExecutionContext(
   manifest: ZelavisPackageManifest,
+  docstrings: ReadonlyMap<string, ParsedDocstring> = new Map(),
 ): PluginExecutionContext {
   return {
     name: manifest.name,
@@ -106,6 +109,7 @@ export function createPluginExecutionContext(
     authenticators: [],
     providers: new Map(),
     metadata: {},
+    docstrings,
   };
 }
 

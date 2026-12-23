@@ -1,9 +1,9 @@
 {
   "name": "zelavis",
-  "version": "2.0.0-alpha.44",
+  "version": "2.0.0-alpha.47",
   "private": false,
   "description": "Open, self-hostable App Platform and embeddable backend framework.",
-  "license": "MIT",
+  "license": "AGPL-3.0-only AND MIT AND Apache-2.0",
   "author": "Ivan Jeremic",
   "type": "module",
   "bin": {
@@ -36,6 +36,14 @@
       "types": "./dist/edge/routes.d.ts",
       "import": "./dist/edge/routes.js"
     },
+    "./edge/dns-provider": {
+      "types": "./dist/edge/dns-provider.d.ts",
+      "import": "./dist/edge/dns-provider.js"
+    },
+    "./edge/registrar-provider": {
+      "types": "./dist/edge/registrar-provider.d.ts",
+      "import": "./dist/edge/registrar-provider.js"
+    },
     "./edge/traefik": {
       "types": "./dist/edge/traefik-compiler.d.ts",
       "import": "./dist/edge/traefik-compiler.js"
@@ -60,9 +68,13 @@
       "types": "./dist/app/index.d.ts",
       "import": "./dist/app/index.js"
     },
-    "./app/identity": {
-      "types": "./dist/app/identity/index.d.ts",
-      "import": "./dist/app/identity/index.js"
+    "./auth": {
+      "types": "./dist/auth/index.d.ts",
+      "import": "./dist/auth/index.js"
+    },
+    "./app/email": {
+      "types": "./dist/app/email/index.d.ts",
+      "import": "./dist/app/email/index.js"
     },
     "./db": {
       "types": "./dist/db/index.d.ts",
@@ -76,10 +88,6 @@
       "types": "./dist/db/node-host.d.ts",
       "import": "./dist/db/node-host.js"
     },
-    "./db/lmdb": {
-      "types": "./dist/db/engines/lmdb.d.ts",
-      "import": "./dist/db/engines/lmdb.js"
-    },
     "./db/schema": {
       "types": "./dist/db/schema/index.d.ts",
       "import": "./dist/db/schema/index.js"
@@ -88,9 +96,13 @@
       "types": "./dist/app/workloads/index.d.ts",
       "import": "./dist/app/workloads/index.js"
     },
-    "./backends": {
-      "types": "./dist/backends/index.d.ts",
-      "import": "./dist/backends/index.js"
+    "./capabilities": {
+      "types": "./dist/core/capabilities/index.d.ts",
+      "import": "./dist/core/capabilities/index.js"
+    },
+    "./isolation": {
+      "types": "./dist/isolation/index.d.ts",
+      "import": "./dist/isolation/index.js"
     },
     "./agent": {
       "types": "./dist/agent/index.d.ts",
@@ -155,32 +167,43 @@
     "./recipe": {
       "types": "./dist/core/recipe/index.d.ts",
       "import": "./dist/core/recipe/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/core/mcp/index.d.ts",
+      "import": "./dist/core/mcp/index.js"
     }
   },
   "scripts": {
     "clean": "node scripts/clean-dist.mjs",
-    "build": "pnpm run clean && pnpm run build:bootstrap && pnpm --filter @zelavis/marketplace build && pnpm --filter @zelavis/auth build && pnpm --filter @zelavis/app build && tsc -p tsconfig.json && node scripts/copy-installation-assets.mjs",
-    "build:runtime": "pnpm run clean && pnpm run build:bootstrap && pnpm --filter @zelavis/marketplace build && pnpm --filter @zelavis/auth build && pnpm --filter @zelavis/app build && tsc -p tsconfig.json && node scripts/copy-installation-assets.mjs",
+    "build": "pnpm run clean && pnpm run build:bootstrap && pnpm --filter @zelavis/marketplace build && pnpm --filter @zelavis/auth build && pnpm --filter @zelavis/app build && tsc -p tsconfig.json && tsc -p tsconfig.capacity.json && node scripts/bundle-capacity.mjs && node scripts/copy-installation-assets.mjs",
+    "build:runtime": "pnpm run clean && pnpm run build:bootstrap && pnpm --filter @zelavis/marketplace build && pnpm --filter @zelavis/auth build && pnpm --filter @zelavis/app build && tsc -p tsconfig.json && tsc -p tsconfig.capacity.json && node scripts/bundle-capacity.mjs && node scripts/copy-installation-assets.mjs",
     "build:sdk": "pnpm run build:sdk:browser && pnpm run build:sdk:node",
     "build:sdk:browser": "tsc -p tsconfig.sdk.browser.json",
     "build:sdk:node": "tsc -p tsconfig.sdk.node.json",
-    "typecheck": "pnpm run build:bootstrap && pnpm --filter @zelavis/marketplace build && pnpm --filter @zelavis/auth build && pnpm --filter @zelavis/app build && tsc -p tsconfig.json --noEmit && pnpm run diagnostics:effect",
+    "typecheck": "pnpm run build:bootstrap && pnpm --filter @zelavis/marketplace build && pnpm --filter @zelavis/auth build && pnpm --filter @zelavis/app build && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.capacity.json --noEmit && pnpm run diagnostics:effect",
     "diagnostics:effect": "effect-tsgo diagnostics --project tsconfig.json --strict --severity error,warning,message",
     "test": "pnpm --filter @zelavis/ui build:plugin && pnpm run build && node --test test/*.test.mjs",
     "build:bootstrap": "tsc -p tsconfig.bootstrap.json",
     "bench": "node scripts/bench-engines.mjs",
+    "bench:cache": "node scripts/bench-cache.mjs",
+    "bench:cache:cluster": "node scripts/bench-cache-cluster.mjs",
     "bench:api": "node scripts/bench-api.mjs",
     "bench:cold": "node scripts/bench-cold.mjs",
     "bench:commits": "node scripts/bench-commits.mjs",
     "bench:engines": "node scripts/bench-engines.mjs",
+    "bench:fields": "node scripts/bench-fields.mjs",
     "bench:ordered": "node scripts/bench-ordered.mjs",
     "bench:related": "node scripts/bench-related.mjs",
     "bench:scatter": "node scripts/bench-scatter.mjs",
     "bench:seal": "node scripts/bench-seal.mjs",
+    "bench:sustained": "node scripts/bench-sustained.mjs",
     "bench:timeseries": "node scripts/bench-timeseries.mjs"
   },
   "files": [
     "dist",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "NOTICE",
     "services/zelavis-app/package.json",
     "services/zelavis-auth/package.json",
     "services/zelavis-marketplace/package.json",
@@ -191,7 +214,6 @@
     "services/zelavis-marketplace/dist",
     "services/zelavis-marketplace/allowlist.snapshot.json",
     "services/zelavis-ui/dist",
-    "services/zelavis-cloud/bundle",
     "services/zelavis-ui/.fuzor/web/dist-spa",
     "services/zelavis-ui/.fuzor/dist-backend",
     "services/zelavis-ui/.fuzor/fuzor-build.json"
@@ -210,6 +232,8 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.8.1",
+    "@simplewebauthn/browser": "14.0.0",
+    "@simplewebauthn/server": "14.0.0",
     "effect": "4.0.0",
     "jose": "^6.2.15",
     "picocolors": "^1.1.1"
@@ -218,15 +242,19 @@
     "@effect/language-service": "^0.87.5",
     "@effect/tsgo": "^0.67.4",
     "@harperfast/rocksdb-js": "2.15.0",
+    "@redis/client": "6.3.0",
     "@types/node": "^26.6.6",
     "@zelavis/app": "workspace:*",
     "@zelavis/auth": "workspace:*",
     "@zelavis/marketplace": "workspace:*",
     "@zelavis/ui": "workspace:*",
     "h3-js": "^4.5.0",
-    "lmdb": "^3.5.11",
     "typescript": "^7.0.2",
-    "usearch": "^2.26.4"
+    "usearch": "^2.26.4",
+    "alchemy": "2.0.0-beta.81",
+    "@distilled.cloud/hetzner": "1.0.0-rc.13",
+    "@effect/platform-node": "4.0.0",
+    "rolldown": "1.2.5"
   },
   "keywords": [
     "zelavis",
@@ -239,15 +267,15 @@
   },
   "peerDependencies": {
     "@harperfast/rocksdb-js": "^2.9.1",
+    "@redis/client": "^6.3.0",
     "h3-js": "^4.5.0",
-    "lmdb": "^3.5.11",
     "usearch": "^2.15.0"
   },
   "peerDependenciesMeta": {
     "@harperfast/rocksdb-js": {
       "optional": true
     },
-    "lmdb": {
+    "@redis/client": {
       "optional": true
     },
     "h3-js": {

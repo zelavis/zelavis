@@ -215,9 +215,11 @@ test("Zelavis wires a model to the caller's authority and audits in its System S
 });
 
 import { createServer } from "node:http";
+import { createPlatformLog } from "../dist/core/runtime/platform-log.js";
 import {
   createPlatformStatusTool,
   createProjectDatabaseTools,
+  createServerReadTools,
 } from "../dist/index.js";
 import { createProjectForwarder } from "../dist/platform/project-gateway.js";
 import { createAssistantProjectReader } from "../dist/platform/assistant-project-reader.js";
@@ -409,4 +411,121 @@ test("a chat about one Project cannot reach another, or the whole installation",
 
   // Outside a Project chat the caller's own authority is all that limits it.
   assert.equal((await box.run(everywhere, { name: "get_project", arguments: { projectId: "p2" } }, { threadId: "t" })).ok, true);
+});
+
+test("collection_schema, search_collection, list_time_series and read_time_series enforce arguments and tenant scope", async () => {
+  const calls = [];
+  const box = dbBox(async (input) => {
+    calls.push(input);
+    return {
+      status: 200,
+      body: {
+        schemas: [{ version: 1, active: true, fields: [{ name: "title", type: "string" }] }],
+        documents: [{ id: "d1", data: { title: "hello" } }],
+        series: ["cpu.load"],
+        points: [{ timestamp: 1000, value: 42 }],
+      },
+    };
+  });
+
+  const schema = await box.run(viewsP1, { name: "collection_schema", arguments: { projectId: "p1", collection: "posts" } });
+  assert.equal(schema.ok, true);
+  assert.equal(schema.value.collection, "posts");
+  assert.equal(schema.value.schemas.length, 1);
+  assert.equal(calls[0].path, "zelavis/api/v1/database/schemas/posts");
+  assert.equal(calls[0].query.get("tenantId"), "zelavis-app");
+
+  const searched = await box.run(viewsP1, {
+    name: "search_collection",
+    arguments: { projectId: "p1", collection: "posts", search: "hello", limit: 3 },
+  });
+  assert.equal(searched.ok, true);
+  assert.deepEqual(searched.value.records, [{ id: "d1", data: { title: "hello" } }]);
+  assert.deepEqual(calls[1].body, { tenantId: "zelavis-app", search: "hello", limit: 3 });
+
+  const seriesList = await box.run(viewsP1, { name: "list_time_series", arguments: { projectId: "p1" } });
+  assert.equal(seriesList.ok, true);
+  assert.deepEqual(seriesList.value.series, ["cpu.load"]);
+  assert.equal(calls[2].path, "zelavis/api/v1/database/timeseries/series");
+
+  const seriesPoints = await box.run(viewsP1, {
+    name: "read_time_series",
+    arguments: { projectId: "p1", series: "cpu.load", start: 500, end: 1500, limit: 5 },
+  });
+  assert.equal(seriesPoints.ok, true);
+  assert.deepEqual(seriesPoints.value.points, [{ timestamp: 1000, value: 42 }]);
+  assert.deepEqual(calls[3].body, { tenantId: "zelavis-app", start: 500, end: 1500, limit: 5, order: "desc" });
+
+  assert.equal((await box.run(viewsP1, { name: "search_collection", arguments: { projectId: "p1", collection: "posts", search: "   " } })).refusal.code, "invalid_arguments");
+  assert.equal((await box.run(viewsP1, { name: "read_time_series", arguments: { projectId: "p1", series: "../bad" } })).refusal.code, "invalid_arguments");
+  assert.equal((await box.run(viewsP1, { name: "collection_schema", arguments: { projectId: "p2", collection: "posts" } })).refusal.code, "forbidden");
+});
+
+test("server_logs and server_processes enforce system-wide permissions and filter logs", async () => {
+  const log = createPlatformLog();
+  log.record({ level: "info", source: "http", message: "started" });
+  log.record({ level: "error", source: "request", message: "boom", correlationId: "deadbeef01" });
+  const box = createAssistantToolbox({
+    audit: async () => {},
+    tools: createServerReadTools({
+      platformLog: () => log,
+      diagnostics: () => ({
+        processes: async () => ({ generatedAt: "2026-11-29T00:00:00.000Z", processes: [{ pid: 100, command: "zelavis serve" }], duplicates: [] }),
+      }),
+    }),
+  });
+
+  const logsReader = { id: "ops", type: "user", permissions: ["server.logs.read"] };
+  const debugReader = { id: "dbg", type: "user", permissions: ["server.debug.read"] };
+  assert.deepEqual(box.advertise(logsReader).map((t) => t.name), ["server_logs"]);
+  assert.deepEqual(box.advertise(debugReader).map((t) => t.name), ["server_processes"]);
+  assert.deepEqual(box.advertise(admin, { projectId: "p1" }), [], "server tools are never offered inside a Project chat");
+
+  const filtered = await box.run(logsReader, {
+    name: "server_logs",
+    arguments: { level: "error", correlationId: "deadbeef01", limit: 5 },
+  });
+  assert.equal(filtered.ok, true);
+  assert.equal(filtered.value.entries.length, 1);
+  assert.equal(filtered.value.entries[0].message, "boom");
+  assert.equal((await box.run(logsReader, { name: "server_processes", arguments: {} })).refusal.code, "forbidden");
+
+  const procs = await box.run(debugReader, { name: "server_processes", arguments: {} });
+  assert.equal(procs.ok, true);
+  assert.equal(procs.value.processes[0].pid, 100);
+});
+
+test("per-owner thread index avoids full-store thread scans and cleans up on deleteOwnerThreads", async () => {
+  const base = createMemorySystemStore();
+  let threadListScans = 0;
+  const store = {
+    ...base,
+    list: async (namespace) => {
+      if (namespace === "assistant-threads") threadListScans += 1;
+      return base.list(namespace);
+    },
+  };
+  const manager = createAssistantManager({ store });
+  const alice1 = await manager.create("alice", { title: "Alice 1" });
+  const alice2 = await manager.create("alice", { title: "Alice 2", projectId: "p1" });
+  const bob1 = await manager.create("bob", { title: "Bob 1" });
+  const scansAfterBootstrap = threadListScans;
+
+  // Subsequent list/create calls for indexed owners use the owner index, not a full namespace scan.
+  const listedAlice = await manager.list("alice");
+  assert.equal(listedAlice.length, 2);
+  assert.deepEqual(listedAlice.map((t) => t.id).sort(), [alice1.id, alice2.id].sort());
+  const alice3 = await manager.create("alice", { title: "Alice 3" });
+  assert.equal(threadListScans, scansAfterBootstrap, "indexed owner operations do not scan all threads");
+
+  await manager.delete(alice3.id, "alice");
+  assert.equal((await manager.list("alice")).length, 2);
+
+  const deletedIds = [];
+  const removed = await manager.deleteOwnerThreads("alice", async (threadId) => { deletedIds.push(threadId); });
+  assert.equal(removed, 2);
+  assert.deepEqual(deletedIds.sort(), [alice1.id, alice2.id].sort());
+  assert.deepEqual(await manager.list("alice"), []);
+  assert.equal((await manager.list("bob")).length, 1);
+  assert.equal((await manager.list("bob"))[0].id, bob1.id);
 });

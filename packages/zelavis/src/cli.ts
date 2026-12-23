@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { takeInheritedSocket } from "./adapters/_systemd-socket.js";
-import { readNodeInstallationRuntime } from "./adapters/_installation-runtime.js";
+import { takeInheritedSocket } from "./adapters/runtime/_systemd-socket.js";
+import { readNodeInstallationRuntime } from "./adapters/installation/_installation-runtime.js";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
@@ -10,13 +10,15 @@ import { resolveCliDataDirectory } from "./cli/data-directory.js";
 import { describeInstallation } from "./cli/installation.js";
 import { runCli, type ZelavisCliServeOptions } from "./cli/index.js";
 import { runInstallationDoctor } from "./cli/install/doctor.js";
+import { runMasterSecretCommand } from "./cli/master-secret.js";
+import { runRecoverOwnerCommand } from "./cli/recover-owner.js";
 import { runReleaseInstall } from "./cli/install/index.js";
 import { createNodeInstallationUninstaller } from "./adapters/node.js";
 import { shutdownOnSignals } from "./runtimes/node.js";
 import { Effect, Exit, Option, Scope } from "effect";
 import { evaluate, integration, IntegrationFailure, present } from "./core/runtime/effect-boundary.js";
-import { createNodePlatformHost } from "./adapters/_node-platform-host.js";
-import { createNodeRuntimeCatalog } from "./adapters/_node-runtime-catalog.js";
+import { createNodePlatformHost } from "./adapters/runtime/_node-platform-host.js";
+import { createNodeRuntimeCatalog } from "./adapters/runtime/_node-runtime-catalog.js";
 import { isUnknown, objectFields, optional, parseJson } from "./core/json-validation.js";
 import { ZELAVIS_VERSION } from "./version.js";
 
@@ -92,7 +94,7 @@ const serveFor = (installationPath: string | undefined) => (options: ZelavisCliS
       authorizedInitial: true,
       configuration: { servicesDirectory: options.servicesDirectory,
         ...(options.enrollment ? { enrollment: options.enrollment } : {}),
-        ...(installed ? { installation: { prefix: installed.prefix, instance: installed.instance, edge: installed.edge } } : {}) },
+        ...(installed ? { installation: { prefix: installed.prefix, instance: installed.instance, edge: installed.edge, configDirectory: installed.configDirectory } } : {}) },
       ...(catalog ? { select: catalog.select, versions: catalog.list() } : {}),
       resolve: (selected, configuration, selectedEnvironment) => catalog ? catalog.resolve(selected, "platform", configuration, selectedEnvironment) : evaluate(() => {
         if (selected.version !== initial.version || selected.digest !== initial.digest) throw new Error("Checkout execution cannot select another installed engine.");
@@ -128,6 +130,8 @@ const main = Effect.gen(function* () {
         if (!installationPath) return yield* new IntegrationFailure(new Error("The running CLI path could not be resolved."));
         yield* integration(() => runInstallationDoctor(args, installationPath));
       })),
+      masterSecret: runMasterSecretCommand,
+      recoverOwner: (args) => runRecoverOwnerCommand(args),
       createInstallationUninstaller({ dataDirectory, instance }) {
         if (!installationPath) {
           throw new Error("The running Zelavis installation path could not be resolved.");

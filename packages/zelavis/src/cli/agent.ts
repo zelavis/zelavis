@@ -1,3 +1,5 @@
+import { readNodeQueryCache } from "../db/node-query-cache.js";
+import { validArtifacts } from "../adapters/agent/_http-replica-host.js";
 import { Cause, Effect, Fiber, type Scope } from "effect";
 import { evaluate, integration, present, integrationValue, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 /**
@@ -17,21 +19,21 @@ import { access, lstat, mkdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 import { resolveCliDataDirectory } from "./data-directory.js";
-import { createAgentProcessServer } from "../adapters/_agent-ipc.js";
-import { createLocalAgentProcessRunner } from "../adapters/_agent-process-runner.js";
-import { createLocalSqliteSystemStore } from "../adapters/_sqlite-system-store.js";
-import { REMOTE_ENVIRONMENT_WORKLOAD_PREFIX } from "../adapters/_agent-remote-environment.js";
+import { createAgentProcessServer } from "../adapters/agent/_agent-ipc.js";
+import { createLocalAgentProcessRunner } from "../adapters/agent/_agent-process-runner.js";
+import { createLocalSqliteSystemStore } from "../adapters/storage/_sqlite-system-store.js";
+import { REMOTE_ENVIRONMENT_WORKLOAD_PREFIX } from "../adapters/agent/_agent-remote-environment.js";
 import { readLocalProjectPlacementLease } from "../platform/project-placement-authority.js";
-import { createRemoteProjectAgent } from "../adapters/_remote-project-agent.js";
-import { TRUST_REFRESH_INTERVAL_MS, refreshTrustFile } from "../adapters/_trust-refresh.js";
+import { createRemoteProjectAgent } from "../adapters/agent/_remote-project-agent.js";
+import { TRUST_REFRESH_INTERVAL_MS, refreshTrustFile } from "../adapters/agent/_trust-refresh.js";
 import type { ZelavisHostOperationTrustStore } from "../core/deployment/index.js";
 import type { ZelavisAgentProcessRunner } from "../core/agent/process-command.js";
 import {
   createAgentHostOperationService,
   type AgentHostOperationService,
-} from "../adapters/_agent-host-operations.js";
-import { prepareDelegatedCgroupLayout } from "../adapters/_linux-cgroup-supervisor.js";
-import { consumeAgentHandover, publishAgentDescriptor } from "../adapters/_agent-lifecycle.js";
+} from "../adapters/agent/_agent-host-operations.js";
+import { prepareDelegatedCgroupLayout } from "../adapters/agent/_linux-cgroup-supervisor.js";
+import { consumeAgentHandover, publishAgentDescriptor } from "../adapters/agent/_agent-lifecycle.js";
 
 export interface RunAgentCommandOptions {
   /** Defaults to the same `.zelavis` directory the Platform uses. */
@@ -81,7 +83,7 @@ export function readAgentShardOptions(value: unknown): NonNullable<Parameters<ty
     return candidate;
   };
   if (!isRecord(value)) throw new Error("Remote Project Agent config: shards must be an object.");
-  const unknown = Object.keys(value).filter((key) => key !== "readLimits" && !(SHARD_COUNTS as readonly string[]).includes(key));
+  const unknown = Object.keys(value).filter((key) => key !== "cache" && key !== "readLimits" && !(SHARD_COUNTS as readonly string[]).includes(key));
   if (unknown.length > 0) throw new Error(`Remote Project Agent config: shards has no key ${unknown.join(", ")}.`);
   const result: { -readonly [Name in (typeof SHARD_COUNTS)[number]]?: number } & { readLimits?: { bytes?: number; entries?: number; postings?: number } } = {};
   for (const name of SHARD_COUNTS) if (value[name] !== undefined) result[name] = count(value[name], name);
@@ -93,7 +95,7 @@ export function readAgentShardOptions(value: unknown): NonNullable<Parameters<ty
     for (const name of READ_LIMIT_NAMES) if (value.readLimits[name] !== undefined) limits[name] = count(value.readLimits[name], `readLimits.${name}`);
     result.readLimits = limits;
   }
-  return result;
+  return value.cache === undefined ? result : { ...result, cache: readNodeQueryCache(value.cache) };
 }
 
 /** Called with the Agent once it listens; tests use it to reach the service. */
@@ -139,6 +141,7 @@ export function runAgentCommand(
       trustFile?: unknown; agentId?: unknown; nodeId?: unknown;
       platform?: { url?: unknown; fingerprint?: unknown; caFile?: unknown };
       shards?: unknown;
+      httpReplicas?: { endpoint?: unknown; artifacts?: unknown };
     };
     if (typeof config.host !== "string" || typeof config.port !== "number" ||
         typeof config.keyFile !== "string" || typeof config.certFile !== "string" ||
@@ -179,7 +182,12 @@ export function runAgentCommand(
           )))
       : undefined;
     const stopRefreshing = refresher ? Fiber.interrupt(refresher) : Effect.void;
+    const worker = config.httpReplicas;
+    if (worker !== undefined && (!worker || typeof worker.endpoint !== "string" || !worker.endpoint || !validArtifacts(worker.artifacts))) {
+      throw new TypeError("Expected httpReplicas.endpoint and up to 16 locked HTTP artifact digests.");
+    }
     const remote = yield* integrationValue(createRemoteProjectAgent({
+      ...(worker ? { httpReplicas: { endpoint: relativeFile(worker.endpoint as string), artifacts: worker.artifacts as string[] } } : {}),
       dataDirectory, host: config.host, port: config.port,
       keyPem, certPem, trust: () => currentTrust, agentId: config.agentId, nodeId: config.nodeId,
       ...(config.shards === undefined ? {} : { shards: readAgentShardOptions(config.shards) }),

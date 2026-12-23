@@ -455,7 +455,7 @@ test("the runtime core never resolves plugin manifests from a filesystem", async
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { createLocalRuntimeServiceManifestResolver } = await import(
-    "../dist/adapters/_local-runtime.js"
+    "../dist/adapters/services/local-services.js"
   );
 
   const directory = await mkdtemp(join(tmpdir(), "zelavis-plugin-"));

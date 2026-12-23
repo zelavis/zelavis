@@ -1,11 +1,11 @@
+import { withAuthLock } from "zelavis/sdk/browser";
 import { Data, Effect, Schema } from "effect";
 import { API_PREFIX } from "./mount.ts";
 
-export class ApiError extends Data.TaggedError("ApiError")<{ message: string; status?: number; code?: string; retryAfter?: string }> {}
+export class ApiError extends Data.TaggedError("ApiError")<{ message: string; status?: number; code?: string; retryAfter?: string; permissions?: readonly string[] }> {}
 const ApiConfig = Schema.Struct({ api: Schema.Struct({ basePath: Schema.String }), rootPath: Schema.String, access: Schema.optional(Schema.Unknown), capabilities: Schema.optional(Schema.Unknown), services: Schema.optional(Schema.Array(Schema.Unknown)), serviceRegistry: Schema.optional(Schema.Array(Schema.Unknown)) });
-const Bootstrap = Schema.Struct({ required: Schema.Boolean, providers: Schema.Array(Schema.String), enrollmentProviders: Schema.Array(Schema.String) });
-const RegistrationStatus = Schema.Struct({ enabled: Schema.Boolean, providers: Schema.Array(Schema.String) });
-const Project = Schema.Struct({ id: Schema.String, name: Schema.String, recipe: Schema.optional(Schema.Unknown), capabilities: Schema.optional(Schema.Unknown), recipeStatus: Schema.optional(Schema.Unknown), dataLayout: Schema.optional(Schema.Unknown), engineVersion: Schema.optional(Schema.String), preview: Schema.optional(Schema.Unknown), kind: Schema.optional(Schema.String), runtimeKind: Schema.optional(Schema.String), runtime: Schema.Struct({ status: Schema.String, error: Schema.optional(Schema.String) }), deletion: Schema.optional(Schema.Unknown), error: Schema.optional(Schema.String) });
+const Bootstrap = Schema.Struct({ required: Schema.Boolean, available: Schema.Boolean, tokenRequired: Schema.Boolean, methods: Schema.Array(Schema.String) });
+const Project = Schema.Struct({ id: Schema.String, name: Schema.String, recipe: Schema.optional(Schema.Unknown), capabilities: Schema.optional(Schema.Unknown), recipeStatus: Schema.optional(Schema.Unknown), dataLayout: Schema.optional(Schema.Unknown), upgrade: Schema.optional(Schema.Unknown), runtimeUpdate: Schema.optional(Schema.Unknown), engineVersion: Schema.optional(Schema.String), preview: Schema.optional(Schema.Unknown), kind: Schema.optional(Schema.String), runtimeKind: Schema.optional(Schema.String), isolationMode: Schema.optional(Schema.String), runtime: Schema.Struct({ status: Schema.String, readyReplicas: Schema.optional(Schema.Number), error: Schema.optional(Schema.String) }), deletion: Schema.optional(Schema.Unknown), error: Schema.optional(Schema.String) });
 export type Project = typeof Project.Type & { status: string };
 export type Config = typeof ApiConfig.Type;
 export const Projects = Schema.Struct({ projects: Schema.Array(Project) });
@@ -35,25 +35,93 @@ const responseText = Effect.fn("new-ui.responseText")(function*(response: Respon
   );
 });
 
-export const request = Effect.fn("new-ui.request")(function*(path: string, method = "GET", body?: unknown, apiPrefix = API_PREFIX) {
-  if (!apiPrefix.startsWith("/") || !apiPrefix.endsWith("/") || apiPrefix.startsWith("//") || !path.startsWith(apiPrefix) || /\.\.|%|\\/u.test(apiPrefix) || path.includes("..")) return yield* Effect.fail(new ApiError({ message: "Refused a request outside the Zelavis API." }));
-  const response = yield* Effect.tryPromise({
-    try: signal => fetch(path, { signal, method, credentials: "same-origin", headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
-    catch: cause => new ApiError({ message: cause instanceof Error ? cause.message : "Could not connect to Zelavis." })
-  });
-  const text = yield* responseText(response);
-  const data = text ? yield* Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new ApiError({ message: `Invalid JSON response (${response.status}).`, status: response.status }) }) : null;
-  if (!response.ok) {
-    const { error, code } = object(data);
-    return yield* Effect.fail(new ApiError({
-      message: typeof error === "string" ? error : `Request failed (${response.status}).`,
-      status: response.status,
-      code: typeof code === "string" ? code : undefined,
-      retryAfter: response.headers.get("retry-after") ?? undefined,
-    }));
+const requestOnce = (path: string, method = "GET", body?: unknown, apiPrefix = API_PREFIX, timeoutSeconds = 30) =>
+  Effect.gen(function*() {
+    if (!apiPrefix.startsWith("/") || !apiPrefix.endsWith("/") || apiPrefix.startsWith("//") || !path.startsWith(apiPrefix) || /\.\.|%|\\/u.test(apiPrefix) || path.includes("..")) return yield* Effect.fail(new ApiError({ message: "Refused a request outside the Zelavis API." }));
+    const response = yield* Effect.tryPromise({
+      try: signal => fetch(path, { signal, method, credentials: "same-origin", headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
+      catch: cause => new ApiError({ message: cause instanceof Error ? cause.message : "Could not connect to Zelavis." })
+    });
+    const text = yield* responseText(response);
+    const data = text ? yield* Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new ApiError({ message: `Invalid JSON response (${response.status}).`, status: response.status }) }) : null;
+    if (!response.ok) {
+      const { error, code } = object(data);
+      return yield* Effect.fail(new ApiError({
+        message: typeof error === "string" ? error : `Request failed (${response.status}).`,
+        status: response.status,
+        code: typeof code === "string" ? code : undefined,
+        retryAfter: response.headers.get("retry-after") ?? undefined,
+        permissions: array(object(data).permissions).filter((p): p is string => typeof p === "string"),
+      }));
+    }
+    return data;
+  }).pipe(
+    Effect.withSpan("new-ui.request"),
+    Effect.timeout(`${timeoutSeconds} seconds`),
+    Effect.mapError(error => error instanceof ApiError ? error : new ApiError({ message: `Zelavis did not respond within ${timeoutSeconds} seconds.` })),
+  );
+
+export const request = Effect.fn("new-ui.request")(function*(path: string, method = "GET", body?: unknown, apiPrefix = API_PREFIX, timeoutSeconds = 30) {
+  const call = requestOnce(path, method, body, apiPrefix, timeoutSeconds);
+  return yield* call.pipe(Effect.catch(error => Effect.gen(function* () {
+    if (error.status !== 401 || error.code !== "access_token_expired") return yield* Effect.fail(error);
+    // A proxy request carries the dashboard's cookie, so refresh belongs to the parent API.
+    const auth = `${apiPrefix}${apiPrefix === API_PREFIX ? "v1/" : ""}auth/session`;
+    if (path === `${auth}/refresh`) return yield* Effect.fail(error);
+    const refreshed = yield* withAuthLock(`zelavis.auth.cookie:${auth}`, Effect.gen(function* () {
+      const session = yield* Effect.result(requestOnce(auth, "GET", undefined, apiPrefix));
+      if (session._tag === "Success") return true;
+      if (session.failure.code === "not_signed_in") return false;
+      if (session.failure.code !== "access_token_expired") return yield* Effect.fail(session.failure);
+      return object(yield* requestOnce(`${auth}/refresh`, "POST", {}, apiPrefix)).kind === "rotated";
+    })).pipe(Effect.mapError(cause => cause instanceof ApiError ? cause : new ApiError({ message: "Could not refresh the session." })));
+    return refreshed ? yield* call : yield* Effect.fail(new ApiError({ status: 401, code: "not_signed_in", message: "Sign in to continue." }));
+  })));
+});
+
+/** Raw text/XML/JSON API call bounded to the Zelavis API prefix (used by the API Explorer for GraphQL, SOAP, WSDL, OData, Proto, and Connect). */
+export const requestRaw = Effect.fn("new-ui.requestRaw")(function*(
+  path: string,
+  options: {
+    readonly method?: string;
+    readonly headers?: Readonly<Record<string, string>>;
+    readonly body?: string;
+    readonly timeoutSeconds?: number;
+  } = {},
+) {
+  const apiPrefix = API_PREFIX;
+  if (!path.startsWith(apiPrefix) || path.includes("..")) {
+    return yield* Effect.fail(new ApiError({ message: "Refused a request outside the Zelavis API." }));
   }
-  return data;
-}, Effect.timeout("30 seconds"), Effect.mapError(error => error instanceof ApiError ? error : new ApiError({ message: "Zelavis did not respond within 30 seconds." })));
+  const timeoutSeconds = options.timeoutSeconds ?? 30;
+  const started = performance.now();
+  const response = yield* Effect.tryPromise({
+    try: (signal) =>
+      fetch(path, {
+        signal,
+        method: options.method ?? "GET",
+        credentials: "same-origin",
+        headers: options.headers ?? { accept: "*/*" },
+        ...(options.body !== undefined ? { body: options.body } : {}),
+      }),
+    catch: (cause) => new ApiError({ message: cause instanceof Error ? cause.message : "Could not connect to Zelavis." }),
+  }).pipe(
+    Effect.timeout(`${timeoutSeconds} seconds`),
+    Effect.mapError((error) =>
+      error instanceof ApiError ? error : new ApiError({ message: `Zelavis did not respond within ${timeoutSeconds} seconds.` }),
+    ),
+  );
+  const text = yield* responseText(response);
+  const durationMs = Math.max(0, Math.round(performance.now() - started));
+  return {
+    status: response.status,
+    ok: response.ok,
+    contentType: response.headers.get("content-type") ?? "text/plain",
+    headers: Object.fromEntries(response.headers.entries()),
+    text,
+    durationMs,
+  };
+});
 
 export function object(value: unknown): Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
 export function array(value: unknown): unknown[] { return Array.isArray(value) ? value : []; }
@@ -61,9 +129,6 @@ export function label(value: unknown, fallback = "—"): string { return typeof 
 export function decode<S extends Schema.Top>(schema: S, value: unknown) { return Schema.decodeUnknownEffect(schema)(value).pipe(Effect.mapError(() => new ApiError({ message: "The runtime returned an unexpected response shape." }))); }
 export const loadConfig = request(`${API_PREFIX}v1/runtime/config`).pipe(Effect.flatMap(value => decode(ApiConfig, value)));
 export function bootstrap(config: Config) { return request(`${config.api.basePath}/auth/bootstrap`).pipe(Effect.flatMap(value => decode(Bootstrap, value))); }
-export function registrationStatus(config: Config) {
-  return request(`${config.api.basePath}/auth/registration`).pipe(Effect.flatMap(value => decode(RegistrationStatus, value)));
-}
 export function projects(config: Config) { return request(`${config.api.basePath}/runtime/projects`).pipe(Effect.flatMap(value => decode(Projects, value)), Effect.map(value => value.projects.map(project => ({ ...project, status: project.runtime.status, error: project.runtime.error })))); }
 export const projectConfig = Effect.fn("new-ui.projectConfig")(function*(control: Config, projectId: string) {
   const proxy = `${control.api.basePath}/runtime/projects/${encodeURIComponent(projectId)}/proxy`;

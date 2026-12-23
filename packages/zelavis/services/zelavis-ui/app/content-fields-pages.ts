@@ -10,7 +10,7 @@ export const fieldsScreen = Effect.fn("ui.contentFields")(function*(_context: Sc
   const schemas = object(yield* request(`${api}/database/schemas/${encodeURIComponent(type)}?tenantId=${encodeURIComponent(tenant)}`));
   const collections = array(object(yield* request(`${api}/database/documents/collections?tenantId=${encodeURIComponent(tenant)}`)).collections).map(object);
   const documentCount = Number(collections.find(collection => collection.name === type)?.documentCount) || 0;
-  const island = document.createElement("fuzor-island");
+  const island = document.createElement("fz-island");
   island.setAttribute("src", "schema-builder");
   island.setAttribute("props", JSON.stringify({ api, tenant, contentType: type, studioBase: studio.base, schemasJson: JSON.stringify(array(schemas.schemas)), documentCount, preferences: studio.preferences }));
   return node("div", {}, island);

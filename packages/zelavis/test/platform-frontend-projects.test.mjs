@@ -4,11 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
-import { createLocalProjectRuntime } from "../dist/adapters/_local-project-runtime.js";
-import {
-  createLocalFrontendDirectoryResolver,
-  createLocalRuntimeServicePackageInstaller,
-} from "../dist/adapters/_local-runtime.js";
+import { createLocalProjectRuntime } from "../dist/adapters/projects/_local-project-runtime.js";
+import { createLocalFrontendDirectoryResolver } from "../dist/adapters/services/local-services.js";
+import { createLocalRuntimeServicePackageInstaller } from "../dist/adapters/services/package-installer.js";
 import { createProjectManager } from "../dist/project.js";
 import { loadService } from "../dist/service.js";
 import { createMemorySystemStore } from "../dist/system-store.js";

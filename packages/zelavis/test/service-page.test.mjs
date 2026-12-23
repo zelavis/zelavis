@@ -96,8 +96,8 @@ test("every URL a service page builds actually resolves", async () => {
   assert.ok(apiRootExpr, "the page derives no API root");
 
   const apiRoot = new URL(apiRootExpr, base).pathname.replace(/\/$/, "");
-  const bootstrap = await get(`${apiRoot}/auth/bootstrap`, OWNER);
-  assert.equal(bootstrap.status, 200);
+  const methods = await get(`${apiRoot}/auth/methods`, OWNER);
+  assert.equal(methods.status, 200);
 
   const config = await get(`${apiRoot}/runtime/config`, OWNER);
   assert.equal(config.status, 200);
@@ -139,7 +139,7 @@ test("a service page drives the real API, not a mock", async () => {
   const { get, pageSrc } = await boot();
   const page = await get(pageSrc, OWNER);
 
-  assert.match(page.body, /\/auth\/bootstrap/);
+  assert.match(page.body, /\/auth\/methods/);
   assert.match(page.body, /\/runtime\/extensions/);
 });
 
@@ -284,6 +284,11 @@ test("injection puts the runtime at the top of the head, once, and respects an o
   const optedOut = '<head><meta name="zelavis-service-ui" content="none"></head><body></body>';
   assert.equal(injectServiceUi(optedOut, links), optedOut);
   assert.equal(injectServiceUi("<head><META NAME='zelavis-service-ui' CONTENT='none'></head>", links), "<head><META NAME='zelavis-service-ui' CONTENT='none'></head>");
+  const withLayout = { ...links, layoutScript: "/layout.js" };
+  const layoutOnly = injectServiceUi(optedOut, withLayout);
+  assert.match(layoutOnly, /<script type="module" src="\/layout\.js" data-zelavis-service-layout><\/script>/);
+  assert.doesNotMatch(layoutOnly, /data-zelavis-service-ui/);
+  assert.equal(injectServiceUi(layoutOnly, withLayout), layoutOnly);
 });
 
 test("a frontend with no component runtime adds nothing and serves 404", async () => {

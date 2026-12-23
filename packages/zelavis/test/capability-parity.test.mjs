@@ -15,7 +15,7 @@ import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { defineDatabaseService } from "../dist/db/index.js";
 import { openNodeDatabase } from "../dist/db/node-host.js";
 import { resolveStorageEndpointGroup } from "../dist/platform/storage.js";
-import { createLocalFileStorage } from "../dist/adapters/_shared.js";
+import { createLocalFileStorage } from "../dist/adapters/storage/local-storage.js";
 import { mkdtempSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
 
 const collect = async () => {
@@ -64,7 +64,7 @@ const collect = async () => {
   };
   await walk(client, "", 0);
 
-  const receivers = [[/workloads\(input\)\.([A-Za-z0-9_.]+)\(/g, "workloads."], [/input\.client\.([A-Za-z0-9_.]+)\(/g, ""], [/\bclient\.([A-Za-z0-9_.]+)\(/g, ""], [/\bapi\.([A-Za-z0-9_.]+)\(/g, "data."], [/files\(input\)\.([A-Za-z0-9_.]+)\(/g, "storage."], [/indexes\(input\)\.([A-Za-z0-9_.]+)\(/g, "crossTenantIndexes."], [/followers\(input\)\.([A-Za-z0-9_.]+)\(/g, "followers."], [/shards\(input\)\.([A-Za-z0-9_.]+)\(/g, "shards."], [/entities\(input\)\.([A-Za-z0-9_.]+)\(/g, "data.entities."]];
+  const receivers = [[/workloads\(input\)\.([A-Za-z0-9_.]+)\(/g, "workloads."], [/planning\(input\)\.([A-Za-z0-9_.]+)\(/g, "planning."], [/collaboration\(input\)\.([A-Za-z0-9_.]+)\(/g, "collaboration."], [/input\.client\.([A-Za-z0-9_.]+)\(/g, ""], [/\bclient\.([A-Za-z0-9_.]+)\(/g, ""], [/\bapi\.([A-Za-z0-9_.]+)\(/g, "data."], [/files\(input\)\.([A-Za-z0-9_.]+)\(/g, "storage."], [/indexes\(input\)\.([A-Za-z0-9_.]+)\(/g, "crossTenantIndexes."], [/followers\(input\)\.([A-Za-z0-9_.]+)\(/g, "followers."], [/shards\(input\)\.([A-Za-z0-9_.]+)\(/g, "shards."], [/entities\(input\)\.([A-Za-z0-9_.]+)\(/g, "data.entities."]];
   const cliUses = new Set();
   for (const file of readdirSync("src/cli").filter((name) => name.endsWith(".ts"))) {
     const text = readFileSync(`src/cli/${file}`, "utf8");
@@ -73,8 +73,15 @@ const collect = async () => {
   return { ops, sdkOf, cliUses };
 };
 
+// Optional service callbacks use the public POST /plugins/:namespace/webhooks/:provider convention.
+// They are provider-to-runtime signature-authorized ingress, not SDK/CLI operations. Product packages
+// test their actual handlers; core stays independent of optional products such as Ecommerce.
+const serviceWebhookIngress = op => op.method === "POST" && /^\/zelavis\/api\/v1\/plugins\/[a-z][A-Za-z0-9]*\/webhooks\/(?::[A-Za-z][A-Za-z0-9]*|\{[A-Za-z][A-Za-z0-9]*\})$/u.test(op.path);
+
 /** Not operations a person calls through a client: what each is instead. */
 const EXEMPT = {
+  "GET /zelavis/api/v1/runtime/projects/{projectId}/mcp": "protocol method negotiation (405 Allow: POST)",
+  "DELETE /zelavis/api/v1/runtime/projects/{projectId}/mcp": "protocol method negotiation (405 Allow: POST)",
   "GET /zelavis/api/v1/runtime/service-page.css": "asset: the stylesheet extension pages load",
   "GET /zelavis/api/v1/runtime/service-elements.js": "asset: the component runtime extension pages load",
   "GET /zelavis/api/v1/runtime/service-ui.js": "asset: the service UI entry",
@@ -85,7 +92,10 @@ const EXEMPT = {
   "GET /zelavis/api/v1/runtime/service-page-assets/{service}/{bundle}/{path}": "asset: a service page's files",
   "GET /zelavis/api/v1/runtime/openapi": "the API description itself",
   "GET /zelavis/api/v1/runtime/openapi.json": "the API description itself",
+  "GET /zelavis/api/v1/runtime/mcp": "protocol: Model Context Protocol Streamable HTTP method negotiation (405 Allow: POST)",
+  "DELETE /zelavis/api/v1/runtime/mcp": "protocol: Model Context Protocol Streamable HTTP method negotiation (405 Allow: POST)",
   "GET /zelavis/api/v1/auth/oauth/{provider}/callback": "browser redirect target of an OAuth sign-in",
+  "POST /zelavis/api/v1/auth/oauth/{provider}/callback": "browser form_post redirect target for Apple OAuth",
   "GET /{path}": "frontend: the Project's or Platform's site",
   "GET /zelavis/{path}": "frontend: the dashboard",
   "GET database/menu/tables": "dashboard: dynamic menu items for the sidebar",
@@ -107,6 +117,12 @@ const EXEMPT = {
 
 /** Reached, but by calls the recorder cannot make with placeholder arguments, or by CLI code that is not a plain SDK call. */
 const DECLARED = {
+  "POST /zelavis/api/v1/runtime/mcp": { cli: "mcp tools" },
+  "GET /zelavis/api/v1/runtime/projects/{projectId}/app/{path}": { cli: "app capabilities" },
+  "POST /zelavis/api/v1/runtime/projects/{projectId}/app/{path}": { sdk: "app.collections.example.create", cli: "app collection" },
+  "PATCH /zelavis/api/v1/runtime/projects/{projectId}/app/{path}": { sdk: "app.collections.example.update", cli: "app collection" },
+  "DELETE /zelavis/api/v1/runtime/projects/{projectId}/app/{path}": { sdk: "app.collections.example.delete", cli: "app collection" },
+  "POST /zelavis/api/v1/runtime/projects/{projectId}/mcp": { cli: "mcp tools" },
   "GET /zelavis/api/v1/runtime/host-operations/audit": { sdk: "hostOperations.audit", cli: "host-operations audit" },
   "PATCH /zelavis/api/v1/runtime/environment/sessions/{sessionId}": { sdk: "environment.updateSession", cli: "environment update-session" },
   "POST /zelavis/api/v1/runtime/edge/routes": { sdk: "edge.putRoute", cli: "edge publish" },
@@ -164,7 +180,7 @@ test("every public operation has a typed SDK method and a CLI command, or a stat
   const check = (list, declaredMap = DECLARED) => {
   const problems = [];
   for (const op of list) {
-    if (EXEMPT[op.id] !== undefined) continue;
+    if (EXEMPT[op.id] !== undefined || serviceWebhookIngress(op)) continue;
     const declared = declaredMap[op.id] ?? {};
     const sdk = sdkOf.get(op.id);
     if (sdk === undefined) {
@@ -186,7 +202,50 @@ test("every public operation has a typed SDK method and a CLI command, or a stat
   assert.deepEqual(problems, [], `${problems.length} operations lack parity:\n${problems.join("\n")}`);
   // Negative controls: a route nothing reaches is reported, and so is a declared CLI action that does not exist.
   assert.deepEqual(check([{ id: "POST /zelavis/api/v1/runtime/nothing", method: "POST", path: "/x", patterns: [] }]), ["POST /zelavis/api/v1/runtime/nothing: no SDK method reaches it"]);
+  assert.deepEqual(check([{ id: "POST /zelavis/api/v1/plugins/payments/webhooks/{provider}", method: "POST", path: "/zelavis/api/v1/plugins/payments/webhooks/:provider" }]), []);
+  assert.equal(check([{ id: "GET /zelavis/api/v1/plugins/payments/webhooks/{provider}", method: "GET", path: "/zelavis/api/v1/plugins/payments/webhooks/:provider" }]).length, 1);
   const startOp = ops.find((op) => op.id === "POST /zelavis/api/v1/runtime/projects/{projectId}/start");
   assert.match(check([startOp], { [startOp.id]: { cli: "projects launch-rocket" } }).join(), /is not in its usage/);
   assert.ok(ops.length > 250, "the operation list is the composed Platform's and the Project services'");
+});
+
+test("role commands expose all Auth and exact Project Gateway operations", async () => {
+  const { ops, sdkOf, cliUses } = await collect();
+  const expected = [
+    ["GET", "/auth/roles", "auth.admin.roles"],
+    ["POST", "/auth/roles", "auth.admin.createRole"],
+    ["PUT", "/auth/roles/{roleId}", "auth.admin.updateRole"],
+    ["DELETE", "/auth/roles/{roleId}", "auth.admin.deleteRole"],
+    ["GET", "/runtime/projects/{projectId}/auth/roles", "projects.roles"],
+    ["POST", "/runtime/projects/{projectId}/auth/roles", "projects.createRole"],
+    ["PUT", "/runtime/projects/{projectId}/auth/roles/{roleId}", "projects.updateRole"],
+    ["DELETE", "/runtime/projects/{projectId}/auth/roles/{roleId}", "projects.deleteRole"],
+  ];
+  for (const [method, path, sdk] of expected) {
+    const id = `${method} /zelavis/api/v1${path}`;
+    assert.ok(ops.some(operation => operation.id === id), id);
+    assert.ok(sdkOf.get(id)?.has(sdk), `${sdk} calls ${id}`);
+    assert.ok(cliUses.has(sdk), `CLI calls ${sdk}`);
+  }
+});
+
+test("invitation commands expose all Auth and exact Project Gateway operations", async () => {
+  const { ops, sdkOf, cliUses } = await collect();
+  const expected = [
+    ["GET", "/auth/invitations", "auth.admin.invitations"],
+    ["POST", "/auth/invitations", "auth.admin.invite"],
+    ["POST", "/auth/invitations/{id}/resend", "auth.admin.resendInvitation"],
+    ["DELETE", "/auth/invitations/{id}", "auth.admin.revokeInvitation"],
+    ["POST", "/auth/invitations/accept", "auth.acceptInvitation"],
+    ["GET", "/runtime/projects/{projectId}/auth/invitations", "projects.invitations"],
+    ["POST", "/runtime/projects/{projectId}/auth/invitations", "projects.invite"],
+    ["POST", "/runtime/projects/{projectId}/auth/invitations/{id}/resend", "projects.resendInvitation"],
+    ["DELETE", "/runtime/projects/{projectId}/auth/invitations/{id}", "projects.revokeInvitation"],
+  ];
+  for (const [method, path, sdk] of expected) {
+    const id = `${method} /zelavis/api/v1${path}`;
+    assert.ok(ops.some(operation => operation.id === id), id);
+    assert.ok(sdkOf.get(id)?.has(sdk), `${sdk} calls ${id}`);
+    assert.ok(cliUses.has(sdk), `CLI calls ${sdk}`);
+  }
 });

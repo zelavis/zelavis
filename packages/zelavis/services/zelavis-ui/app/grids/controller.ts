@@ -6,7 +6,8 @@ import { getRouter } from "fuzor/runtime";
 import { request, object } from "../api.ts";
 import { button, message, node } from "../dom.ts";
 import { dropdown } from "../dropdown.ts";
-import { gridData, filterOperators, filterParam, hiddenParam, parseFilter, parseHidden, parseSort, parseEdit, changedRecord, type FilterOperator, type GridAdapter, type GridAdapterOptions, type GridRecord } from "./model.ts";
+import { gridData, filterOperators, filterParam, hiddenParam, orderVisibleColumns, parseFilter, parseHidden, parsePinned, parseSort, parseEdit, pinnedParam, changedRecord, type FilterOperator, type GridAdapter, type GridAdapterOptions, type GridRecord } from "./model.ts";
+import { createGridViewsStore } from "./views.ts";
 
 /** A mounted workspace piece: the grid or schema editor. `update` receives the freshest public answer; `dispose` ends its work. */
 export type PersistentClient = { update(props: Record<string, unknown>, operation?: { readonly signal: AbortSignal }): unknown; dispose(): unknown };
@@ -60,22 +61,99 @@ export function mountPersistent(host: HTMLElement, initialProps: Record<string, 
   sortForm.addEventListener("submit", event => { event.preventDefault(); search({ databaseSort: sortPath.value ? `${sortPath.value}:${sortDirection.value}` : undefined, databaseAfter: undefined, databaseRow: undefined }); });
   const queryError = node("div", { "aria-live": "polite" });
   const columnsMenu = node("details", { class: "grid-columns" }, node("summary", {}, "Columns"));
-  let renderedColumns = "", renderedView = "";
-  function drawColumns(hidden: ReadonlySet<string>) {
-    const keys = [...new Set([...initial.columns.flatMap(column => column.key === undefined ? [] : [column.key]), ...hidden])].sort();
-    const signature = JSON.stringify([keys, [...hidden]]);
+  const viewsMenu = node("details", { class: "grid-views" }, node("summary", {}, "Views"));
+  let viewsStore: ReturnType<typeof createGridViewsStore> | undefined;
+  try {
+    const ls = host.ownerDocument.defaultView?.localStorage;
+    if (ls && props.collection) {
+      viewsStore = createGridViewsStore(ls, { projectId: props.projectId, tenant: props.tenant, collection: props.collection });
+    }
+  } catch {
+    viewsStore = undefined;
+  }
+  let renderedColumns = "", renderedView = "", renderedSavedViews = "";
+  function drawViews() {
+    if (!viewsStore) { viewsMenu.hidden = true; return; }
+    const saved = viewsStore.list();
+    const signature = JSON.stringify(saved.map(v => v.name));
+    if (signature === renderedSavedViews) return;
+    renderedSavedViews = signature;
+    const viewName = node("input", { type: "text", name: "viewName", placeholder: "New view name", "aria-label": "Saved view name", maxlength: "64" });
+    const saveViewForm = node("form", { class: "k-inline" }, viewName, node("button", { type: "submit" }, "Save view"));
+    saveViewForm.addEventListener("submit", event => {
+      event.preventDefault();
+      const name = viewName.value.trim();
+      if (!name || !viewsStore) return;
+      const current = new URL(router!.url()).searchParams;
+      viewsStore.save({
+        name,
+        ...(current.get("databaseWhere") ? { where: current.get("databaseWhere")! } : {}),
+        ...(current.get("databaseSort") ? { sort: current.get("databaseSort")! } : {}),
+        ...(parseHidden(current.get("databaseHide")).length ? { hidden: parseHidden(current.get("databaseHide")) } : {}),
+        ...(parsePinned(current.get("databasePin")).length ? { pinned: parsePinned(current.get("databasePin")) } : {}),
+        ...(current.get("databaseLimit") ? { limit: current.get("databaseLimit")! } : {}),
+      });
+      viewName.value = "";
+      renderedSavedViews = "";
+      drawViews();
+      status.replaceChildren(message(`Saved view "${name}".`));
+    });
+    const listNodes = saved.length
+      ? saved.map(view => node("div", { class: "grid-column-choice" },
+          button(view.name, () => {
+            search({
+              databaseWhere: view.where,
+              databaseSort: view.sort,
+              databaseHide: view.hidden?.length ? hiddenParam(view.hidden) : undefined,
+              databasePin: view.pinned?.length ? pinnedParam(view.pinned) : undefined,
+              databaseLimit: view.limit,
+              databaseAfter: undefined,
+              databaseRow: undefined,
+            });
+          }),
+          button("Delete", () => {
+            viewsStore?.remove(view.name);
+            renderedSavedViews = "";
+            drawViews();
+          }, { "aria-label": `Delete view ${view.name}` }),
+        ))
+      : [node("p", { class: "muted" }, "No saved views yet.")];
+    viewsMenu.replaceChildren(
+      node("summary", {}, saved.length ? `Views (${saved.length})` : "Views"),
+      saveViewForm,
+      ...listNodes,
+    );
+  }
+  function drawColumns(hidden: ReadonlySet<string>, pinned: readonly string[]) {
+    const pinnedSet = new Set(pinned);
+    const keys = [...new Set([...initial.columns.flatMap(column => column.key === undefined ? [] : [column.key]), ...hidden, ...pinned])].sort();
+    const signature = JSON.stringify([keys, [...hidden], pinned]);
     if (signature === renderedColumns) return;
     renderedColumns = signature;
-    columnsMenu.replaceChildren(node("summary", {}, hidden.size ? `Columns (${hidden.size} hidden)` : "Columns"), ...keys.map(key => {
-      const box = node("input", { type: "checkbox", ...(hidden.has(key) ? {} : { checked: "" }) });
-      box.addEventListener("change", () => { const next = new Set(hidden); if (box.checked) next.delete(key); else next.add(key); search({ databaseHide: hiddenParam([...next]) }); });
-      return node("label", { class: "grid-column-choice" }, box, node("span", {}, key));
-    }), ...(hidden.size ? [button("Show all", () => search({ databaseHide: undefined }))] : []));
+    const summaryParts = [
+      ...(hidden.size ? [`${hidden.size} hidden`] : []),
+      ...(pinned.length ? [`${pinned.length} pinned`] : []),
+    ];
+    columnsMenu.replaceChildren(
+      node("summary", {}, summaryParts.length ? `Columns (${summaryParts.join(", ")})` : "Columns"),
+      ...keys.map(key => {
+        const box = node("input", { type: "checkbox", ...(hidden.has(key) ? {} : { checked: "" }) });
+        box.addEventListener("change", () => { const next = new Set(hidden); if (box.checked) next.delete(key); else next.add(key); search({ databaseHide: hiddenParam([...next]) }); });
+        const isPinned = pinnedSet.has(key);
+        const pinBtn = button(isPinned ? "Unpin" : "Pin", () => {
+          const next = isPinned ? pinned.filter(entry => entry !== key) : [...pinned, key];
+          search({ databasePin: pinnedParam(next) });
+        }, { "aria-label": `${isPinned ? "Unpin" : "Pin"} ${key}` });
+        return node("div", { class: "grid-column-choice" }, node("label", {}, box, node("span", {}, key)), pinBtn);
+      }),
+      ...(hidden.size ? [button("Show all", () => search({ databaseHide: undefined }))] : []),
+      ...(pinned.length ? [button("Unpin all", () => search({ databasePin: undefined }))] : []),
+    );
   }
   const save = button("Save changes", () => saveChanges());
   const discard = button("Discard changes", () => { drafts.clear(); inspectorDraft = undefined; inspected = undefined; retainDrafts(); draw(true); status.replaceChildren(message("Drafts discarded.")); });
   const count = node("span");
-  host.replaceChildren(...(readonly ? [] : [node("div", { class: "grid-query" }, filterForm, sortForm)]), node("div", { class: "grid-controls" }, count, columnsMenu, ...(!readonly ? [save, discard] : [])), node("p", { class: "muted" }, readonly ? "Read-only system records." : 'Double-click a cell to edit JSON: "text", 42, true, null, [] or {}. Edits are staged. Filter and sort run in the database over the whole table.'), queryError, gridHost, status, draftStatus, inspector);
+  host.replaceChildren(...(readonly ? [] : [node("div", { class: "grid-query" }, filterForm, sortForm)]), node("div", { class: "grid-controls" }, count, columnsMenu, ...(!readonly ? [viewsMenu, save, discard] : [])), node("p", { class: "muted" }, readonly ? "Read-only system records." : 'Double-click a cell to edit JSON: "text", 42, true, null, [] or {}. Edits are staged. Filter and sort run in the database over the whole table.'), queryError, gridHost, status, draftStatus, inspector);
   function stage(row: GridRecord) {
     if (!Number.isSafeInteger(row.version) || Number(row.version) < 0) throw new Error("A record has no safe version. Refresh before editing.");
     if (!drafts.has(row.id) && drafts.size >= 250) throw new Error("Save or discard the current 250 drafts before staging more records.");
@@ -136,17 +214,30 @@ export function mountPersistent(host: HTMLElement, initialProps: Record<string, 
     count.textContent = `${initial.records.length} loaded · ${drafts.size} changed`;
     inspect();
     const hidden = new Set(parseHidden(params.get("databaseHide")));
-    drawColumns(hidden);
-    const view = JSON.stringify([[...hidden], urlOrder]);
+    const pinned = parsePinned(params.get("databasePin"));
+    drawColumns(hidden, pinned);
+    drawViews();
+    const view = JSON.stringify([[...hidden], pinned, urlOrder]);
     const viewChanged = view !== renderedView; renderedView = view;
     if (!force && !viewChanged && adapter) return;
     const version = ++revision;
     const reusable = adapter !== undefined;
     if (!reusable) gridHost.replaceChildren(message("Loading grid…"));
     const data = gridData(records());
-    data.columns = data.columns.filter(column => column.key === undefined || !hidden.has(column.key));
+    const ordered = orderVisibleColumns(data.columns, hidden, pinned);
+    data.columns = ordered.columns;
     return yield* Effect.gen(function* () {
-      const options = { data, readonly: readonly || busy, selectedId: params.get("databaseRow") ?? undefined, ...(urlOrder ? { sort: urlOrder } : {}), onSort: (key: string) => search({ databaseSort: urlOrder?.path === key ? (urlOrder.direction === "asc" ? `${key}:desc` : undefined) : `${key}:asc`, databaseAfter: undefined, databaseRow: undefined }), onSelect: (id: string) => search({ databaseRow: id }), onEdit: edit };
+      const options: GridAdapterOptions = {
+        data,
+        freezeColumns: ordered.freezeColumns,
+        pinned: new Set(pinned),
+        readonly: readonly || busy,
+        selectedId: params.get("databaseRow") ?? undefined,
+        ...(urlOrder ? { sort: urlOrder } : {}),
+        onSort: (key: string) => search({ databaseSort: urlOrder?.path === key ? (urlOrder.direction === "asc" ? `${key}:desc` : undefined) : `${key}:asc`, databaseAfter: undefined, databaseRow: undefined }),
+        onSelect: (id: string) => search({ databaseRow: id }),
+        onEdit: edit,
+      };
       if (reusable && adapter) { yield* Effect.tryPromise({ try: () => Promise.resolve(adapter!.update(options)), catch: cause => cause }); return; }
       const module = yield* Effect.tryPromise<{ mount(host: HTMLElement, options: GridAdapterOptions, signal?: AbortSignal): GridAdapter | Promise<GridAdapter> }, unknown>({ try: () => import("./glide.ts"), catch: cause => cause });
       if (disposed || version !== revision) return;

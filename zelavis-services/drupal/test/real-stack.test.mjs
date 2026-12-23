@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createLocalAgentProcessRunner } from "../../../packages/zelavis/dist/adapters/_agent-process-runner.js";
-import { createRecipeProjectRuntime } from "../../../packages/zelavis/dist/adapters/_recipe-project-runtime.js";
+import { createLocalAgentProcessRunner } from "../../../packages/zelavis/dist/adapters/agent/_agent-process-runner.js";
+import { createRecipeProjectRuntime } from "../../../packages/zelavis/dist/adapters/recipes/_recipe-project-runtime.js";
 
 const skip = process.env.ZELAVIS_REAL_STACK === "1" ? false : "set ZELAVIS_REAL_STACK=1 to download and run the real stack";
 const packageDirectory = new URL("..", import.meta.url).pathname;

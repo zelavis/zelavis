@@ -8,8 +8,8 @@ import { effectOperations, integration, IntegrationFailure, lifecycleGate, prese
 import { createProjectManager } from "../dist/project.js";
 import { zelavis } from "../dist/index.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
-import { createNodeProcessProjectRuntime } from "../dist/adapters/_node-project-runtime.js";
-import { createServerFrontendProjectRuntime } from "../dist/adapters/_server-frontend-project-runtime.js";
+import { createNodeProcessProjectRuntime } from "../dist/adapters/projects/_node-project-runtime.js";
+import { createServerFrontendProjectRuntime } from "../dist/adapters/projects/_server-frontend-project-runtime.js";
 
 const signal = () => Deferred.makeUnsafe();
 const notify = latch => Effect.runSync(Deferred.succeed(latch, undefined));

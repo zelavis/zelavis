@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { restoreHostPackagePolicy } from "../dist/adapters/_host-package-policy.js";
+import { restoreHostPackagePolicy } from "../dist/adapters/agent/_host-package-policy.js";
 const sha = (body) => createHash("sha256").update(body).digest("hex");
 async function fixture(t, hadOriginal = true) {
   const root = await mkdtemp(join(tmpdir(), "zelavis-package-policy-"));

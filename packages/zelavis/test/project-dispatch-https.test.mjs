@@ -9,14 +9,14 @@ import { promisify } from "node:util";
 import {
   createHttpsProjectDispatcher,
   createProjectDispatchHttpsServer,
-} from "../dist/adapters/_project-dispatch-https.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+} from "../dist/adapters/agent/_project-dispatch-https.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 import { createRemotePlacementLeaseStore } from "../dist/index.js";
-import { digestArtifactDirectory } from "../dist/adapters/_recipe-artifact.js";
+import { digestArtifactDirectory } from "../dist/adapters/recipes/_recipe-artifact.js";
 import {
   installRemoteProjectSnapshot,
   readPreparedRemoteProjectDigest,
-} from "../dist/adapters/_remote-project-snapshot.js";
+} from "../dist/adapters/agent/_remote-project-snapshot.js";
 
 const run = promisify(execFile);
 

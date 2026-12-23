@@ -6,8 +6,8 @@ import { join } from "node:path";
 
 import { Zelavis, createMemorySystemStore, zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { resolveBundledServiceDirectory } from "../dist/adapters/_local-runtime.js";
-import { materializeRecipeArtifact, digestArtifactDirectory } from "../dist/adapters/_recipe-artifact.js";
+import { resolveBundledServiceDirectory } from "../dist/adapters/services/local-services.js";
+import { materializeRecipeArtifact, digestArtifactDirectory } from "../dist/adapters/recipes/_recipe-artifact.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { runCli } from "../dist/cli/commands.js";
 

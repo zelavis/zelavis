@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createLocalRuntimeServicePackageInstaller } from "../dist/adapters/_local-runtime.js";
+import { createLocalRuntimeServicePackageInstaller } from "../dist/adapters/services/package-installer.js";
 import { Effect } from "effect";
 
 /** The installer returns Effects; each writes through a scoped temp directory. */

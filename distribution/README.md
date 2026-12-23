@@ -33,6 +33,64 @@ published checksums. Then the shared plan installs it. A staged release tree (wh
 plan. Runtime pins live in `release.json`; the Node pin in `install.sh` is kept in
 step with it by a test.
 
+## Container distribution
+
+The repository-root `Dockerfile` builds a Zelavis image from an exact published
+npm version on Linux AMD64 or ARM64. Build from the repository root. Use the
+Dockerfile from the release revision so its private Node pin matches that
+release. Zelavis releases continue to go through npm.
+
+```bash
+export ZELAVIS_VERSION='<exact published version>'
+docker build --build-arg ZELAVIS_VERSION -t "zelavis:$ZELAVIS_VERSION" .
+
+export ZELAVIS_BOOTSTRAP_TOKEN="$(openssl rand -hex 32)"
+docker run -d --name zelavis --stop-timeout 100 \
+  --publish 127.0.0.1:3000:3000 \
+  --mount type=volume,source=zelavis-data,target=/var/lib/zelavis \
+  --mount type=volume,source=zelavis-config,target=/etc/zelavis \
+  --env ZELAVIS_BOOTSTRAP_TOKEN "zelavis:$ZELAVIS_VERSION"
+```
+
+Open `http://127.0.0.1:3000/zelavis/` and claim the first owner with the token
+generated above. The container can be recreated without that environment
+variable after setup. The image runs as UID and GID `945:945`. Docker initializes
+new named volumes with the directory ownership from the image. If using bind
+mounts, create both directories with that ownership and mode `0700` first.
+
+Keep both volumes when replacing a container. `/var/lib/zelavis` contains
+Platform and Project data. The current runtime keeps its owner-only master key
+under `/etc/zelavis/zelavis/keys/` using the Linux XDG configuration path. Keep
+the configuration volume backed up separately with restricted access. Use one
+running container per data volume. Check the release's migration requirements
+before updating. For a release that can open the existing data layout, build the
+new image, stop the old container, and recreate it with both volumes. Releases
+that require an installer-managed migration need that migration before a
+container can use the data.
+
+Debian Bookworm slim supplies CA certificates, archive and download tools,
+Node's runtime libraries, and Tini for signal forwarding and child reaping.
+The image includes the checksum-verified private Node executable and the npm
+release with its production dependencies. The build installs dependencies
+with lifecycle scripts disabled. Recipes acquire their own pinned PHP, Caddy
+and, where supplied for the target architecture, MariaDB. Recipes requiring
+host packages need a worker that provides them.
+
+The default Platform runs trusted native Projects with its embedded,
+process-only Agent. Docker applies limits to the whole Platform container.
+The image ships without a delegated cgroup subtree, systemd, or a host
+operations Agent. Per-Project cgroup enforcement and Docker or microVM
+isolation require a separately managed Agent or worker with the appropriate
+backend and delegation. Where a deployment uses an external local process
+Agent, `ZELAVIS_AGENT_ENDPOINT` names the directory containing its
+`agent.sock`. That Agent needs its usual socket permissions and compatible
+Project paths and networking. Keep the host Docker socket outside the Platform
+container and let the appropriately configured worker own Docker access.
+
+The image exposes the Platform HTTP listener on port 3000. Set up external
+ingress for remote access and configure any direct Project preview port
+publishing separately.
+
 ## Release layout
 
 A release tree (assembled at install time, or staged by `pnpm distribution:stage`)
@@ -95,7 +153,7 @@ installation inventory and update watcher.
 Installations without this host/protocol need one full local installer run with
 a restart. Unsupported live handovers are refused; no compatibility restart
 fallback is retained. Multi-host handover remains planned. See
-[the update architecture](../website/src/content/docs/architecture/updates.md).
+[the update architecture](../website/pages/architecture/updates/index.md).
 
 ## Releasing
 
@@ -408,9 +466,343 @@ zelavis doctor --user --json   # user mode
 Doctor inspects PATH, receipt/current/private Node, data owner, services, ports
 and Agent cgroup v2/delegation. It changes no files or configuration, acquires no
 locks, downloads nothing and never reads the bootstrap environment. Errors
-return exit status 1; warnings include unqualified Agent containment. A feature
-probe is not a real-server conformance result. KVM is not checked without a
-configured Firecracker backend.
+return exit status 1; warnings include unqualified Agent containment.
+
+## Native Hardened Linux Projects
+
+The default single-node Linux installation can launch the bundled Zelavis App
+in a systemd sandbox. It needs systemd 257 or newer with seccomp support and
+the cgroup v2 CPU, memory and PID controllers. The root operation Agent starts
+the sandbox from the Project's immutable installed Zelavis engine. Reserve UIDs
+and GIDs 47000–49999 for its Project accounts. Keep engine
+releases referenced by Projects, and delete Projects through the Platform
+before uninstalling so systemd sockets and Project data are removed.
+
+Require at least OS isolation for new Projects with
+`zelavis isolation minimum hardened-os`. Apps have a private network
+namespace and reach the Platform Gateway through systemd-owned Unix sockets.
+They use the host kernel, and their persistent disks have no per-Project quota.
+
+## Optional Docker images
+
+On a default system installation, provide Docker Engine 28 or
+later on the local Unix socket with cgroup v2 resource controllers and built-in
+seccomp. Keep socket access with the Agent. Load the exact recipe digest
+locally, check `zelavis isolation detect`, then use `zelavis isolation docker on`.
+Only new Projects are affected. To stop admitting images run
+`zelavis isolation docker off`. Remove Projects before uninstalling.
+The Agent uses systemd-socket-proxyd for private HTTP ingress. Only
+`outbound: true` in the locked method enables a dedicated bridge. Fixed and load-based
+stateless HTTP pools use Fabric's 1,000-slot input bound, the operator
+budget and eligible worker capacity. Six instances of each kind have run
+in Linux qualification. A persistent Project uses
+one writer, GNU mv with directory exchange and root-managed state at
+`/var/lib/zelavis-docker`. Its cold snapshots stay on that host.
+The optional `scripts/docker-snapshot.sh` utility encrypts a snapshot for off-host
+transfer and verifies an encrypted archive before staging it for restore.
+An optional [daily backup timer](../website/pages/architecture/isolation/index.md#schedule-encrypted-backups)
+sends encrypted snapshots to a pinned SSH destination.
+See [HTTP workers](../website/pages/architecture/fabric/index.md#http-workers)
+and [snapshot transfer](../website/pages/architecture/isolation/index.md#encrypted-snapshot-transfer).
+It is independent of installing the Platform itself in a container.
+
+## Qualify Linux Project isolation
+
+On a disposable Linux host with the matching release staged under
+`/opt/zelavis/releases`, run the following from the matching source tree.
+Use a trusted checkout. This creates test accounts, transient systemd units,
+local storage and disposable containers as root. The host needs systemd
+257+, cgroup v2 with delegation, seccomp, private namespaces, the `zelavis`
+group and the Docker prerequisites above. The suite also needs GNU mv with
+`--exchange`, tar, ldd, setpriv, OpenSSL, age and the OpenSSH client and SFTP server. No KVM or image registry is required.
+
+```sh
+sudo bash distribution/scripts/qualify-linux-isolation.sh "$(node -p 'require("./packages/zelavis/package.json").version')"
+```
+
+The harness assembles a local HTTP fixture using the installed Node binary
+and its system libraries. It runs the signed operation tests under systemd
+with the Agent's cgroup, privilege and file ownership restrictions. It
+checks both Docker network modes, encrypted snapshot recovery, load scaling,
+signed worker dispatch over TLS, replica repair and image handover, then boots and restarts the bundled App and checks its
+effective sandbox. The harness cleans up its own fixture on exit.
+
+### Qualify durable placement and public ingress on three Lima guests
+
+Use three disposable, running Lima guests with distinct machine IDs and SSH
+host keys. Stage the same sealed release and prerequisites above on each.
+Write its version to `~/version` on each guest. Use `--network=lima:user-v2`
+with distinct, stable `192.168.104.0/24` addresses on `eth0`. Confirm that
+the guests can communicate directly. Keep ports 19442 through 19445 free.
+Build the matching checkout and use the Lima SSH configuration and
+passwordless sudo inside each guest. The harness **force powers off all
+three guests** in turn. Use only dedicated test systems.
+
+```sh
+node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness
+node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness docker
+```
+
+The Mac stages the tests, switches VM power and reads results. All traffic,
+lease decisions and automatic placement changes run inside Linux.
+The witness holds a private SQLite directory, dedicated mutual TLS control
+listener and the public site listener. The harness supplies a synthetic
+verified binding for `https://pool.example.test:19445` and uses curl's
+`--resolve` with a test certificate. No Internet listener or DNS change is
+needed. The second run imports a temporary image from the installed Node
+runtime and streams it to the other coordinator.
+
+The test enrolls the witness once and enables a temporary systemd unit
+that can only reopen its existing database. After abrupt witness VM loss,
+systemd starts the service at boot and the test checks epoch continuity.
+It then tests worker loss, rejoin and coordinator loss. It checks HTTP 503
+during the gap and HTTP 200 on the same origin after automatic promotion.
+Finally, the original coordinator rejoins as standby. The harness removes
+its unit, scripts, keys, database and images on exit.
+See [HTTP coordinator failover](../website/pages/architecture/fabric/index.md#http-coordinator-failover)
+for the deployment boundary.
+
+### Qualify three-voter placement and redundant HTTPS ingress
+
+Use the same three disposable guests above. For this test only, extract
+the Debian 13 packages below on **each guest**. The harness uses the
+binaries from the guest user's home directory and starts temporary
+systemd services. Use a clean test account. Nothing is installed in the
+Platform distribution. Reserve ports 19379 and 19380 for etcd.
+
+```sh
+mkdir -p ~/ha-tools
+cd ~/ha-tools
+apt-get download etcd-server haproxy liblua5.4-0 libopentracing-c-wrapper0t64 libopentracing1
+for package in ./*.deb; do dpkg-deb -x "$package" .; done
+```
+
+From the project checkout on the Mac, run each drill separately while
+the host is idle. A competing full build can starve all three voters at
+the same time. Both commands **force power off disposable guests**.
+
+```sh
+node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness module quorum
+node distribution/scripts/qualify-http-failover.mjs --power-off-disposable-guests zelavis-linux zelavis-worker zelavis-witness docker quorum
+```
+
+Each guest runs its own etcd voter and TLS ingress. Each test client
+connects through its local HAProxy over a fixed loopback address, using
+the same site name and certificate trust bundle throughout the run.
+HAProxy passes site TLS through and probes a separate HTTPS readiness
+path. The test stops one voter while keeping its HTTPS listener running,
+powers off the preferred ingress, and then powers off the active
+coordinator after the third voter returns. Each timing starts before
+the forced power-off and ends with the first successful fresh HTTPS
+request through another ingress. The two-second lease is specific to
+these low-latency tests. The script also checks that the returning
+coordinator stays on standby, old worker grants expire, a minority
+refuses traffic, and a restored majority serves again.
+
+This tests ingress selection from different clients on a private network.
+An Internet deployment also needs a redundant public address or external
+traffic manager. See [replicated HTTP deployment](../website/pages/architecture/fabric/index.md#configure-replicated-authority-and-redundant-ingress).
+
+### Failover qualification runners and operator HA templates
+
+Four internal qualification runners enforce a shared lab contract
+(`distribution/scripts/failover/lab.mjs`): side-effect-free imports, `--check`
+read-only preflight, `--run-disposable` for authorized disposable multi-host
+labs, and an owner-only absolute JSON inventory named by `ZELAVIS_LAB_FILE`
+(regular file, no symlinks, `<= 64 KiB`, no embedded secrets, unique machine
+IDs, `disposable: true`). Without `ZELAVIS_LAB_FILE`, `--check` exits `2` with
+one redacted JSON line and performs zero mutations.
+
+- **Platform HA storage and fencing (experimental, opt-in):**
+  `distribution/ha/platform/` provides DRBD 9 (`protocol C`,
+  `allow-two-primaries no`, `quorum majority`, `on-no-quorum io-error`,
+  `quorum-minimum-redundancy 2`, `disk-flushes yes`, `md-flushes yes`,
+  `disk-barrier yes`, `fencing resource-and-stonith`), Pacemaker/Corosync
+  templates with independent per-host STONITH fencing and `resource-stickiness`
+  (no automatic failback), a systemd HA startup guard (`zelavis-ha-preflight.sh`
+  refusing missing mount, empty storage bootstrap, wrong installation ID, or
+  missing master secret before opening SQLite), and the writable-path ownership
+  map separating replicated Platform metadata from node-local Agent state.
+  Qualify with `node distribution/scripts/qualify-platform-ha.mjs --check` and
+  `--run-disposable` on three disposable diskful Linux nodes with independent
+  power fencing. Single-node installations remain unchanged.
+- **Multi-host App writer failover:**
+  `node distribution/scripts/qualify-writer-hosts.mjs --check` and
+  `--run-disposable` target Agent A, Agent B, and initial Platform C in order
+  over pinned TLS and `ZELAVIS_PROJECT_LEASES_*`. Existing Docker drills
+  (`pnpm run release:qualify:failover`) remain a separate container regression
+  gate and do not substitute for physical-host proof.
+- **Public HTTPS redundant ingress:**
+  `distribution/ha/ingress/` provides a TCP-passthrough HAProxy template
+  (`retries 0` so non-idempotent POST requests are never transparently replayed,
+  verified HTTPS readiness checks expecting `204` on a separate private port)
+  and an operator reference service (`ingress-service-example.mjs`) composing
+  `createReplicatedHttpPoolWitness`. Qualify with
+  `node distribution/scripts/qualify-public-ingress.mjs --check` and
+  `--run-disposable` using a real public HTTPS origin and external observers
+  outside the serving set (`--lease-ms 3000` default; `--lease-ms 2000` only on
+  separately enrolled low-latency clusters).
+- **Firecracker KVM / WSL 2 guest qualification:**
+  `distribution/scripts/kvm-preflight.py` (optional Linux lab probe using Python
+  standard library only; production packages carry no Python dependency) opens
+  `/dev/kvm` read-write with `O_CLOEXEC` on verified Linux `x86_64` hosts,
+  checks `KVM_GET_API_VERSION` (`0xAE00` = `12`) and `KVM_CREATE_VM(0)`
+  (`0xAE01`), and closes both descriptors on every path. Qualify a disposable
+  single-host Linux or WSL 2 lab with
+  `node distribution/scripts/qualify-kvm-guest.mjs --check` and
+  `--run-disposable` using a single-host `ZELAVIS_LAB_FILE` matching local
+  `/etc/machine-id`. Prerequisites are Linux `x86_64`, working `/dev/kvm`
+  (never world-writable), active `systemd` (checked with
+  `systemctl show-environment >/dev/null` without printing environment values),
+  cgroup v2, root host-operation Agent, and an exact digest-verified guest
+  profile under `/etc/zelavis/firecracker/<release>/`. Run the live drill as
+  root with a root-owned mode 0600 inventory on an **empty, disposable**
+  default instance at `127.0.0.1:3000`. Store the disposable owner's username
+  and password on separate lines in `/root/.zelavis-kvm-owner` (0600).
+  The runner signs in locally, creates a bundled App through the installed
+  SDK, checks the jail and vsock, writes a document, verifies live UID
+  reservation collision refusal, exclusive disk/jail identity refusal, and
+  interrupted-startup recovery with clean deletion, restarts the guest,
+  kills its VMM and checks recovery. It temporarily renames the lab profile
+  to test locked refusal. After power loss inspect `/root/.zelavis-kvm-runs`,
+  restore the recorded profile path before restarting, and reconcile the
+  recorded Project before retrying. On failure or
+  interruption, stop and delete only the throwaway Project through its normal
+  lifecycle and verify zero orphan jails, systemd units, disks, sockets, or UID
+  reservations; never reconfigure the Windows host or weaken `/dev/kvm`
+  permissions. Native Linux KVM and nested WSL 2 evidence are recorded under
+  separate labels, and nested development tests never establish production
+  security claims.
+
+#### Measured qualification status (2026-12-22)
+
+Single-Mac three-guest Lima rehearsals (shared Apple Silicon hardware, Debian 13
+`aarch64` guests, private loopback HAProxy, 2 s test lease, one observation per
+cell — local rehearsals only, not independent-host proof):
+
+| Failure (single-Mac Lima rehearsal) | Historical baseline (module / Docker) | 2026-12-22 `dev` rehearsal (module / Docker) |
+|---|---:|---:|
+| Preferred ingress and its voter | `1.026 s` / `1.013 s` | `0.994 s` / `1.028 s` |
+| Coordinator, ingress and voter | `4.508 s` / `5.264 s` | `4.504 s` / `5.319 s` |
+
+Current qualification status on `dev`:
+
+| Scope | Status | Observed evidence / Blocker |
+|---|---|---|
+| Shared lab contract (`failover-lab.test.mjs`) | Passed (offline) | Validation, exclusive locking, reverse-order interruption teardown, crash reconciliation, redacted JSON output and exit codes verified. |
+| Platform HA templates, startup guard & local handoff (`platform-ha.test.mjs` + Linux Lima guard rehearsal) | Passed (offline + single-host Linux guard) | DRBD/Pacemaker template checks, missing-mount / wrong-ID / lost-secret / stale-disk / `<2`-replica / fence-timeout refusals before SQLite creation, CAS race, exclusive ownership and standalone backup continuity verified; `zelavis-ha-preflight.sh` rehearsed on Debian 13 Linux (`mountpoint -q` + ephemeral `tmpfs`, 6/6 cases passed). |
+| Platform HA live power-loss & STONITH matrix | Blocked | Requires three physically independent disposable diskful Linux hosts with DRBD 9, Pacemaker/Corosync, dedicated volumes and independent out-of-band power fencing (`ZELAVIS_LAB_FILE`); Lima Debian cloud kernels lack `drbd`, Pacemaker, secondary disks, and hardware fencing. |
+| Writer failover seeded protocol, remote-to-remote Agents & Docker regression gate (`writer-hosts.test.mjs`, `pnpm run release:qualify:failover`) | Passed (single host / Docker regression gate) | Seeded renewal/expiry races, paused-writer fencing, `StoreError` refusal, independent audit ledger, and two-promotion remote Agent failover verified; isolated Docker drill (`release:qualify:failover`, `node:22-slim`, 3000 ms lease) passed `kill` (`3566 ms`), `partition` (`3197 ms`, 0 overlap), `project` (`3292 ms`, `LeaseStillHeld` refusal, epoch 3 takeover), and `unacknowledged-tail` (0 lost acked positions, 4 unacked replaced). Not independent-host proof. |
+| Writer failover live multi-host partition & combined Platform outage | Blocked | Requires disposable multi-host Linux lab with pinned Agent identities and a verified Part 1 HA Platform (`ZELAVIS_LAB_FILE`). |
+| Public HTTPS ingress templates, quorum fencing, timeline grading & local Lima rehearsals (`public-ingress.test.mjs`, `qualify-http-failover.mjs`) | Passed (offline + single-Mac Lima rehearsal) | Delayed old-owner reply fencing across two observers, private `204`/`503` readiness probe timeout/voter-loss handling, non-retrying TCP POST check, minority refusal, and percentile/timeout grading verified; three-guest Lima `module quorum` (`0.994 s` / `4.504 s`) and `docker quorum` (`1.028 s` / `5.319 s`) rehearsals passed with clean teardown and restored `Stopped` state. Not independent-host proof. |
+| Public HTTPS external observers, sustained load (30 min, 20 trials/case) & independent hosts | Blocked | Requires authorized public HTTPS hostname, trusted TLS chain, redundant external load balancers, three physically independent Linux hosts, and external observers (`ZELAVIS_LAB_FILE`). |
+| Firecracker KVM preflight, profile checks & simulated lifecycle (`kvm-guest.test.mjs`) | Passed (offline) | Mocked `/dev/kvm` descriptor lifetimes and error mapping, release/digest/control/UID/exclusive-disk refusals, zero fallback on locked `microvm`, simulated vsock durability and interruption cleanup verified; Apple M1 local probe exited `1` with `EOPNOTSUPP`. |
+| Firecracker live guest on Windows WSL 2 (`wsl2`) | Passed on local candidate, 2026-12-22 | Ubuntu 24.04 x86_64 on WSL 2 kernel 5.15.167.4, systemd 255, KVM API 12. Checkout `73cfbfd748` staged as `2.0.0-alpha.47.kvm.1`, App `1.0.1-alpha.47`, private Node 24.12.0, Firecracker/Jailer 1.19.0, guest Linux 6.18.65. Automatic selection, jail root, UID/GID, seccomp, private vsock and no outbound NIC verified. One acknowledged document recovered after restart, forced crash and profile restoration. Locked start refused with the profile hidden. Expanded drill: eight attempts, zero errors, zero missing acknowledged writes, clean teardown. First success 8,871 ms, stable 287,692 ms. Earlier five-attempt timing remains historical evidence. |
+| Firecracker live guest on native Linux KVM (`native-linux`) | Blocked | Requires a disposable native Linux `x86_64` KVM host with root host-operation Agent and matching guest profile (`ZELAVIS_LAB_FILE`); recorded separately from WSL 2 and HA evidence. |
+
+## Firecracker guest profiles
+
+The default system installation can run new bundled Zelavis Apps in Firecracker
+guests on Linux with KVM and cgroup v2. This driver uses local storage and placement.
+The host needs a working systemd system manager, `flock`, `mke2fs`, `fallocate`,
+`setfacl` and the installer-created `zelavis` group. Reserve UIDs and GIDs 50000–61999
+for the VMMs. The driver refuses a collision with an existing account or Project.
+
+### Automatic and local assembly on Ubuntu 24.04 x86_64
+
+Exclusively on supported KVM systems — a default Linux `x86_64` root system
+installation (`prefix === /opt/zelavis`, default instance, non-containerized
+host with non-world-writable openable `/dev/kvm`, active `systemd` with cgroup
+v2, active `zelavis-host-agent.service`, `zelavis` group, and Ubuntu 24.04
+`noble`) — `zelavis install` (both fresh/upgrade installs and `--stage-only`
+update preparation) automatically invokes the release's root-owned `prepare.sh`
+for that exact release (`--release /opt/zelavis/releases/<version>`). Non-KVM
+hosts, macOS, `--user` installs, `--dry-run`, named instances, worker nodes,
+containers, and unsupported Linux distributions skip guest preparation with
+zero third-party downloads or package-manager calls, and `install.sh` remains
+strictly `nodejs.org` + `registry.npmjs.org`.
+
+An administrator can also run or rerun the builder manually for the selected
+release (or a specific staged release with `--release`):
+
+```sh
+sudo bash /opt/zelavis/current/platform/dist/installation-assets/firecracker/prepare.sh
+```
+
+The builder checks KVM permissions, systemd, cgroup v2, free disk space (at
+least 4 GiB under `/etc/zelavis/firecracker` when building a new profile), and
+the installed Agent, installs missing host tools (`acl`, `debootstrap`,
+`e2fsprogs`) with APT, downloads HTTPS-only upstream Firecracker/Jailer and
+guest kernel assets verified against hardcoded SHA-256 digests, and assembles a
+minimal Ubuntu guest from signed distro packages using Ubuntu's pre-installed
+archive keyring (`debootstrap --force-check-gpg`). It copies the selected
+engine, bundled App, private Node and guest units. No host Project data goes
+into the image. Allow several minutes and several GiB of free space. It stages
+the profile privately, verifies checksums, and publishes it by rename.
+Repeating the command verifies an existing profile and refuses to replace it.
+If automatic preparation fails during an install or update, the installer logs
+a warning with the rerun command and leaves microVM unready until the profile
+is verified. Keep old profiles while any Project uses them. The published npm
+alpha.47 lacks this operation and builder despite sharing the original checkout
+version.
+
+### Manual assembly on other hosts
+
+On a Linux host prepared according to the [Firecracker production guidance](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md),
+place an approved, matching `firecracker` and `jailer`, guest `vmlinux`, and the
+guest `rootfs.ext4` under `/etc/zelavis/firecracker/<zelavis-version>/`. Use a KVM
+guest kernel with the virtio block, MMIO, vsock and ext4 support built in. Make the
+profile and its files root-owned and non-writable by other users. Write the exact
+Zelavis version to `VERSION` and the image's bundled `@zelavis/app` version to
+`APP_VERSION`. Record and verify the source digests as part of
+preparation, then create the profile's `SHA256SUMS` with these exact entries.
+
+```sh
+sha256sum firecracker jailer vmlinux rootfs.ext4 VERSION APP_VERSION > SHA256SUMS
+```
+
+To assemble the root image, use a minimal systemd Linux root filesystem for the
+host architecture. Include `socat` with AF_VSOCK support and a `zelavis-guest`
+system user and group. Install the exact Zelavis npm dependency tree with install
+scripts disabled at `/opt/zelavis-guest/node_modules`, and its pinned Linux Node
+at `/opt/zelavis-guest/bin/node`. Add the three unit templates from `distribution/firecracker/`
+to `/etc/systemd/system` inside the image. Enable `zelavis-guest.service` for
+`multi-user.target` and create `/var/lib/zelavis/guest` as its data mountpoint.
+The unpartitioned ext4 root disk boots read-only. Systemd uses `/run` and `/tmp`
+as tmpfs. For example, from a trusted staged tree `guest-root` with the units enabled:
+
+```sh
+truncate -s 2G rootfs.ext4
+mke2fs -q -t ext4 -F -d guest-root rootfs.ext4
+```
+
+The host Agent verifies the profile before starting the jailed VMM. It creates
+one 1 GiB data disk per Project under `/var/lib/zelavis-firecracker` and never
+mounts it on the host. The guest mounts it with synchronous writes. In the
+WSL drill, the original asynchronous mount left truncated JSON after a stop.
+Synchronous writes can increase write latency. Keep each profile referenced by a Project's guest engine
+lock, and back up the data disk while the Project is stopped. The guest uses
+loopback and vsock for ingress and management.
+
+Existing process-mode bundled Apps can opt into a scheduled Firecracker migration.
+Use a profile containing the migration-capable guest service and an App engine
+version that matches the Project's lock. Restart an older process-mode App under
+the updated Project host before enrolling it so it can confirm ingress drain.
+Qualify migration on disposable Linux KVM before enabling it for tenant Projects.
+Exercise an opted-in Project with stored data and a sealed credential, then
+repeat with a failed guest verification and confirm the source serves its data
+after rollback.
+
+Delete Firecracker Projects through their normal lifecycle before uninstalling
+the Platform. That stops the VMM and removes its disk, as well as a migrated
+Project's retained source directory. Back up profiles before complete uninstall,
+which removes the configuration tree under `/etc/zelavis`. The separate
+Firecracker storage directory is outside the installer inventory.
+
+Use **Check again** under Server → Isolation to refresh the check. On a
+disposable KVM host, qualify the profile by creating an App, writing data through
+its Gateway, stopping it, starting it again, confirming the data, and deleting
+the throwaway Project. Hardware detection alone does not run that lifecycle.
 
 ## Complete native uninstall
 

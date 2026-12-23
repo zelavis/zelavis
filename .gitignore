@@ -44,11 +44,13 @@ test-results/
 # Runtime data
 .zelavis/
 
-# Claude local state only: agent guidance lives in AGENTS.md and .agents/
-.claude/
+# Track only the shared skill mirror under Claude configuration.
+/.claude/*
+!/.claude/skills/
+!/.claude/skills/**
 
 # Wrangler local state
-.wrangler/
+/website/.wrangler/
 
 # Editor directories and files
 .idea/
@@ -59,8 +61,6 @@ test-results/
 # OS files
 .DS_Store
 Thumbs.db
-# Confidential design notes and implementation roadmap; separate private repository.
-/pnotes/
 /marketplace/
 
 # Optional upstream source checkouts for maintainers and coding agents.

@@ -12,6 +12,7 @@ import { chromium } from "@playwright/test";
 import { packageRoot } from "./fuzor-source.mjs";
 import { dashboardRoutes } from "../app/dashboard-routes.ts";
 import { selectItems } from "../app/marketplace-pages.ts";
+import { startSmtpServer, testCertificate } from "../../../test/_smtp-server.mjs";
 
 const io = work => Effect.tryPromise({ try: work, catch: cause => cause instanceof Error ? cause : new Error(String(cause)) });
 const qualify = Effect.scoped(Effect.gen(function*() {
@@ -30,9 +31,16 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   yield* io(() => writeFile(join(platformExtension, "dashboard", "app.js"), 'await Promise.all([customElements.whenDefined("zv-select"), customElements.whenDefined("zv-dialog")]); document.querySelector("#out").dataset.result = JSON.stringify({ opaque: self.origin === "null", select: Boolean(customElements.get("zv-select")), dialog: Boolean(customElements.get("zv-dialog")) });'));
   yield* io(() => writeFile(join(platformExtension, "private.txt"), "outside the Platform bundle"));
   const origin = `http://127.0.0.1:${port}`, api = `${origin}/zelavis/api/v1`, token = randomBytes(32).toString("base64url"), password = randomBytes(32).toString("base64url");
+  // Local SMTP servers for the Platform and one App. Both runtimes trust their certificate as an operator's CA would be trusted.
+  const smtpClosers = [];
+  yield* Effect.addFinalizer(() => io(() => Promise.all(smtpClosers.map(close => close()))).pipe(Effect.orDie));
+  const smtpScope = { after: close => smtpClosers.push(close) };
+  const [platformSmtp, appSmtp] = yield* io(() => Promise.all([startSmtpServer(smtpScope, { tls: "implicit" }), startSmtpServer(smtpScope, { tls: "implicit" })]));
+  const smtpCa = join(data, "smtp-ca.pem");
+  yield* io(async () => writeFile(smtpCa, (await testCertificate()).cert));
   let logs = "";
   const child = yield* Effect.acquireRelease(Effect.sync(() => {
-    const child = spawn(process.execPath, ["scripts/runtime.ts"], { cwd: packageRoot, env: { ...process.env, PORT: String(port), ZELAVIS_TEST_FRONTEND: "fuzor", ZELAVIS_DEV_SERVER: origin, ZELAVIS_UI_DEV_SERVER: "", ZELAVIS_DATA_DIR: data, ZELAVIS_BOOTSTRAP_TOKEN: token, ZELAVIS_GITHUB_MAINTENANCE: "0" }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["scripts/runtime.ts"], { cwd: packageRoot, env: { ...process.env, PORT: String(port), ZELAVIS_TEST_FRONTEND: "fuzor", ZELAVIS_DEV_SERVER: origin, ZELAVIS_UI_DEV_SERVER: "", ZELAVIS_DATA_DIR: data, ZELAVIS_BOOTSTRAP_TOKEN: token, ZELAVIS_GITHUB_MAINTENANCE: "0", NODE_EXTRA_CA_CERTS: smtpCa }, stdio: ["ignore", "pipe", "pipe"] });
     child.stdout.on("data", chunk => { logs = (logs + chunk).slice(-16000); }); child.stderr.on("data", chunk => { logs = (logs + chunk).slice(-16000); }); return child;
   }), child => Effect.gen(function*() {
     if (child.exitCode !== null) return;
@@ -59,13 +67,13 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   yield* io(() => page.waitForURL(/\/zelavis\/setup/));
   yield* io(() => page.getByRole("button", { name: "Get started", exact: true }).click());
   yield* io(() => page.waitForURL(/step=owner/));
-  yield* io(() => page.getByLabel("Email or username", { exact: true }).fill("parity@example.test"));
+  yield* io(() => page.getByLabel("Username", { exact: true }).fill("parity-owner"));
   yield* io(() => page.getByLabel("Display name", { exact: false }).fill("Route qualification"));
   yield* io(() => page.getByRole("button", { name: "Continue", exact: true }).click());
   yield* io(() => page.waitForURL(/step=security/));
   yield* io(() => page.getByRole("button", { name: "Back", exact: true }).click());
   yield* io(() => page.waitForURL(/step=owner/));
-  assert.equal(yield* io(() => page.getByLabel("Email or username", { exact: true }).inputValue()), "parity@example.test", "Wizard identity survives step navigation");
+  assert.equal(yield* io(() => page.getByLabel("Username", { exact: true }).inputValue()), "parity-owner", "Wizard identity survives step navigation");
   yield* io(() => page.getByRole("button", { name: "Continue", exact: true }).click());
   yield* io(() => page.getByLabel("One-time bootstrap token", { exact: true }).fill(token));
   yield* io(() => page.getByLabel("Owner password", { exact: true }).fill(password));
@@ -108,6 +116,39 @@ const qualify = Effect.scoped(Effect.gen(function*() {
     assert.notEqual(new URL(page.url()).searchParams.get("sidebar"), "", `${where}: navigation never writes an empty sidebar trail`);
     for (const slide of yield* io(sidebarState)) assert.ok(slide.active.length <= 1, `${where}: the ${slide.label} slide lights ${slide.active.length} items at once: ${slide.active.map(item => item.text).join(", ")}`);
   });
+  yield* io(async () => {
+    await page.goto(origin + "/zelavis/server?sidebarView=menu", { waitUntil: "networkidle" });
+    await page.addStyleTag({ content: ".navigation-panel > .sidebar-scrollport { max-height: 100px }" });
+    const navigationSelector = 'swiper-container[aria-label="Platform navigation"]';
+    const navigation = page.locator(navigationSelector);
+    const server = navigation.getByRole("navigation", { name: "Server navigation", exact: true });
+    const scrollport = server.locator("..");
+    const thumb = element => getComputedStyle(element, "::-webkit-scrollbar-thumb").backgroundColor;
+    const resting = await scrollport.evaluate(element => ({
+      width: element.clientWidth, overflows: element.scrollHeight > element.clientHeight,
+      thumb: getComputedStyle(element, "::-webkit-scrollbar-thumb").backgroundColor,
+    }));
+    assert.ok(resting.overflows, "The Server panel needs a scrollbar");
+    assert.notEqual(resting.thumb, "rgba(0, 0, 0, 0)");
+    for (const control of [server.getByRole("link", { name: "Fabric", exact: true }), navigation.getByRole("button", { name: "Back to Server", exact: true })]) {
+      await navigation.evaluate(container => {
+        const wrapper = container.swiper.wrapperEl;
+        const capture = event => {
+          if (event.target !== wrapper || event.propertyName !== "transform") return;
+          wrapper.removeEventListener("transitionrun", capture);
+          const port = container.querySelector('nav[aria-label="Server navigation"]').parentElement;
+          wrapper.dataset.scrollbarDuringMotion = JSON.stringify([getComputedStyle(port, "::-webkit-scrollbar-thumb").backgroundColor, port.clientWidth]);
+        };
+        wrapper.addEventListener("transitionrun", capture);
+      });
+      await control.click();
+      const duringMotion = await page.waitForFunction(selector => document.querySelector(selector)?.swiper.wrapperEl.dataset.scrollbarDuringMotion, navigationSelector);
+      assert.deepEqual(JSON.parse(await duringMotion.jsonValue()), ["rgba(0, 0, 0, 0)", resting.width]);
+      await page.waitForFunction(selector => !document.querySelector(`${selector} > [data-sliding]`), navigationSelector);
+      await navigation.evaluate(container => delete container.swiper.wrapperEl.dataset.scrollbarDuringMotion);
+    }
+    assert.equal(await scrollport.evaluate(thumb), resting.thumb, "The scrollbar returns after Back");
+  });
   // Exercise every visible tab list with same-page query links, so new screens inherit retention checks.
   const assertRetainedQueryTabs = where => Effect.gen(function* () {
     const original = page.url();
@@ -146,6 +187,36 @@ const qualify = Effect.scoped(Effect.gen(function*() {
         const text = yield* io(() => page.locator(".content").innerText());
         assert.ok(text.trim().length > 15 && !/Page being ported|Could not/.test(text), `${entry.file}: ${text}`);
       }
+      if (entry.path === "/account" || entry.path.startsWith("/account/")) {
+        const nav = page.getByRole("navigation", { name: "Account", exact: true });
+        const active = nav.locator('[aria-current="page"]');
+        yield* io(() => active.waitFor());
+        assert.equal(yield* io(() => active.getAttribute("href")), "/zelavis" + entry.path);
+      }
+      if (entry.path === "/marketplace") {
+        assert.equal(yield* io(() => page.getByRole("link", { name: "Preview Node.js settings" }).count()), 0);
+      }
+      if (entry.path === "/settings/app-runtimes") {
+        yield* io(() => page.getByText("Node.js app hosting is not implemented.", { exact: false }).waitFor());
+        for (const name of ["Node.js version", "Application start command", "Environment variables"]) {
+          assert.equal(yield* io(() => page.getByLabel(name, { exact: true }).isDisabled()), true, `${name} is preview-only`);
+        }
+        for (const name of ["Save settings", "Install dependencies"]) {
+          assert.equal(yield* io(() => page.getByRole("button", { name, exact: true }).isDisabled()), true, `${name} is preview-only`);
+        }
+        yield* io(() => page.reload({ waitUntil: "networkidle" }));
+        yield* io(() => page.getByText("Node.js app hosting is not implemented.", { exact: false }).waitFor());
+      }
+      if (entry.path === "/server/isolation") {
+        yield* io(() => page.getByText("Minimum isolation", { exact: true }).waitFor());
+        yield* io(() => page.getByText("Docker images", { exact: true }).waitFor());
+        const row = name => page.locator(".k-row").filter({ has: page.getByText(name, { exact: true }) });
+        yield* io(() => row("Automatic").getByText("Selected", { exact: true }).waitFor());
+        yield* io(() => row("Standard process").getByText("ready", { exact: true }).waitFor());
+        for (const name of ["Hardened Linux sandbox", "Firecracker microVM"]) {
+          yield* io(() => row(name).getByText(/^(unavailable|degraded)$/).waitFor());
+        }
+      }
       yield* assertRetainedQueryTabs(`${viewport.width}: ${entry.example}`);
       yield* assertOneActive(`${viewport.width}: ${entry.example}`);
       assert.equal(errors.length, 0, `${entry.file}: ${errors.join("\n")}`);
@@ -174,7 +245,57 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   });
   for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
     yield* io(() => page.setViewportSize(viewport));
-    for (const start of ["/server/resources", "/server/fabric", "/server", "/projects/parity-lab", "/projects/parity-lab/database"]) yield* crawlSlide(start);
+    for (const start of ["/server/resources", "/server/fabric", "/server", "/settings", "/projects/parity-lab", "/projects/parity-lab/auth", "/projects/parity-lab/backend", "/projects/parity-lab/database"]) yield* crawlSlide(start);
+    const projectPath = "/projects/parity-lab";
+    const nav = label => page.getByRole("navigation", { name: `${label} navigation`, exact: true });
+    const links = label => io(() => nav(label).locator("a").evaluateAll(anchors => anchors.map(anchor => anchor.title)));
+    yield* visit("/projects?sidebarView=menu");
+    const platformRootLabels = yield* links("Platform");
+    assert.ok(platformRootLabels.includes("Projects") && platformRootLabels.includes("Server") && platformRootLabels.includes("Settings"), "Platform root menu comes from GET /runtime/menu");
+    assert.ok(!platformRootLabels.includes("Content"), "Platform root slide never mixes in Project-only Content links");
+    yield* visit("/server?sidebarView=menu");
+    const platformServerLabels = yield* links("Server");
+    assert.deepEqual(platformServerLabels, ["Overview", "Database", "Storage", "Workloads", "Domains", "Resources", "Fabric", "Isolation", "Security", "Backups", "Logs", "Terminal"], "Platform Server exposes the full 12-item canonical Server menu");
+    yield* visit("/auth?sidebarView=menu");
+    const platformAuthLabels = yield* links("Auth");
+    assert.deepEqual(platformAuthLabels, ["Overview", "Users", "Roles", "Permissions"], "Platform Auth unifies Overview, Users, Roles, and Permissions");
+    assert.equal(yield* io(() => page.locator("iframe.service-frame").count()), 0, "Platform Auth renders the unified native screen, not an iframe");
+    const authCardHeadings = () => io(() => page.locator("section.k-card h2").evaluateAll(nodes => nodes.map(node => node.textContent?.trim()).filter(Boolean)));
+    const platformAuthHeadings = yield* authCardHeadings();
+    for (const heading of ["Public registration", "Sign-in providers", "Configure OAuth or OpenID Connect", "Sign-in methods", "Passkeys", "Multi-factor authentication", "Signing keys", "Email delivery", "Auth plugins"]) {
+      assert.ok(platformAuthHeadings.includes(heading), `Platform Auth includes unified card "${heading}": ${platformAuthHeadings.join(", ")}`);
+    }
+    yield* visit(`${projectPath}?sidebarView=menu`);
+    assert.deepEqual((yield* io(sidebarState)).map(slide => slide.label), ["Platform navigation", "Parity laboratory navigation"]);
+    const projectRootLabels = yield* links("Parity laboratory");
+    assert.deepEqual(projectRootLabels.slice(0, 4), ["Overview", "Auth", "Marketplace", "Server"]);
+    yield* visit(`${projectPath}/auth?sidebarView=menu`);
+    assert.deepEqual(yield* links("Auth"), platformAuthLabels, "Project Auth has the exact same 4 submenu items as Platform Auth");
+    const projectAuthHeadings = yield* authCardHeadings();
+    for (const heading of ["Public registration", "Sign-in providers", "Configure OAuth or OpenID Connect", "Sign-in methods", "Passkeys", "Multi-factor authentication", "Signing keys", "Email delivery", "Auth plugins"]) {
+      assert.ok(projectAuthHeadings.includes(heading), `Project Auth includes unified card "${heading}": ${projectAuthHeadings.join(", ")}`);
+    }
+    yield* visit(`${projectPath}/backend?sidebarView=menu`);
+    assert.deepEqual((yield* io(sidebarState)).map(slide => slide.label), ["Platform navigation", "Parity laboratory navigation", "Server navigation"]);
+    assert.deepEqual(yield* links("Server"), platformServerLabels, "Project Server has the exact same 12 submenu items as Platform Server");
+    yield* visit("/settings?sidebarView=menu");
+    const platformSettingsLabels = yield* links("Settings");
+    assert.deepEqual(platformSettingsLabels, ["Overview", "Email", "Appearance", "App runtimes"], "Platform Settings exposes the App runtimes slide item");
+    yield* io(() => nav("Settings").getByRole("link", { name: "App runtimes", exact: true }).click());
+    yield* io(() => page.waitForURL(url => url.pathname === "/zelavis/settings/app-runtimes" && url.searchParams.get("sidebar") === "settings"));
+    yield* io(() => page.getByText("Node.js app hosting is not implemented.", { exact: false }).waitFor());
+    yield* io(() => page.reload({ waitUntil: "networkidle" }));
+    yield* io(() => page.getByText("Node.js app hosting is not implemented.", { exact: false }).waitFor());
+    const activeSettings = (yield* io(sidebarState)).find(slide => slide.label === "Settings navigation");
+    assert.deepEqual(activeSettings?.active.map(item => item.text), ["App runtimes"], "Reload restores the active App runtimes menu item");
+    yield* io(() => page.getByRole("link", { name: "Back to Settings" }).click());
+    yield* io(() => page.waitForURL(url => url.pathname === "/zelavis/settings"));
+    yield* visit(`${projectPath}/settings?sidebarView=menu`);
+    assert.deepEqual(yield* links("Settings"), ["Overview", "Email", "Appearance"], "Project Settings does not expose Platform app runtime settings");
+    yield* visit(`${projectPath}/backend?sidebarView=menu`);
+    const back = page.locator("swiper-slide.navigation-panel[aria-hidden=false]").getByRole("button", { name: /^Back to / });
+    yield* io(() => back.click());
+    yield* io(() => page.waitForURL(url => url.pathname === `/zelavis${projectPath}` && url.searchParams.get("sidebar") === "project"));
   }
   yield* io(() => page.setViewportSize({ width: 1440, height: 1000 }));
   // A service page gets the component runtime without asking, both as a trusted frame and as the sandboxed frame an
@@ -195,6 +316,14 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   yield* io(() => page.frameLocator("iframe.service-frame").locator("#out[data-result]").waitFor());
   const resultText = yield* io(() => extensionResult.getAttribute("data-result"));
   assert.deepEqual(JSON.parse(resultText), { opaque: true, select: true, dialog: true });
+  yield* io(() => extensionResult.evaluate(element => { element.ownerDocument.body.style.minHeight = "200vh"; }));
+  yield* io(() => platformFrame.and(page.locator("[data-scroll-below]:not([data-scroll-above])")).waitFor());
+  const frameInset = yield* io(() => extensionResult.evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element.ownerDocument.body).paddingTop));
+  assert.equal(frameInset, "20px", "an opaque frame uses the shell's default content inset");
+  yield* io(() => extensionResult.evaluate(element => element.ownerDocument.defaultView.scrollTo(0, 100)));
+  yield* io(() => platformFrame.and(page.locator("[data-scroll-above][data-scroll-below]")).waitFor());
+  const blur = yield* io(() => page.locator(".workspace-viewport").evaluate(element => getComputedStyle(element, "::before").backdropFilter));
+  assert.equal(blur, "blur(4px)", "an opaque frame uses the same shell fade");
   const extensionTheme = page.frameLocator("iframe.service-frame").locator("html");
   for (const theme of ["dark", "light"]) {
     yield* io(() => page.locator("html").evaluate((root, theme) => { root.dataset.dashboardTheme = theme; }, theme));
@@ -231,6 +360,35 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   }), capability.src));
   page.off("response", onCapability);
   for (const file of ["auth.html", "service-ui.js", "service-ui.css", "service-page.css"]) assert.ok(fromCapability.some(entry => entry.startsWith(`200 ${file} `)), `the sandboxed capability frame loads ${file}: ${fromCapability.join(", ")}`);
+  // Direct top-level navigation to a page-capability URL must still enforce an opaque sandboxed origin via CSP,
+  // denying ambient Platform cookies and same-origin API access even outside an <iframe sandbox>.
+  const directTab = yield* io(() => context.newPage());
+  try {
+    const directRes = yield* io(() => directTab.goto(origin + capability.src, { waitUntil: "domcontentloaded" }));
+    assert.equal(directRes?.status(), 200);
+    assert.equal(directRes?.headers()["content-security-policy"], "sandbox allow-scripts allow-forms");
+    const directIsolation = yield* io(() => directTab.evaluate(async () => {
+      let apiResult = "blocked";
+      try {
+        const res = await fetch("/zelavis/api/v1/runtime/config", { credentials: "include" });
+        apiResult = `status:${res.status}`;
+      } catch {
+        apiResult = "blocked";
+      }
+      let cookieAccess = "blocked";
+      try {
+        cookieAccess = document.cookie ? "leaked" : "empty";
+      } catch {
+        cookieAccess = "blocked";
+      }
+      return { origin: window.origin, apiResult, cookieAccess };
+    }));
+    assert.equal(directIsolation.origin, "null", "direct capability navigation must have an opaque origin");
+    assert.equal(directIsolation.apiResult, "blocked", "direct capability navigation must not reach same-origin authenticated APIs");
+    assert.notEqual(directIsolation.cookieAccess, "leaked");
+  } finally {
+    yield* io(() => directTab.close());
+  }
   // An extension installed inside a Project: a real folder service in the Project's own services folder, with a page that
   // loads its own script and stylesheet. Its page is read from the Project's runtime, through the Platform's Gateway, at a
   // capability URL, by a sandboxed frame that sends no session.
@@ -293,10 +451,9 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   yield* visit("/projects/ext-lab/ext-page");
   const framed = yield* io(() => page.locator("iframe.service-frame").getAttribute("src"));
   assert.match(framed ?? "", /\/runtime\/page-capabilities\//, "the dashboard frames the extension page at a capability URL");
-  // The sidebar puts an extension's menu in the Extensions slide, never in a trusted one such as Backend.
-  const sidebar = yield* io(() => page.locator("nav, aside, .sidebar").first().innerText());
-  assert.ok(/Extensions\nAgents\nExt Page\s*$/.test(sidebar), `the extension's menu is the Extensions slide's: ${JSON.stringify(sidebar.slice(-120))}`);
-  assert.ok(!/Workloads\n›?\n?Ext Page/.test(sidebar), "and is not beside the Backend items");
+  const projectSidebar = yield* io(sidebarState);
+  assert.deepEqual(projectSidebar.map(slide => slide.label), ["Platform navigation", "Extension laboratory navigation", "Extensions navigation"]);
+  assert.equal(projectSidebar.at(-1).active[0]?.text, "Ext Page");
   assert.equal(yield* io(() => page.locator("iframe.service-frame").getAttribute("sandbox")), "allow-scripts allow-forms", "an extension's page is sandboxed without the dashboard's origin");
   console.log("Project extension page: served through its capability, sandboxed frame ran its own script with the components defined.");
   const anonymous = yield* io(() => fetch(new URL(capability.src, origin)));
@@ -305,6 +462,40 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   assert.deepEqual(frames, { select: false, dialog: false }, "a page without component tags does not load unused families");
   for (const frame of ["trusted", "sandboxed"]) for (const file of ["service-ui.js", "service-ui.css", "service-page.css"]) assert.ok(runtimeLoads.includes(`200 ${file} ${frame}`), `the ${frame} frame loads ${file}: ${runtimeLoads.join(", ")}`);
   console.log(`Service page runtime requests: ${runtimeLoads.join(", ")}`);
+  // Configure and send on the Platform at both widths, then in an App on a phone.
+  const configureEmail = (path, server, address, recipient) => Effect.gen(function* () {
+    yield* visit(path);
+    const form = page.getByRole("form", { name: "Email settings", exact: true });
+    yield* io(() => form.locator('zv-select[data-dropdown="Delivery"] zv-select-trigger').click());
+    yield* io(() => page.locator("zv-select-item", { hasText: "SMTP" }).click());
+    yield* io(() => form.getByLabel("Sender address", { exact: true }).fill(address));
+    yield* io(() => form.getByLabel("Link base URL", { exact: true }).fill(`${origin}/zelavis`));
+    yield* io(() => form.getByLabel("SMTP host", { exact: true }).fill(server.host));
+    yield* io(() => form.getByLabel("Port", { exact: true }).fill(String(server.port)));
+    yield* io(() => form.locator('zv-select[data-dropdown="Security"] zv-select-trigger').click());
+    yield* io(() => page.locator("zv-select-item", { hasText: /^TLS$/ }).click());
+    yield* io(() => form.getByRole("button", { name: "Save", exact: true }).click());
+    yield* io(() => form.getByText("Email settings saved.", { exact: true }).waitFor());
+    const test = page.getByRole("form", { name: "Send a test email", exact: true });
+    yield* io(() => test.getByLabel("Send a test to", { exact: true }).fill(recipient));
+    yield* io(() => test.getByRole("button", { name: "Send test email", exact: true }).click());
+    yield* io(() => test.getByText("Test email queued.", { exact: true }).waitFor());
+    const delivery = page.getByRole("table", { name: "Email deliveries" }).getByRole("row").filter({
+      has: page.getByRole("cell", { name: recipient, exact: true }),
+    });
+    yield* io(() => delivery.getByRole("cell", { name: "Delivered", exact: true }).waitFor({ timeout: 30000 }));
+  });
+  yield* configureEmail("/settings/email", platformSmtp, "platform@example.test", "desktop@example.test");
+  assert.equal(platformSmtp.messages.length, 1, "the Platform's test message reached the Platform's server");
+  yield* io(() => page.setViewportSize({ width: 390, height: 844 }));
+  yield* configureEmail("/settings/email", platformSmtp, "platform@example.test", "mobile@example.test");
+  yield* configureEmail("/projects/parity-lab/auth", appSmtp, "app@example.test", "app-test@example.test");
+  yield* io(() => page.setViewportSize({ width: 1440, height: 1000 }));
+  assert.deepEqual(platformSmtp.messages.map(({ to }) => to), ["desktop@example.test", "mobile@example.test"]);
+  assert.deepEqual(appSmtp.messages.map(({ to }) => to), ["app-test@example.test"]);
+  assert.equal((yield* request("/email/settings")).from.address, "platform@example.test", "the App's settings left the Platform's alone");
+  console.log("Action: email settings are saved and a test delivered on the Platform (desktop and mobile) and in an App (mobile), each to its own server.");
+
   yield* visit("/projects/parity-lab/database?databaseDialog=create-table");
   yield* io(() => page.getByRole("dialog").getByLabel("Table name").waitFor());
   const databaseLinks = yield* io(() => page.locator('nav a[href^="/"]').evaluateAll(anchors => anchors.map(anchor => anchor.getAttribute("href"))));
@@ -380,6 +571,10 @@ const qualify = Effect.scoped(Effect.gen(function*() {
 
   yield* visit("/projects/parity-lab/database/images");
   yield* io(() => page.getByLabel("Image name").fill("parity-image"));
+  const imageEngine = page.getByLabel("Image engine", { exact: true });
+  assert.equal(yield* io(() => imageEngine.inputValue()), "", "images default to the database's own engine");
+  assert.deepEqual(yield* io(() => imageEngine.locator("option").evaluateAll(options => options.map(option => option.value))),
+    ["", "sqlite", "rocksdb"]);
   yield* io(() => page.getByRole("button", { name: "Create image", exact: true }).click());
   yield* io(() => page.getByText("Created image parity-image.", { exact: true }).waitFor());
   yield* io(() => page.getByRole("button", { name: "Verify image parity-image", exact: true }).click());
@@ -588,7 +783,7 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   assert.ok(created?.id && created.runtime.status === "running");
   console.log("Action: native Projects create form preserves URL-backed input and creates a real App runtime.");
 
-  // Data a migration kept beside a Project's live data is listed on its card with its size, and removed only by typing its exact name.
+  // Pre-upgrade backups stay off the /projects overview cards and live under Project Settings with plain-language confirm deletion.
   const retainedName = "data.format-2-20261101T000000Z";
   const retainedDir = join(data, "projects", "parity-lab", ".zelavis", retainedName);
   yield* io(() => mkdir(join(retainedDir, "primary", "shards"), { recursive: true }));
@@ -596,17 +791,21 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   yield* visit("/projects");
   yield* io(() => page.getByPlaceholder("Search projects", { exact: true }).fill("Parity laboratory"));
   yield* io(() => page.getByPlaceholder("Search projects", { exact: true }).press("Enter"));
-  const panel = page.getByLabel("Retained data", { exact: true });
-  yield* io(() => panel.getByText(retainedName, { exact: true }).waitFor());
-  assert.match(yield* io(() => panel.innerText()), /2(\.0)? KB|2048 B|2 KiB/i, "the panel shows what the kept data weighs");
-  const wrongName = yield* io(() => new Promise(resolve => { page.once("dialog", dialog => { resolve(dialog.message()); dialog.accept("not the name"); }); panel.getByRole("button", { name: `Remove ${retainedName}`, exact: true }).click(); }));
-  assert.match(wrongName, new RegExp(retainedName), "the prompt names what is being removed");
-  assert.ok(yield* io(() => stat(retainedDir).then(() => true, () => false)), "a wrong confirmation removes nothing");
-  yield* io(() => new Promise(resolve => { page.once("dialog", dialog => { dialog.accept(retainedName); resolve(); }); panel.getByRole("button", { name: `Remove ${retainedName}`, exact: true }).click(); }));
-  yield* io(() => page.getByText(`Removed ${retainedName}.`, { exact: true }).waitFor());
-  assert.ok(!(yield* io(() => stat(retainedDir).then(() => true, () => false))), "typing the exact name removes the directory");
-  assert.equal(yield* io(() => page.getByLabel("Retained data", { exact: true }).count()), 0, "the panel goes with the data");
-  console.log("Action: a Project card lists retained data with its size and removes it only after its exact name is typed.");
+  assert.equal(yield* io(() => page.getByText(retainedName, { exact: false }).count()), 0, "overview cards do not show pre-upgrade backups");
+  yield* visit("/projects/parity-lab/settings");
+  const backupHeading = page.getByRole("heading", { name: /Pre-upgrade backups \(2(\.0)? KB\)/i });
+  yield* io(() => backupHeading.waitFor());
+  const backupCard = backupHeading.locator("..");
+  yield* io(() => backupCard.getByText("Pre-upgrade backup (format 2)", { exact: true }).waitFor());
+  const deleteButton = backupCard.getByRole("button", { name: `Delete backup ${retainedName}`, exact: true });
+  const dismissed = yield* io(() => new Promise(resolve => { page.once("dialog", dialog => { resolve(dialog.message()); dialog.dismiss(); }); deleteButton.click(); }));
+  assert.match(dismissed, /pre-upgrade backup/i, "the confirm dialog explains what is being deleted");
+  assert.ok(yield* io(() => stat(retainedDir).then(() => true, () => false)), "canceling the dialog removes nothing");
+  yield* io(() => new Promise(resolve => { page.once("dialog", dialog => { dialog.accept(); resolve(); }); deleteButton.click(); }));
+  yield* io(() => page.getByText("Pre-upgrade backup deleted.", { exact: true }).waitFor());
+  assert.ok(!(yield* io(() => stat(retainedDir).then(() => true, () => false))), "confirming deletes the backup directory");
+  assert.equal(yield* io(() => page.getByRole("heading", { name: /Pre-upgrade backups/i }).count()), 0, "the card disappears once all backups are deleted");
+  console.log("Action: pre-upgrade backups appear in Project Settings (not /projects cards) and delete cleanly after confirm.");
 
   yield* visit("/settings/appearance");
   yield* io(() => page.getByLabel("Theme", { exact: true }).click());
@@ -619,21 +818,35 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   // qualifies their rendering without provisioning host packages or cloud servers.
   const managedProjects = async route => {
     const response = await route.fetch(); const data = await response.json();
-    data.projects = data.projects.map(project => project.id === "parity-lab" ? { ...project, recipe: { ...project.recipe, managed: { adminTitle: "App Admin", adminPath: "/admin" } } } : project);
+    data.projects = data.projects.map(project => project.id === "parity-lab" ? {
+      ...project,
+      recipe: { ...project.recipe, managed: { adminTitle: "App Admin", adminPath: "/admin" } },
+      capabilities: { ...project.capabilities, recipeUpdateMode: "integration" },
+      recipeStatus: { state: "upgradeAvailable", version: "9.9.9" },
+    } : project);
     await route.fulfill({ response, json: data });
   };
   yield* io(() => page.route("**/api/v1/runtime/projects", managedProjects));
+  yield* visit("/projects");
+  assert.equal(yield* io(() => page.getByRole("button", { name: "Update recipe", exact: true }).count()), 0, "managed apps never show Update recipe on /projects cards");
   for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
     yield* io(() => page.setViewportSize(viewport));
-    for (const [section, title] of [["domains", "Connect a hostname"], ["files", "Files"], ["app-database", "App database"], ["setup", "Setup"], ["backups", "Backups"], ["logs", "Logs"], ["updates", "Updates"], ["admin", "App Admin"]]) {
+    for (const [section, title] of [["domains", "Connect a hostname"], ["files", "Files"], ["app-database", "App database"], ["setup", "Setup"], ["backups", "Application backups"], ["logs", "Logs"], ["updates", "Updates"], ["admin", "App Admin"]]) {
       yield* visit("/projects/parity-lab/" + section);
       yield* io(() => page.locator(".content").getByText(title, { exact: true }).first().waitFor());
+      if (section === "updates") {
+        yield* io(() => page.getByRole("button", { name: "Update recipe", exact: true }).waitFor());
+      }
       assert.equal(errors.length, 0, errors.join("\n"));
       results.push({ path: "/projects/:projectId/" + section, viewport: viewport.width, status: "managed recipe UI fixture loaded; provisioning not exercised" });
     }
   }
-  yield* io(() => page.unroute("**/api/v1/runtime/projects", managedProjects));
   yield* io(() => page.setViewportSize({ width: 1440, height: 1000 }));
+  yield* visit("/projects/parity-lab/settings");
+  yield* io(() => page.getByRole("heading", { name: "Hosting recipe & runtime", exact: true }).waitFor());
+  yield* io(() => page.getByRole("button", { name: "Update recipe", exact: true }).waitFor());
+  console.log("Action: managed apps keep /projects cards clean and expose recipe updates inside Project Updates and Settings.");
+  yield* io(() => page.unroute("**/api/v1/runtime/projects", managedProjects));
 
   // A source Platform has one engine, so the version choices are a fixture: an installed engine that writes another data
   // layout is reached by the restarting upgrade (the plain switch answers 409 across layouts), never by the plain switch.
@@ -656,7 +869,7 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   yield* io(() => page.getByRole("button", { name: "Stop, migrate and switch", exact: true }).click());
   yield* io(() => page.getByText("now uses Zelavis 2.0.0-alpha.43", { exact: false }).first().waitFor());
   yield* io(() => page.getByText("9 change events carried", { exact: false }).first().waitFor());
-  assert.deepEqual(upgrades, [{ engineVersion: "2.0.0-alpha.43", restart: true }], "Crossing a data layout sends the restarting upgrade with the chosen engine");
+  assert.deepEqual(upgrades, [{ engineVersion: "2.0.0-alpha.43", restart: true, async: true }], "Crossing a data layout sends the async restarting upgrade with the chosen engine");
   yield* io(() => page.unroute("**/api/v1/runtime/projects/parity-lab/upgrade", upgradeRequests));
   yield* io(() => page.unroute("**/api/v1/runtime/projects/parity-lab/versions", versionChoices));
   console.log("Action: Manage version sends a switch across a data layout as the restarting upgrade, and a same-layout switch as the plain one.");
@@ -707,7 +920,7 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   yield* io(() => page.waitForURL(/\/zelavis\/login/));
   yield* visit("/projects/parity-lab/workloads/functions/" + id);
   yield* io(() => page.waitForURL(/\/zelavis\/login/));
-  yield* io(() => page.getByLabel("Email or username", { exact: true }).fill("parity@example.test"));
+  yield* io(() => page.locator("input[name=identifier]").fill("parity-owner"));
   yield* io(() => page.getByLabel("Password", { exact: true }).fill(password));
   yield* io(() => page.getByRole("button", { name: "Login", exact: true }).click());
   yield* io(() => page.waitForURL(url => url.pathname.endsWith("/workloads/functions/" + id)));

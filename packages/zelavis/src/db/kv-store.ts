@@ -1,4 +1,5 @@
 import { Context, Effect, Option, Semaphore, Stream } from "effect";
+import { CURRENT_FORMAT } from "./format.js";
 import {
   CursorCompacted, CursorFromAnotherLife, CursorMismatch, EventGap, ForeignCursor, LensesRebuilding, LogCompacted,
   PartitionExhausted, ReplicaDiverged, StoreError, TenantBranching, TenantMoving, TenantNotEmpty, TenantRelocated,
@@ -57,18 +58,6 @@ const keyId = (key: Uint8Array): string => {
 const SHARD_GENERATION = "generation";
 const SHARD_OWNER = "writer_session";
 const SHARD_FORMAT = "format";
-
-/**
- * The layout this code writes. A shard carries it so a layout change is caught
- * on open instead of misread.
- *
- * 5: an event cursor names the life of the partition that issued it, and a
- * branch's lineage the life of each ancestor, so a cursor kept from before a
- * Tenant was removed and written again is refused instead of skipping the new
- * life's events up to its old position. Cursors are kept inside the data
- * (projection checkpoints, time-series state), so the encoding is the layout's.
- */
-export const CURRENT_FORMAT = 5;
 
 /** One partition's own counters and marks. */
 const META_NEXT_SEQ = "next_seq";
@@ -482,8 +471,8 @@ const openPartition = (
    * commit reads the log's head, `nextSeq` the identifier counter, a seal the
    * blobs it folds into. On an engine whose reads and writes are asynchronous,
    * two of those in flight at once read the same value and the second write
-   * replaces the first — a commit that returned and left no trace. LMDB and
-   * RocksDB each lost 31 of 32 concurrent commits that way.
+   * replaces the first — a commit that returned and left no trace. RocksDB
+   * lost 31 of 32 concurrent commits that way.
    *
    * The permit is the partition's, so writes to different partitions on one
    * shard do not wait for each other; the engine still applies each batch
@@ -2705,6 +2694,13 @@ const openPartition = (
 
   const api: ObjectStoreApi = {
     partition,
+    // Use the committed random revision, never the writer's mutable belief or a log position
+    // that can repeat after promotion. A remote query is cached where its snapshot runs.
+    cacheRevision: raw.coordination === "remote" ? Effect.succeed(undefined) : ready(Effect.gen(function* () {
+      const revision = yield* engine.get(revisionKey);
+      if (revision === undefined) return undefined;
+      return JSON.stringify([context.shard, yield* Effect.service(RoutedBy), toHex(revision)]);
+    })),
     generation,
     stats,
     namespaceSize: (namespace) => ready(Effect.flatMap(engine.get(keys.namespaceCount(namespace)), bytes =>

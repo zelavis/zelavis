@@ -1,4 +1,6 @@
 :root {
+  --section-gap: 20px;
+  --dashboard-radius: 8px;
   --dashboard-surface-light: #fff;
   --dashboard-surface-dark: #1b1b1f;
 }

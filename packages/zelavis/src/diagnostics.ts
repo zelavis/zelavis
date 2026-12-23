@@ -5,7 +5,7 @@
  * they leave the host.
  *
  * This file is runtime-neutral: the contract, the redaction and the reading of a process listing. The host
- * binding that obtains the listing lives in `adapters/_node-diagnostics.ts`.
+ * binding that obtains the listing lives in `adapters/runtime/_node-diagnostics.ts`.
  */
 
 export const DIAGNOSTICS_MAX_PROCESSES = 500;

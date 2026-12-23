@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Effect } from "effect";
 
-import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
+import { createHttpsProjectDispatcher } from "../dist/adapters/agent/_project-dispatch-https.js";
 
 const destination = (agentId) => ({
   url: "https://203.0.113.10:8443",

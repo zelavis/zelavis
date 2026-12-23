@@ -14,6 +14,10 @@ Environment=ZELAVIS_DATA_DIR=/var/lib/zelavis-%i
 # Keep Project workloads in this unit; no delegated operation controllers.
 ExecStart=/opt/zelavis/instances/%i/current/bin/zelavis agent
 KillMode=process
+# Projects inherit this score, making them likelier victims than the Platform or operation Agent.
+OOMScoreAdjust=200
+# Keep supervising other Projects after a child is killed. If the Agent itself dies, restart it.
+OOMPolicy=continue
 TimeoutStopSec=95
 Restart=on-failure
 RestartSec=3

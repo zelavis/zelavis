@@ -59,8 +59,8 @@ const until = async (what, condition, millis = 240_000) => {
   for (const started = Date.now(); !condition(); await wait(200)) if (Date.now() - started > millis) throw new Error(`timed out waiting for ${what}`);
 };
 // The data directories live in the containers (a Unix socket cannot be created on a macOS bind mount), so ask the container.
-const sqliteFiles = (container) => {
-  const found = dockerQuiet("exec", container, "find", "/data/shards", "-name", "*.sqlite");
+const storageFiles = (container, pattern) => {
+  const found = dockerQuiet("exec", container, "find", "/data/shards", "-name", pattern);
   return found.status === 0 ? found.stdout.split("\n").filter(Boolean).length : 0;
 };
 
@@ -69,7 +69,8 @@ const containerAgent = (start, net) => {
   const container = start("agent", "agent", "agent.mjs");
   return {
     events: () => events(container),
-    sqliteFiles: () => sqliteFiles(container),
+    sqliteFiles: () => storageFiles(container, "*.sqlite"),
+    rocksdbFiles: () => storageFiles(container, "ZELAVIS-FORMAT.json"),
     reads: () => docker("kill", "-s", "USR1", container),
     cut: () => docker("network", "disconnect", net, container),
     heal: () => docker("network", "connect", "--alias", "agent", net, container),
@@ -135,6 +136,10 @@ const remoteAgent = (work, dirs) => {
       const found = ssh(`find ${directory}/data/shards -name '*.sqlite' 2>/dev/null`);
       return found.stdout.split("\n").filter(Boolean).length;
     },
+    rocksdbFiles: () => {
+      const found = ssh(`find ${directory}/data/shards -name ZELAVIS-FORMAT.json 2>/dev/null`);
+      return found.stdout.split("\n").filter(Boolean).length;
+    },
     reads: () => sshOrThrow(`systemctl kill -s USR1 ${unit}`),
     cut: () => tunnel.cut(),
     heal: () => tunnel.open(),
@@ -170,7 +175,7 @@ try {
   await until("the Agent", () => agent.events().some((event) => event.event === "agent-ready"), 120_000);
   const platform = start("platform", "platform", "platform.mjs");
   await until("the shard to be placed", () => events(platform).some((event) => event.event === "placed"));
-  check(agent.sqliteFiles() === 1, "the Agent holds the shard's SQLite file");
+  check(agent.rocksdbFiles() === 1 && agent.sqliteFiles() === 0, "the Agent holds the new primary in RocksDB");
   await until("reads after placement", () => events(platform).some((event) => event.event === "read-placed"));
   const readPlaced = events(platform).find((event) => event.event === "read-placed");
   check(readPlaced.missing.length === 0, "every acknowledged write reads from the remote shard");
@@ -215,7 +220,7 @@ try {
   check(stallHealed.missing.length === 0, `every acknowledged write (${stallHealed.acked}) reads after the Agent answers again`);
   const released = events(platform).find((event) => event.event === "released");
   check(released.phase === "done" && released.missing.length === 0, "the shard is released and every acknowledged write still reads");
-  check(agent.sqliteFiles() === 0, "the Agent's storage is gone after the release");
+  check(agent.rocksdbFiles() === 0 && agent.sqliteFiles() === 0, "the Agent's storage is gone after the release");
   dockerQuiet("kill", "-s", "USR1", platform);
   await until("the replica to catch up", () => events(platform).some((event) => event.event === "replicated"));
   check(agent.sqliteFiles() === 1, "the Agent holds the replica's SQLite file");

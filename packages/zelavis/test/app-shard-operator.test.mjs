@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { runShardPlacementCommand } from "../dist/cli/shard-placement.js";
 

@@ -2,6 +2,7 @@ import { proposeBoundedLoadNode } from "../core/fabric/bounded-load.js";
 import { Effect } from "effect";
 import { present, integrationValue, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 import type { ZelavisSystemStore, ZelavisSystemStoreValue } from "../system-store.js";
+import { isAppShardEngine, type AppShardEngine } from "../core/agent/app-shard-grant.js";
 
 const NAMESPACE = "fabric.app-data-placement.v1";
 const MAX_ID_LENGTH = 256;
@@ -57,6 +58,7 @@ export interface AppShardPlacementNode {
   readonly cpuCores: number;
   readonly memoryBytes: number;
   readonly diskBytes: number;
+  readonly rocksdb?: true;
 }
 
 /**
@@ -79,6 +81,7 @@ export interface AppShardPlacement {
   readonly virtualRanges: readonly number[];
   readonly resources: AppShardPlacementRequest["resources"];
   readonly durability: "crash" | "power";
+  readonly engine: AppShardEngine;
   readonly revision: number;
   readonly requestFingerprint: string;
   readonly epoch: number;
@@ -92,6 +95,7 @@ export type AppShardPlacementRefusal =
   | "allocation-changed"
   | "out-of-envelope"
   | "no-eligible-node"
+  | "rocksdb-unavailable"
   | "range-conflict"
   | "revision-conflict"
   | "operation-conflict"
@@ -186,7 +190,9 @@ function validRequest(value: unknown): value is AppShardPlacementRequest {
     validShardShape(request.intent === "allocate" ? "primary" : "replica", request.shardId, request.of, request.virtualRanges, resources);
 }
 
-function validPlacement(value: unknown): value is AppShardPlacement {
+type StoredPlacement = Omit<AppShardPlacement, "engine"> & { readonly engine?: AppShardEngine };
+
+function validPlacement(value: unknown): value is StoredPlacement {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const placement = value as Partial<AppShardPlacement>;
   const resources = placement.resources;
@@ -198,6 +204,7 @@ function validPlacement(value: unknown): value is AppShardPlacement {
     !!resources && typeof resources === "object" && !Array.isArray(resources) &&
     validShardShape(placement.role, placement.shardId, placement.of, placement.virtualRanges, resources) &&
     (placement.durability === "crash" || placement.durability === "power") &&
+    (placement.engine === undefined || isAppShardEngine(placement.engine)) &&
     positiveInteger(placement.revision) && typeof placement.requestFingerprint === "string" &&
     nonnegativeInteger(placement.epoch) && nonnegativeInteger(placement.projectEpoch) &&
     (placement.state !== "reserved" || placement.projectEpoch === 0);
@@ -207,6 +214,7 @@ interface PlacementLedger {
   readonly protocolVersion: 1;
   readonly incarnation: string;
   readonly revision: number;
+  readonly scaledOut?: true;
   readonly placements: readonly AppShardPlacement[];
   readonly usedOperationIds: readonly string[];
 }
@@ -215,8 +223,9 @@ function decodeLedger(value: ZelavisSystemStoreValue, projectId: string): Placem
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Invalid App shard placement ledger");
   }
-  const ledger = value as unknown as PlacementLedger;
+  const ledger = value as unknown as Omit<PlacementLedger, "placements"> & { readonly placements: readonly StoredPlacement[] };
   if (ledger.protocolVersion !== 1 || !positiveInteger(ledger.revision) || !validId(ledger.incarnation) ||
+      (ledger.scaledOut !== undefined && ledger.scaledOut !== true) ||
       !Array.isArray(ledger.placements) || ledger.placements.length > MAX_PLACEMENTS ||
       !Array.isArray(ledger.usedOperationIds) || ledger.usedOperationIds.length > MAX_OPERATION_IDS ||
       ledger.usedOperationIds.some((id) => !validId(id)) ||
@@ -228,7 +237,7 @@ function decodeLedger(value: ZelavisSystemStoreValue, projectId: string): Placem
       new Set(ledger.placements.map((entry) => entry.operationId)).size !== ledger.placements.length) {
     throw new Error("Invalid App shard placement ledger");
   }
-  return ledger;
+  return { ...ledger, placements: ledger.placements.map(entry => ({ ...entry, engine: entry.engine ?? "sqlite" })) };
 }
 
 function fingerprint(request: AppShardPlacementRequest): string {
@@ -417,26 +426,36 @@ export function createAppShardPlacementAuthority(options: {
         if (ledger && (ledger.usedOperationIds.length >= MAX_OPERATION_IDS ||
             (!previous && ledger.placements.length >= MAX_PLACEMENTS))) return refuse("ledger-full", revision);
         const others = ledger?.placements.filter((entry) => entry.shardId !== request.shardId && isLive(entry)) ?? [];
+        const primary = replica ? ledger?.placements.find((entry) => entry.role === "primary" && entry.shardId === request.of) : undefined;
+        const existingReplica = replica ? undefined : ledger?.placements.find((entry) => entry.role === "replica" && entry.of === request.shardId);
+        // After the first off-writer reservation, new primary shards use
+        // RocksDB even when colocated. Replicas and reused shard identities
+        // follow their own stored engine choices.
+        const pinnedEngine = previous?.engine ?? (replica
+          ? primary?.engine ?? "sqlite"
+          : existingReplica?.engine ?? (ledger?.scaledOut ? "rocksdb" : undefined));
+        const engineFor = (nodeId: string): AppShardEngine => pinnedEngine ?? (nodeId === callerNodeId ? "sqlite" : "rocksdb");
         let excludedNode: string | undefined;
         if (replica) {
-          const primary = others.find((entry) => entry.role === "primary" && entry.shardId === request.of);
           if (primary?.state === "releasing") return refuse("wrong-state", revision, primary);
-          excludedNode = primary?.nodeId ?? callerNodeId;
+          excludedNode = primary && isLive(primary) ? primary.nodeId : callerNodeId;
         } else {
           // A primary may be allocated after its local copy was first replicated.
-          excludedNode = others.find((entry) => entry.role === "replica" && entry.of === request.shardId)?.nodeId;
+          excludedNode = existingReplica && isLive(existingReplica) ? existingReplica.nodeId : undefined;
           const occupiedRanges = new Set(others.flatMap((entry) => entry.virtualRanges));
           if (request.virtualRanges.some((range) => occupiedRanges.has(range))) return refuse("range-conflict", revision);
         }
         if (request.resources.cpuCores + others.reduce((sum, entry) => sum + entry.resources.cpuCores, 0) > allocation.cpuCores ||
             request.resources.memoryBytes + others.reduce((sum, entry) => sum + entry.resources.memoryBytes, 0) > allocation.memoryBytes ||
             request.resources.diskBytes + others.reduce((sum, entry) => sum + entry.resources.diskBytes, 0) > allocation.diskBytes) return refuse("out-of-envelope", revision);
-        const eligible = ((yield* integrationValue(options.nodes()))).filter((node) =>
+        const candidates = ((yield* integrationValue(options.nodes()))).filter((node) =>
           node.id !== excludedNode && node.ready && allocation.allowedNodeIds.includes(node.id) &&
           node.cpuCores >= request.resources.cpuCores &&
           node.memoryBytes >= request.resources.memoryBytes &&
           node.diskBytes >= request.resources.diskBytes,
         );
+        const eligible = candidates.filter(node => engineFor(node.id) === "sqlite" || node.rocksdb === true);
+        if (eligible.length === 0 && candidates.length > 0) return refuse("rocksdb-unavailable", revision);
         // Consistent hashing with bounded loads over the eligible Nodes: shards spread by capacity, and a Node joining or
         // leaving moves few of them. The ledger the reservation is written into is the load; an existing reservation was
         // returned above and is never moved by a new proposal.
@@ -445,6 +464,7 @@ export function createAppShardPlacementAuthority(options: {
         })));
         const node = eligible.find((candidate) => candidate.id === nodeId);
         if (!node) return refuse("no-eligible-node", revision);
+        const engine = engineFor(node.id);
         const incarnation = ledger?.incarnation ?? (options.randomId?.() ?? crypto.randomUUID());
         const placement: AppShardPlacement = {
           protocolVersion: 1,
@@ -460,6 +480,7 @@ export function createAppShardPlacementAuthority(options: {
           virtualRanges: [...request.virtualRanges].sort((a, b) => a - b),
           resources: request.resources,
           durability: request.durability,
+          engine,
           revision: revision + 1,
           requestFingerprint,
           // A released shard's high-water carries over: an epoch only rises.
@@ -470,6 +491,7 @@ export function createAppShardPlacementAuthority(options: {
           protocolVersion: 1,
           incarnation,
           revision: revision + 1,
+          ...(ledger?.scaledOut || (!replica && engine === "rocksdb") ? { scaledOut: true } : {}),
           placements: [...(ledger?.placements.filter((entry) => entry.shardId !== request.shardId) ?? []), placement]
             .sort((a, b) => byCodePoint(a.shardId, b.shardId)),
           usedOperationIds: [...(ledger?.usedOperationIds ?? []), request.operationId],

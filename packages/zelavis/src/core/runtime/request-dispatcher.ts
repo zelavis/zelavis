@@ -1,4 +1,5 @@
-import { Cause, Effect } from "effect";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { integration, present, integrationValue, unwrapFailure, type IntegrationFailure } from "./effect-boundary.js";
 import {
   createErrorCorrelationId,
@@ -6,6 +7,7 @@ import {
   publicErrorMessage,
 } from "./error-policy.js";
 import { stringifyJsonRequest } from "./json-request.js";
+import { requestClientAddress } from "./client-address.js";
 import type {
   ZelavisAccessDecision,
   ZelavisAccessRequirement,
@@ -219,6 +221,7 @@ function notFoundResponse(): ZelavisRouteResponse {
 
 function unauthorizedResponse(
   challenge?: ZelavisAuthenticationError["challenge"],
+  code?: ZelavisAuthenticationError["code"],
 ): ZelavisRouteResponse {
   return {
     status: 401,
@@ -227,6 +230,7 @@ function unauthorizedResponse(
       : undefined,
     body: {
       error: "Unauthorized",
+      ...(code === undefined ? {} : { code }),
     },
   };
 }
@@ -789,7 +793,7 @@ const checkRouteAccess = <TService = unknown>(
     if ("unauthorized" in resolved) {
       return {
         allowed: false as const,
-        response: toResponse(unauthorizedResponse(resolved.unauthorized.challenge)),
+        response: toResponse(unauthorizedResponse(resolved.unauthorized.challenge, resolved.unauthorized.code)),
       };
     }
     principal = resolved.value;
@@ -865,14 +869,19 @@ const executeResolvedRoute = <TService = unknown>(
       };
     }
 
-    const { maxRequestBodyBytes, invalidJsonBodyCode } = resolvedRoute.route;
-    const parsed = yield* integration(() => parseRequestBody(request, maxRequestBodyBytes)).pipe(
-      Effect.map((body) => ({ body })),
-      Effect.catchIf(
-        (failure) => invalidJsonBodyCode !== undefined && unwrapFailure(failure) instanceof SyntaxError,
-        () => Effect.succeed({ invalidJson: true as const }),
-      ),
-    );
+    const { maxRequestBodyBytes, invalidJsonBodyCode, rawRequestBody } = resolvedRoute.route;
+    if (rawRequestBody && canHaveBody(request.method.toUpperCase())) {
+      yield* readBoundedBody(request.clone(), maxRequestBodyBytes ?? ZELAVIS_DEFAULT_MAX_REQUEST_BODY_BYTES);
+    }
+    const parsed = rawRequestBody
+      ? { body: undefined }
+      : yield* integration(() => parseRequestBody(request, maxRequestBodyBytes)).pipe(
+          Effect.map((body) => ({ body })),
+          Effect.catchIf(
+            (failure) => invalidJsonBodyCode !== undefined && unwrapFailure(failure) instanceof SyntaxError,
+            () => Effect.succeed({ invalidJson: true as const }),
+          ),
+        );
     if ("invalidJson" in parsed) {
       return {
         matched: true,
@@ -894,6 +903,7 @@ const executeResolvedRoute = <TService = unknown>(
       request,
       principal: access.principal,
       platform: context?.platform,
+      client: (() => { const address = requestClientAddress(request); return address === undefined ? {} : { address }; })(),
     }));
 
     return {

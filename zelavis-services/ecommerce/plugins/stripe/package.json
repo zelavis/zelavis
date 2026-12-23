@@ -1,6 +1,6 @@
 {
   "name": "@zelavis/ecommerce-stripe",
-  "version": "1.0.0-alpha.3",
+  "version": "1.0.0-alpha.4",
   "private": false,
   "description": "Stripe payment provider service for @zelavis/ecommerce.",
   "author": "Ivan Jeremic",
@@ -9,7 +9,9 @@
   "zelavis": {
     "kind": "plugin",
     "capabilities": [
-      "@zelavis/ecommerce:payments"
+      "@zelavis/ecommerce:payments",
+      "api:routes",
+      "dashboard:menu"
     ],
     "namespace": "stripe",
     "marketplace": {
@@ -34,11 +36,12 @@
     }
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json --emitDeclarationOnly && esbuild src/index.ts --bundle --format=esm --platform=node --target=node24 --external:zelavis --external:'zelavis/*' --external:effect --external:'effect/*' --banner:js=\"import { createRequire as __zelavisCreateRequire } from 'node:module'; const require = __zelavisCreateRequire(import.meta.url);\" --outfile=dist/index.js",
+    "build": "rm -rf dist && tsc -p tsconfig.json --emitDeclarationOnly && esbuild src/index.ts --bundle --format=esm --platform=node --target=node24 --external:zelavis --external:'zelavis/*' --external:effect --external:'effect/*' --banner:js=\"import { createRequire as __zelavisCreateRequire } from 'node:module'; const require = __zelavisCreateRequire(import.meta.url);\" --outfile=dist/index.js && esbuild ../../src/dashboard-api.ts --bundle --format=esm --platform=browser --target=es2022 --outfile=dashboard/api.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm run typecheck"
   },
   "files": [
+    "dashboard",
     "dist"
   ],
   "publishConfig": {
@@ -54,15 +57,17 @@
     "url": "https://github.com/zelavis/zelavis/issues"
   },
   "peerDependencies": {
-    "zelavis": ">=2.0.0-alpha.44",
-    "@zelavis/ecommerce": ">=2.0.0-alpha.4"
+    "zelavis": ">=2.0.0-alpha.47",
+    "@zelavis/ecommerce": ">=2.0.0-alpha.5",
+    "effect": "4.0.0"
   },
   "devDependencies": {
     "@zelavis/ecommerce": "workspace:*",
     "esbuild": "^0.28.2",
     "stripe": "^23.2.0",
     "typescript": "^7.0.2",
-    "zelavis": "workspace:*"
+    "zelavis": "workspace:*",
+    "effect": "4.0.0"
   },
   "keywords": [
     "stripe",

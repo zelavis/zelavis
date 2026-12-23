@@ -3,7 +3,7 @@
   "version": "0.1.0-alpha.11",
   "private": false,
   "description": "Install Zelavis on this machine: npm create zelavis",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "author": "Ivan Jeremic",
   "type": "module",
   "bin": {

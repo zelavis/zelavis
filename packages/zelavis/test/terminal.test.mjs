@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Effect } from "effect";
 
-import { createNodeTerminalControl } from "../dist/adapters/_node-terminal.js";
+import { createNodeTerminalControl } from "../dist/adapters/runtime/_node-terminal.js";
 import { checkTerminalSize, ZelavisTerminalRefusal } from "../dist/terminal.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { nodeAdapter } from "../dist/adapters/node.js";

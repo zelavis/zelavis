@@ -2,7 +2,7 @@
  * Platform file-storage contracts.
  *
  * Kept free of runtime imports so storage adapters, the bundle store, and the
- * storage core service can all depend on the shapes without depending on the
+ * storage subsystem can all depend on the shapes without depending on the
  * Platform composition they are used by.
  */
 
@@ -90,10 +90,26 @@ export interface ZelavisFileStorage {
   ): Promise<readonly ZelavisFileStorageEntry[]> | readonly ZelavisFileStorageEntry[];
 }
 
-export interface ZelavisStorageCoreServiceOptions {
+import type {
+  ZelavisMediaCdnProvider,
+  ZelavisMediaMalwareScanner,
+  ZelavisMediaTransformDriver,
+} from "./media-processing.js";
+
+export interface ZelavisStorageMediaOptions {
+  readonly malwareScanner?: ZelavisMediaMalwareScanner;
+  readonly cdn?: ZelavisMediaCdnProvider;
+  readonly transformDriver?: ZelavisMediaTransformDriver;
+  readonly maxSourceBytes?: number;
+  readonly maxDerivativeBytes?: number;
+  readonly defaultCompress?: boolean;
+}
+
+export interface ZelavisStorageSubsystemOptions {
   storage?: ZelavisFileStorage;
+  media?: ZelavisStorageMediaOptions;
 }
 
 export type ZelavisStorageOptions =
   | boolean
-  | ZelavisStorageCoreServiceOptions;
+  | ZelavisStorageSubsystemOptions;

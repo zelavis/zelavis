@@ -112,6 +112,7 @@ test("the database service mounts the same routes on the db runtime API", async 
       "/api/database/documents/write",
       "/api/database/documents/:collection",
       "/api/database/documents/:collection/:id",
+      "/api/database/documents/:collection/by-ids",
       "/api/database/documents/:collection/search-statistics",
       "/api/database/documents/:collection/scatter",
       "/api/database/documents/:collection/query",

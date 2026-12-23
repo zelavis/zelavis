@@ -72,7 +72,7 @@ ${dark}
 
 body {
   margin: 0;
-  padding: 1.5rem;
+  padding: var(--section-gap);
   font-family: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 0.9375rem;
   line-height: 1.6;
@@ -89,13 +89,14 @@ a { color: var(--primary); }
 
 .zv-card {
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--dashboard-radius);
   background: var(--card);
   color: var(--card-foreground);
   padding: 1rem 1.25rem;
 }
 
 .zv-stack { display: grid; gap: 0.75rem; }
+body > .zv-stack { gap: var(--section-gap); }
 .zv-row {
   display: flex;
   align-items: center;

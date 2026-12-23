@@ -1,3 +1,4 @@
+import { FABRIC_MAX_REPLICAS } from "../workload/replicas.js";
 import { present, integration, integrationValue } from "../runtime/effect-boundary.js";
 import type {
   ZelavisAccessRequirement,
@@ -116,6 +117,8 @@ export interface FabricProjectPlacementRequest {
     "statelessRuntimeReplicas"
   > &
     Partial<Pick<ZelavisProjectWorkloadCapabilities, "managedDatabase">>;
+  /** Slot zero anchors ingress. Other workers must advertise the locked artifact. */
+  readonly httpPool?: { readonly coordinator: string; readonly artifact: string };
   readonly replicaPolicy?: FabricProjectReplicaPolicy;
   readonly scaleSignal?: FabricProjectScaleSignal;
   readonly resources?: FabricProjectReplicaResources;
@@ -321,7 +324,7 @@ function normalizedPressure(value: number | undefined): number | undefined {
   return Math.min(1, Math.max(0, value));
 }
 
-function desiredReplicaCount(request: FabricProjectPlacementRequest): number {
+export function desiredReplicaCount(request: FabricProjectPlacementRequest): number {
   const policy = request.replicaPolicy ?? { mode: "single" };
   if (!request.capabilities.statelessRuntimeReplicas || policy.mode === "single") {
     return 1;
@@ -393,12 +396,23 @@ function eligibleNode(
   if (request.runtimeDriver && node.runtimeDriver !== request.runtimeDriver) {
     return false;
   }
+  if (request.httpPool && node.id !== request.httpPool.coordinator &&
+      node.labels?.["zelavis.http." + request.httpPool.artifact] !== "ready") return false;
   if (request.allowedNodeIds && !request.allowedNodeIds.includes(node.id)) {
     return false;
   }
   return Object.entries(request.requiredLabels ?? {}).every(
     ([name, value]) => node.labels?.[name] === value,
   );
+}
+
+// HTTP resource limits are integer millicores. Remove only floating-point
+// roundoff at a millicore boundary, preserving finer non-HTTP reservations.
+function addCpuCores(used: number, requested: number) {
+  const total = used + Math.max(0, requested);
+  const millicores = Math.round(total * 1000);
+  const rounded = millicores / 1000;
+  return Number.isSafeInteger(millicores) && Math.abs(total - rounded) <= Number.EPSILON * total ? rounded : total;
 }
 
 function hasCapacity(
@@ -411,7 +425,7 @@ function hasCapacity(
   const diskBytes = Math.max(0, resources.diskBytes ?? 0);
   return (
     (node.capacity?.cpuCores === undefined ||
-      usage.cpuCores + cpuCores <= node.capacity.cpuCores) &&
+      addCpuCores(usage.cpuCores, cpuCores) <= node.capacity.cpuCores) &&
     (node.capacity?.memoryBytes === undefined ||
       usage.memoryBytes + memoryBytes <= node.capacity.memoryBytes) &&
     (node.capacity?.diskBytes === undefined ||
@@ -504,7 +518,8 @@ export function planFabricProjectPlacements(
     for (let replicaIndex = 0; replicaIndex < count; replicaIndex += 1) {
       const replicaId = `${projectId}:runtime:${replicaIndex + 1}`;
       const candidates = eligible
-        .filter((node) => hasCapacity(node, usage.get(node.id)!, resources))
+        .filter((node) => (!request.httpPool || replicaIndex > 0 || node.id === request.httpPool.coordinator) &&
+          hasCapacity(node, usage.get(node.id)!, resources))
         .sort((left, right) => {
           const score =
             nodeScore(left, usage.get(left.id)!, projectId) -
@@ -525,7 +540,7 @@ export function planFabricProjectPlacements(
 
       const selectedUsage = usage.get(selected.id)!;
       selectedUsage.replicas += 1;
-      selectedUsage.cpuCores += Math.max(0, resources.cpuCores ?? 0);
+      selectedUsage.cpuCores = addCpuCores(selectedUsage.cpuCores, resources.cpuCores ?? 0);
       selectedUsage.memoryBytes += Math.max(0, resources.memoryBytes ?? 0);
       selectedUsage.diskBytes += Math.max(0, resources.diskBytes ?? 0);
       selectedUsage.projects.set(
@@ -883,7 +898,7 @@ function readPlacementRequests(
 export const FABRIC_MAX_PLACEMENT_REQUESTS = 1_000;
 
 /** Largest replica count any policy may ask for. */
-export const FABRIC_MAX_REPLICAS = 1_000;
+export { FABRIC_MAX_REPLICAS };
 
 /** Largest identifier or label string accepted in planning input. */
 export const FABRIC_MAX_IDENTIFIER_LENGTH = 512;

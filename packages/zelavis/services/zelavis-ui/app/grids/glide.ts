@@ -41,9 +41,9 @@ function Grid(props: GridAdapterOptions) {
   };
   const sorted = (col: number) => props.sort && props.data.columns[col]?.key === props.sort.path ? props.sort.direction : undefined;
   return createElement(CanvasEditor, {
-    columns: props.data.columns.map((column, col) => ({ id: column.field, title: `${column.label}${sorted(col) === "asc" ? " ↑" : sorted(col) === "desc" ? " ↓" : ""}`, icon: headerIcons[kinds[col]], width: widths[column.field] ?? columnWidth(props.data.records, column) })),
+    columns: props.data.columns.map((column, col) => ({ id: column.field, title: `${column.key && props.pinned?.has(column.key) ? "📌 " : ""}${column.label}${sorted(col) === "asc" ? " ↑" : sorted(col) === "desc" ? " ↓" : ""}`, icon: headerIcons[kinds[col]], width: widths[column.field] ?? columnWidth(props.data.records, column) })),
     rows: props.data.records.length, getCellContent, getCellsForSelection: true, copyHeaders: true, theme,
-    width: "100%", height: 440, freezeColumns: 1, rowMarkers: "number", rowHeight: 34, headerHeight: 36,
+    width: "100%", height: 440, freezeColumns: props.freezeColumns ?? 1, rowMarkers: "number", rowHeight: 34, headerHeight: 36,
     onHeaderClicked: (col: number) => { const column = props.data.columns[col]; if (column?.key !== undefined) props.onSort(column.key); },
     onCellClicked: ([, row]: Item) => { const record = props.data.records[row]; if (record) props.onSelect(record.id); },
     onCellActivated: ([, row]: Item) => { const record = props.data.records[row]; if (record) props.onSelect(record.id); },

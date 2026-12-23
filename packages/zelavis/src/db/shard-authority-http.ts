@@ -1,3 +1,4 @@
+import { isCacheDirectory } from "../core/agent/query-cache.js";
 import { Effect } from "effect";
 import { arrayOf, isFiniteNumber, isRecord, isString, literal, objectFields, optional } from "../core/json-validation.js";
 import { integration } from "../core/runtime/effect-boundary.js";
@@ -29,6 +30,7 @@ export interface ShardAccessAnswer {
 }
 
 export interface ShardChannel {
+  readonly discoverCache: import("./native-query-cache.js").DiscoverCache;
   readonly list: ShardPlacementHost["list"];
   readonly request: (input: Parameters<ShardPlacementHost["request"]>[0] & { readonly durability: "crash" | "power" }) =>
     ReturnType<ShardPlacementHost["request"]>;
@@ -47,6 +49,7 @@ const isAccess = objectFields<ShardAccessAnswer>({ token: isString, expiresAt: i
 const isEntry = objectFields<ShardPlacementView["placements"][number]>({
   shardId: isString, operationId: isString, state: isString, nodeId: isString, epoch: isFiniteNumber,
   virtualRanges: arrayOf(isFiniteNumber), role: literal("primary", "replica"), of: optional(isString),
+  engine: optional(literal("sqlite", "rocksdb")),
 });
 
 export const httpShardChannel = (options: ShardChannelOptions): ShardChannel => {
@@ -54,13 +57,14 @@ export const httpShardChannel = (options: ShardChannelOptions): ShardChannel => 
   const timeout = options.timeoutMillis ?? 10_000;
   const root = `${options.apiRoot.replace(/\/+$/, "")}/runtime/project-shards/${encodeURIComponent(options.projectId)}`;
 
-  const call = (suffix: string, init: { readonly method: string; readonly body?: unknown }): Effect.Effect<Answer, ShardPlacementUnavailable> =>
+  const call = (suffix: string, init: { readonly method: string; readonly body?: unknown; readonly cache?: boolean }): Effect.Effect<Answer, ShardPlacementUnavailable> =>
     Effect.gen(function* () {
       const response = yield* integration((signal) => send(`${root}${suffix}`, {
         method: init.method,
         headers: {
           authorization: `Bearer ${options.token}`,
           accept: "application/json",
+          ...(init.cache ? { "x-zelavis-query-cache": "1" } : {}),
           ...(init.body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
@@ -90,6 +94,16 @@ export const httpShardChannel = (options: ShardChannelOptions): ShardChannel => 
   };
 
   return {
+    discoverCache: Effect.gen(function* () {
+      if (!URL.canParse(root)) return undefined;
+      const url = new URL(root);
+      if (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return undefined;
+      const answer = yield* call("", { method: "GET", cache: true });
+      if (answer.status !== 200) return yield* refusalOf(answer);
+      const directory = answer.body.directory;
+      if (directory === null) return undefined;
+      return isCacheDirectory(directory) ? directory : yield* malformed("cache directory");
+    }),
     list: Effect.gen(function* () {
       const answer = yield* call("", { method: "GET" });
       if (answer.status !== 200) return yield* new ShardPlacementUnavailable({ reason: `the Platform answered ${answer.status}` });
@@ -101,6 +115,7 @@ export const httpShardChannel = (options: ShardChannelOptions): ShardChannel => 
           shardId: entry.shardId, operationId: entry.operationId, state: entry.state, nodeId: entry.nodeId,
           epoch: entry.epoch, virtualRanges: entry.virtualRanges,
           role: entry.role, ...(entry.of === undefined ? {} : { of: entry.of }),
+          ...(entry.engine === undefined ? {} : { engine: entry.engine }),
         })),
       } satisfies ShardPlacementView;
     }),

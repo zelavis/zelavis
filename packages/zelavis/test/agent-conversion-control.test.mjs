@@ -6,12 +6,12 @@ import { Deferred, Effect, Exit, Fiber, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
 import { presentOperations } from '../dist/core/runtime/effect-boundary.js';
 import { randomUUID } from 'node:crypto';
-import { serveAgentEngineControl } from '../dist/adapters/_agent-engine-control.js';
-import { requestNodeRuntimeControl } from '../dist/adapters/_node-runtime-control.js';
-import { createAgentProcessServer } from "../dist/adapters/_agent-ipc.js";
-import { publishAgentDescriptor } from "../dist/adapters/_agent-lifecycle.js";
-import { annotateAgentUpdate, prepareInstalledProjectAgentUpdate } from '../dist/adapters/_agent-update.js';
-import { serveNodeProjectControl, nodeProjectControlPaths } from '../dist/adapters/_node-project-control.js';
+import { serveAgentEngineControl } from '../dist/adapters/agent/_agent-engine-control.js';
+import { requestNodeRuntimeControl } from '../dist/adapters/runtime/_node-runtime-control.js';
+import { createAgentProcessServer } from "../dist/adapters/agent/_agent-ipc.js";
+import { publishAgentDescriptor } from "../dist/adapters/agent/_agent-lifecycle.js";
+import { annotateAgentUpdate, prepareInstalledProjectAgentUpdate } from '../dist/adapters/agent/_agent-update.js';
+import { serveNodeProjectControl, nodeProjectControlPaths } from '../dist/adapters/projects/_node-project-control.js';
 import { ZELAVIS_VERSION } from '../dist/version.js';
 
 const run = Effect.runPromise;

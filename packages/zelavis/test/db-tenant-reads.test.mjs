@@ -11,7 +11,7 @@ import { buildReadsFixture, readInputs } from "./_tenant-reads-fixture.mjs";
 import { GLOBAL_TENANT } from "../dist/db/topology.js";
 import { TENANT_READ_OPS, TENANT_READ_MEMBERS, READ_ERROR_TAGS, tenantReadsOver, runTenantRead, isShardTenantRead, isPlainJson, encodeReadExit, decodeReadExit } from "../dist/db/tenant-reads.js";
 
-const expected = ["documents.count", "documents.modalities", "documents.listCollections", "documents.collectionExists", "documents.findById", "documents.findMany", "documents.findPage", "documents.searchStatistics", "documents.withRelated", "documents.traverse", "documents.summarize", "documents.covariance", "documents.histogram", "documents.summarizeBy", "shared.listCollections", "shared.collectionExists", "shared.findById", "shared.findMany", "shared.findPage", "events.read", "aggregates.list", "aggregates.get", "outbox.read"];
+const expected = ["documents.count", "documents.modalities", "documents.listCollections", "documents.collectionExists", "documents.findById", "documents.findByIds", "documents.findMany", "documents.findPage", "documents.searchStatistics", "documents.withRelated", "documents.traverse", "documents.summarize", "documents.covariance", "documents.histogram", "documents.summarizeBy", "shared.listCollections", "shared.collectionExists", "shared.findById", "shared.findByIds", "shared.findMany", "shared.findPage", "events.read", "aggregates.list", "aggregates.get", "outbox.read"];
 const roundtrip = value => JSON.parse(JSON.stringify(value));
 
 test("the table contains exactly the data-only reads", () => assert.deepEqual([...TENANT_READ_OPS].sort(), expected.sort()));

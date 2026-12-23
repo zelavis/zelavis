@@ -9,7 +9,7 @@ import {
   deleteProjectPlacementAuthority,
 } from "../dist/platform/project-placement-authority.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 
 const acquire = (overrides = {}) => ({
   projectId: "project-a", nodeId: "node-a", ownerSession: "session-a",

@@ -2,9 +2,9 @@
 // Argument: JSON { base, hang: "before" | "after" }. It prints HANGING when the registry commit is reached.
 import { join } from "node:path";
 
-import { createLocalProjectRuntime } from "../../dist/adapters/_local-project-runtime.js";
-import { createLocalAgentProcessRunner } from "../../dist/adapters/_agent-process-runner.js";
-import { createLocalSqliteSystemStore } from "../../dist/adapters/_sqlite-system-store.js";
+import { createLocalProjectRuntime } from "../../dist/adapters/projects/_local-project-runtime.js";
+import { createLocalAgentProcessRunner } from "../../dist/adapters/agent/_agent-process-runner.js";
+import { createLocalSqliteSystemStore } from "../../dist/adapters/storage/_sqlite-system-store.js";
 import { createProjectManager } from "../../dist/project.js";
 import { entry, sourcesIn } from "./managed-live.mjs";
 

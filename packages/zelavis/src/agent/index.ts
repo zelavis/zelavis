@@ -1,2 +1,2 @@
 export * from "../core/agent/index.js";
-export * from "./operation-journal.js";
+export * from "../core/agent/operation-journal.js";

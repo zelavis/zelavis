@@ -1,8 +1,9 @@
+import { cloudPolicyCard } from "./cloud-policy.ts";
 import { Effect } from "effect";
 import { ApiError, array, label, object, request } from "./api.ts";
 import { CLOUD_PROVIDERS, describeScaleOutOutcome, joinCommand, newRequestId } from "./capacity.ts";
 import { button, field, node } from "./dom.ts";
-import { badge, card, dataRow, columns, page, resourceNotice, rowsCard, statCard } from "./page-kit.ts";
+import { badge, card, dataRow, flashNotice, columns, page, resourceNotice, rowsCard, statCard } from "./page-kit.ts";
 import type { ScreenContext } from "./screens.ts";
 import { dropdown } from "./dropdown.ts";
 
@@ -105,6 +106,10 @@ const nodesPage = Effect.fn("ui.fabricNodes")(function*(context: ScreenContext) 
   const api = `${context.config.api.basePath}/runtime/nodes`;
   const loaded = yield* Effect.all([request(api), request(`${api}/platform`)]).pipe(Effect.result);
   if (loaded._tag === "Failure") return page(resourceNotice("Nodes are not available", reason(loaded.failure)));
+  const [auditResult, policyResult] = yield* Effect.all([
+    request(`${api}/audit`).pipe(Effect.catch(() => Effect.succeed(undefined))),
+    request(`${api}/update-policy`).pipe(Effect.catch(() => Effect.succeed(undefined))),
+  ]);
   const list = object(loaded.success[0]);
   const platform = object(object(loaded.success[1]).endpoint);
   const hasPlatform = typeof platform.url === "string" && typeof platform.fingerprint === "string";
@@ -135,12 +140,81 @@ const nodesPage = Effect.fn("ui.fabricNodes")(function*(context: ScreenContext) 
     });
   });
 
-  return page(
+  const sections: HTMLElement[] = [
     rowsCard("Fabric nodes", ...(nodeRows.length || pendingRows.length ? [...nodeRows, ...pendingRows] : [dataRow("No nodes enrolled", "Add a machine below. This Platform keeps running Projects itself until one joins.")])),
     card("Add a machine you manage",
       node("p", {}, "Install the worker role on the machine, then run the command shown here as root. The token works once."),
       hasPlatform ? form : resourceNotice("This installation does not accept nodes yet", "Start it with an enrollment port (zelavis serve --enrollment-port) so machines have somewhere to join."),
-      issued));
+      issued),
+  ];
+
+  if (policyResult !== undefined) {
+    const policy = object(object(policyResult).policy);
+    const mode = dropdown(
+      { name: "mode", label: "Worker update mode", value: label(policy.mode, "manual") },
+      [
+        { value: "manual", label: "Manual approval" },
+        { value: "auto", label: "Automatic rollout" },
+      ],
+    );
+    const channel = dropdown(
+      { name: "channel", label: "Worker update channel", value: label(policy.channel, "patch") },
+      [
+        { value: "patch", label: "Patch releases only" },
+        { value: "minor", label: "Minor and patch releases" },
+      ],
+    );
+    const drain = node("input", {
+      type: "checkbox",
+      name: "drainBeforeUpdate",
+      ...(policy.drainBeforeUpdate !== false ? { checked: "" } : {}),
+    });
+    const maxConcurrent = node("input", {
+      name: "maxConcurrent",
+      type: "number",
+      min: "1",
+      max: "16",
+      value: label(policy.maxConcurrent, "1"),
+      "aria-label": "Max concurrent worker updates",
+    });
+    const policyForm = node("form", { class: "filters" },
+      mode,
+      channel,
+      node("label", {}, drain, node("span", {}, "Drain Projects before update")),
+      node("label", {}, node("span", {}, "Max concurrent"), maxConcurrent),
+      node("button", { type: "submit", class: "primary" }, "Save policy"),
+    );
+    policyForm.addEventListener("submit", event => {
+      event.preventDefault();
+      const data = new FormData(policyForm);
+      context.run(request(`${api}/update-policy`, "PUT", {
+        mode: String(data.get("mode") ?? mode.value ?? "manual"),
+        channel: String(data.get("channel") ?? channel.value ?? "patch"),
+        drainBeforeUpdate: drain.checked,
+        maxConcurrent: Number(data.get("maxConcurrent") ?? maxConcurrent.value ?? "1"),
+      }), () => context.refresh());
+    });
+    sections.push(card("Worker update policy",
+      node("p", {}, "Controls how enrolled workers roll forward after the Platform updates. Workers newer than the Platform are always refused at enrollment."),
+      policyForm,
+      node("p", { class: "muted", "data-testid": "worker-update-policy-status" },
+        `Current policy: ${label(policy.mode, "manual")} (${label(policy.channel, "patch")} channel, max ${label(policy.maxConcurrent, "1")} concurrent, ${policy.drainBeforeUpdate === false ? "no drain" : "drain before update"}).`),
+    ));
+  }
+
+  if (auditResult !== undefined) {
+    const entries = array(object(auditResult).entries).map(object);
+    const auditRows = entries.length
+      ? entries.map(entry => dataRow(
+        label(entry.nodeId, "Unspecified node"),
+        `${when(entry.at)}${typeof entry.reason === "string" ? ` · ${entry.reason}` : ""}${typeof entry.version === "string" ? ` · v${entry.version}` : ""}`,
+        badge(label(entry.outcome, "unknown")),
+      ))
+      : [dataRow("No enrollment attempts recorded", "Successful and refused enrollment attempts appear here without tokens, certificates, or addresses.")];
+    sections.push(rowsCard("Enrollment audit", ...auditRows));
+  }
+
+  return page(...sections);
 });
 
 const cloudPage = Effect.fn("ui.fabricCloud")(function*(context: ScreenContext) {
@@ -150,28 +224,38 @@ const cloudPage = Effect.fn("ui.fabricCloud")(function*(context: ScreenContext) 
     const connected = connection !== null && connection !== undefined;
     const machines = connected ? array(object(yield* request(`${api}/nodes`)).nodes) : [];
     const scaling = connected ? object(object(yield* request(`${api}/scaling`)).scaling) : null;
-    return { connection: connected ? object(connection) : null, machines: machines.map(object), scaling };
+    const policy = object(yield* request(`${api}/policy`));
+    return { connection: connected ? object(connection) : null, machines: machines.map(object), scaling, policy };
   });
   const loaded = yield* read.pipe(Effect.result);
   if (loaded._tag === "Failure") return page(resourceNotice("Cloud capacity is not available", reason(loaded.failure)));
-  const { connection, machines, scaling } = loaded.success;
+  const { connection, machines, scaling, policy } = loaded.success;
   const refresh = () => context.refresh();
-  const sections: HTMLElement[] = [];
+  const sections: HTMLElement[] = [flashNotice("Cloud capacity", "cloud"), cloudPolicyCard(context, api, policy)].filter((section): section is HTMLElement => section !== undefined);
 
   if (connection) {
-    sections.push(rowsCard("Cloud provider", dataRow(`${label(connection.label)} (${label(connection.provider)})`, `Token ending ${label(connection.tokenHint)} · connected ${when(connection.connectedAt)} by ${label(connection.connectedBy)}`,
+    sections.push(rowsCard("Cloud provider", dataRow(`${label(connection.label)} (${label(connection.provider)})`, `${typeof connection.endpoint === "string" ? new URL(connection.endpoint).host + " · " : ""}Token ending ${label(connection.tokenHint)} · connected ${when(connection.connectedAt)} by ${label(connection.connectedBy)}`,
       (() => { const disconnect = button("Disconnect", () => context.run(request(`${api}/connection`, "DELETE"), refresh)); if (machines.length) disconnect.setAttribute("disabled", ""); return disconnect; })())));
   } else {
     const provider = dropdown({ name: "provider", label: "Provider" }, CLOUD_PROVIDERS.map(entry => ({ value: entry.id, label: entry.label })));
+    const token = node("input", { name: "token", type: "password", autocomplete: "off", placeholder: "API token", required: "", "aria-label": "API token" });
+    const endpoint = node("input", { name: "endpoint", type: "url", "aria-label": "Endpoint (https)", placeholder: "https://automation.example.com/capacity", maxlength: "2048" });
+    const endpointField = node("label", { hidden: "" }, node("span", {}, "Endpoint (https)"), endpoint);
+    const webhookHelp = node("p", { hidden: "" }, "Zelavis sends a signed request to this address whenever it needs a machine created or deleted. Your automation creates the machine and runs the first-boot script it receives; the machine counts as ready once it joins.");
+    provider.addEventListener("change", () => {
+      const webhook = new FormData(form).get("provider") === "webhook";
+      endpointField.hidden = !webhook; endpoint.required = webhook; webhookHelp.hidden = !webhook;
+      token.setAttribute("aria-label", webhook ? "Signing secret" : "API token"); token.placeholder = webhook ? "Signing secret" : "API token";
+    });
     const form = node("form", { class: "form" },
       node("p", {}, "The token can create and delete machines in its cloud project, so use a token from a dedicated project. It is stored encrypted, never shown again, and every use is audited."),
-      provider, node("input", { name: "label", placeholder: "Label (optional)", "aria-label": "Label" }), node("input", { name: "token", type: "password", autocomplete: "off", placeholder: "API token", required: "", "aria-label": "API token" }),
+      provider, node("input", { name: "label", placeholder: "Label (optional)", "aria-label": "Label" }), token, endpointField, webhookHelp,
       node("button", { type: "submit", class: "primary" }, "Connect"));
     form.addEventListener("submit", event => {
       event.preventDefault();
       const data = new FormData(form);
       const text = (key: string) => String(data.get(key) ?? "").trim();
-      context.run(request(`${api}/connection`, "POST", { provider: text("provider"), token: text("token"), ...(text("label") ? { label: text("label") } : {}) }), refresh);
+      context.run(request(`${api}/connection`, "POST", { provider: text("provider"), token: text("token"), ...(text("provider") === "webhook" ? { endpoint: text("endpoint") } : {}), ...(text("label") ? { label: text("label") } : {}) }), refresh);
     });
     sections.push(card("Cloud provider", node("p", {}, "Optional. Connecting a provider lets Zelavis create and delete worker machines in it. Existing servers keep working without one."), form));
   }

@@ -35,3 +35,6 @@ export function nextSchemaVersion(schemas: readonly StoredCollectionSchema[]): n
   return version;
 }
 
+export function schemaMetadata(schema: StoredCollectionSchema | undefined) {
+  return { description: schema?.description, interfaces: schema?.interfaces };
+}

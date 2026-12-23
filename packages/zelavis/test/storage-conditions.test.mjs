@@ -21,9 +21,9 @@ import {
   ZelavisStorageGuaranteeError,
 } from "zelavis";
 import { mutateServiceRegistry } from "../dist/platform/settings.js";
-import { createLocalFileStorage } from "../dist/adapters/_shared.js";
+import { createLocalFileStorage } from "../dist/adapters/storage/local-storage.js";
 
-const LOCAL_ADAPTER = new URL("../dist/adapters/_shared.js", import.meta.url).href;
+const LOCAL_ADAPTER = new URL("../dist/adapters/storage/local-storage.js", import.meta.url).href;
 const decoder = new TextDecoder();
 
 /**

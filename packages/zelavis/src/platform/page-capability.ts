@@ -24,6 +24,49 @@ export interface PageCapabilityClaims {
 /** Long enough for a page left open in a tab to keep loading what it imports lazily; the dashboard mints a fresh one per mount. */
 export const PAGE_CAPABILITY_LIFETIME_MS = 8 * 60 * 60 * 1000;
 
+/**
+ * Direct-navigation sandbox policy for extension HTML/SVG documents.
+ *
+ * Mirrors the dashboard's `<iframe sandbox="allow-scripts allow-forms">`
+ * boundary on the HTTP response itself so opening a page-capability URL or an
+ * extension's service-page-asset URL directly in a browser tab still forces an
+ * opaque (`null`) origin with no access to Platform cookies or same-origin APIs.
+ */
+export const EXTENSION_PAGE_SANDBOX_CSP = "sandbox allow-scripts allow-forms";
+
+const ACTIVE_DOCUMENT_TYPES = new Set([
+  "text/html",
+  "application/xhtml+xml",
+  "image/svg+xml",
+  "text/xml",
+  "application/xml",
+]);
+
+/**
+ * Applies direct-navigation isolation headers to an extension page response.
+ *
+ * Always sets `X-Content-Type-Options: nosniff`. When `sandboxDocument` is true,
+ * sets `Referrer-Policy: no-referrer` and enforces `EXTENSION_PAGE_SANDBOX_CSP`
+ * on HTML/SVG/XML documents so they cannot execute in the Platform's origin.
+ */
+export function applyExtensionPageIsolationHeaders(
+  headers: Headers,
+  options: { readonly sandboxDocument?: boolean; readonly crossOrigin?: boolean } = {},
+): Headers {
+  headers.set("x-content-type-options", "nosniff");
+  if (options.crossOrigin) {
+    headers.set("access-control-allow-origin", "*");
+  }
+  if (options.sandboxDocument) {
+    headers.set("referrer-policy", "no-referrer");
+    const mediaType = (headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
+    if (ACTIVE_DOCUMENT_TYPES.has(mediaType)) {
+      headers.set("content-security-policy", EXTENSION_PAGE_SANDBOX_CSP);
+    }
+  }
+  return headers;
+}
+
 const encoder = new TextEncoder();
 
 function encode(bytes: Uint8Array): string {

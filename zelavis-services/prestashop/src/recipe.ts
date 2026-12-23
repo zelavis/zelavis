@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { RecipeError, RecipeHost, defineRecipe, dumpMariaDb, initializeMariaDb, mariaDbProcess, releaseMariaDb, requireMariaDb, type ProcessPlan, type RecipeContext, type RecipeHostApi } from "zelavis/recipe";
+import { RecipeError, RecipeHost, defineRecipe, dumpMariaDb, initializeMariaDb, mariaDbProcess, releaseMariaDb, requireMariaDb, restoreMariaDb, type ProcessPlan, type RecipeContext, type RecipeHostApi } from "zelavis/recipe";
 
 /**
  * PrestaShop as a recipe: Caddy, PHP-FPM and a dedicated MariaDB, with the PHP release this PrestaShop is
@@ -182,6 +182,9 @@ export default defineRecipe({
     yield* dumpMariaDb(yield* RecipeHost, context, databaseSpec(context), "backup");
     return { path: "backup" };
   }),
+  restore: (context, from) => Effect.gen(function* () {
+    yield* restoreMariaDb(yield* RecipeHost, context, databaseSpec(context), from.path);
+  }),
 
   start: (context) => Effect.sync((): ProcessPlan => {
     const { root, sockets } = context.directories;
@@ -197,8 +200,9 @@ export default defineRecipe({
         {
           name: "caddy", command: "caddy", env: {}, dependsOn: ["php-fpm"],
           args: ["run", "--config", `${root}/Caddyfile`, "--adapter", "caddyfile", "--pidfile", `${root}/run/caddy.pid`], readiness: { port: "web", timeoutMs: 120_000 },
-          // SIGUSR1 makes Caddy load the new configuration and let in-flight requests finish on the old one.
-          config: [`${root}/Caddyfile`], update: { strategy: "reload", signal: "SIGUSR1" },
+          // SIGUSR1 makes Caddy load the new configuration and let in-flight requests finish on the old one; it logs
+          // the line below once the old one has stopped, and public requests wait at the ingress until then.
+          config: [`${root}/Caddyfile`], update: { strategy: "reload", signal: "SIGUSR1", reloaded: "successfully reloaded config" },
         },
       ],
     };

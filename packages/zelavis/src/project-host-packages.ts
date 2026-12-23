@@ -1,3 +1,5 @@
+import { recipeRuntimeAvailability, type RecipeRuntimeRequirement } from "./core/recipe/runtimes.js";
+
 /**
  * What each approved package set makes available, by requirement name. A recipe's install
  * method names requirements (`nginx`, `php-fpm`); a host satisfies them by having them or by
@@ -37,16 +39,16 @@ export function neededHostPackages(
   sets: readonly string[],
   install: {
     readonly methods: ReadonlyArray<{ readonly id: string; readonly containers?: Readonly<Record<string, string>> }>;
-    readonly runtimes?: ReadonlyArray<{ readonly hostRequirement?: string; readonly methods?: readonly string[]; readonly downloads: Readonly<Record<string, unknown>> }>;
+    readonly runtimes?: readonly RecipeRuntimeRequirement[];
   } | undefined,
   platform: string | undefined,
   methodId?: string,
 ): readonly string[] {
   const method = install?.methods.find((candidate) => methodId === undefined ? candidate === install.methods[0] : candidate.id === methodId);
-  const brought = new Set((install?.runtimes ?? [])
-    .filter((runtime) => platform !== undefined && runtime.downloads[platform] !== undefined && runtime.hostRequirement !== undefined
-      && (runtime.methods === undefined || method === undefined || runtime.methods.includes(method.id)))
-    .map((runtime) => runtime.hostRequirement!));
+  const brought = new Set<string>();
+  for (const { runtime, hasBuild } of recipeRuntimeAvailability(install?.runtimes, method?.id, platform)) {
+    if (hasBuild && runtime.hostRequirement !== undefined) brought.add(runtime.hostRequirement);
+  }
   if (method?.containers?.database !== undefined) brought.add("mariadb");
   return Object.freeze(sets.filter((set) => {
     const provided = HOST_PACKAGE_REQUIREMENTS[set];

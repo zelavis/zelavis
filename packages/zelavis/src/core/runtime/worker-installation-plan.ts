@@ -44,6 +44,7 @@ export const WORKER_ACCOUNT = "zelavis-worker";
 export const WORKER_UNITS = ["zelavis-worker.path", "zelavis-worker.service"] as const;
 /** Where `zelavis worker join` leaves the Agent's configuration, relative to the data directory. */
 export const WORKER_CONFIG_FILE = "worker/remote-project.json";
+export const WORKER_TRUST_EXPIRY_WARNING_MS = 30 * 24 * 60 * 60_000;
 
 export interface ZelavisWorkerInstallPaths {
   readonly prefix: string;
@@ -271,8 +272,10 @@ export const inspectZelavisWorkerProgram = Effect.fn("WorkerInstallation.inspect
   readonly host: ZelavisInstallationProbeHost;
   readonly paths: ZelavisInstallPaths;
   readonly installation: ZelavisInstallationIdentity;
+  readonly now?: () => number;
 }): Effect.fn.Return<ZelavisDoctorReport, TaggedFailure> {
   const { host, paths, installation } = input;
+  const now = input.now ?? Date.now;
   const checks: ZelavisDoctorCheck[] = [];
   const check = Effect.fn("WorkerInstallation.inspectCheck")(function* (id: string, inspect: () => Effect.Effect<{ status: ZelavisDoctorCheck["status"]; detail: string }, TaggedFailure>) {
     const result = yield* Effect.exit(Effect.suspend(inspect));
@@ -306,14 +309,71 @@ export const inspectZelavisWorkerProgram = Effect.fn("WorkerInstallation.inspect
   }));
 
   const configPath = `${paths.dataDirectory}/${WORKER_CONFIG_FILE}`;
-  let joined: { readonly nodeId?: string; readonly port?: number } | undefined;
+  let joined: { readonly nodeId?: string; readonly port?: number; readonly trustFile?: string } | undefined;
   yield* check("joined", () => Effect.gen(function* () {
     const text = yield* integration(() => host.read(configPath));
     if (text === undefined) return { status: "warning" as const, detail: `Not joined yet (no ${configPath}). Run: sudo -u ${WORKER_ACCOUNT} zelavis worker join --data-dir ${paths.dataDirectory} ...` };
-    const value = yield* evaluate(() => parseJson(text, objectFields<{ nodeId?: unknown; port?: unknown }>({ nodeId: optional(isUnknown), port: optional(isUnknown) })));
-    joined = { ...(typeof value.nodeId === "string" ? { nodeId: value.nodeId } : {}), ...(typeof value.port === "number" ? { port: value.port } : {}) };
+    const value = yield* evaluate(() => parseJson(text, objectFields<{ nodeId?: unknown; port?: unknown; trustFile?: unknown }>({
+      nodeId: optional(isUnknown), port: optional(isUnknown), trustFile: optional(isUnknown),
+    })));
+    joined = {
+      ...(typeof value.nodeId === "string" ? { nodeId: value.nodeId } : {}),
+      ...(typeof value.port === "number" ? { port: value.port } : {}),
+      ...(typeof value.trustFile === "string" ? { trustFile: value.trustFile } : {}),
+    };
     return { status: "ok" as const, detail: `Joined${joined.nodeId ? ` as ${joined.nodeId}` : ""}; Agent configuration present.` };
   }));
+
+  const defaultTrustPath = `${paths.dataDirectory}/worker/trust.json`;
+  const trustPath = joined?.trustFile !== undefined
+    ? `${paths.dataDirectory}/worker/${joined.trustFile}`
+    : (yield* integration(() => host.exists(defaultTrustPath))) ? defaultTrustPath : undefined;
+  if (joined !== undefined && trustPath !== undefined) {
+    yield* check("trust", () => Effect.gen(function* () {
+      const refreshHint = `Run: sudo -u ${WORKER_ACCOUNT} zelavis worker refresh-trust --data-dir ${paths.dataDirectory}`;
+      const text = yield* integration(() => host.read(trustPath));
+      if (text === undefined) {
+        return { status: "error" as const, detail: `Platform trust store is missing at ${trustPath}. ${refreshHint}` };
+      }
+      const parsed = yield* evaluate(() => parseJson(text, isUnknown));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray((parsed as { keys?: unknown }).keys)) {
+        return { status: "error" as const, detail: `Platform trust store at ${trustPath} is malformed. ${refreshHint}` };
+      }
+      const store = parsed as { keys: readonly unknown[]; revokedKeyIds?: unknown };
+      const revoked = new Set(Array.isArray(store.revokedKeyIds) ? store.revokedKeyIds.filter((id): id is string => typeof id === "string") : []);
+      const at = now();
+      const validKeys: { readonly keyId: string; readonly notAfterMs: number; readonly notAfter: string }[] = [];
+      for (const entry of store.keys) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+        const candidate = entry as { keyId?: unknown; notBefore?: unknown; notAfter?: unknown };
+        if (typeof candidate.keyId !== "string" || typeof candidate.notBefore !== "string" || typeof candidate.notAfter !== "string") continue;
+        if (revoked.has(candidate.keyId)) continue;
+        const notBeforeMs = Date.parse(candidate.notBefore);
+        const notAfterMs = Date.parse(candidate.notAfter);
+        if (!Number.isFinite(notBeforeMs) || !Number.isFinite(notAfterMs)) continue;
+        if (notBeforeMs <= at && at <= notAfterMs) {
+          validKeys.push({ keyId: candidate.keyId, notAfterMs, notAfter: candidate.notAfter });
+        }
+      }
+      if (validKeys.length === 0) {
+        return { status: "error" as const, detail: `No valid Platform signing key in ${trustPath} (all keys are expired or revoked). ${refreshHint}` };
+      }
+      validKeys.sort((left, right) => right.notAfterMs - left.notAfterMs);
+      const latest = validKeys[0]!;
+      const remainingMs = latest.notAfterMs - at;
+      if (remainingMs <= WORKER_TRUST_EXPIRY_WARNING_MS) {
+        const days = Math.max(0, Math.ceil(remainingMs / (24 * 60 * 60_000)));
+        return {
+          status: "warning" as const,
+          detail: `Platform trust key ${latest.keyId} expires in ${days} day(s) (${latest.notAfter}). Ensure this worker can reach the Platform or ${refreshHint.charAt(0).toLowerCase()}${refreshHint.slice(1)}`,
+        };
+      }
+      return {
+        status: "ok" as const,
+        detail: `${validKeys.length} active Platform trust key(s); latest (${latest.keyId}) valid until ${latest.notAfter}.`,
+      };
+    }));
+  }
 
   const unitChecks: Record<string, { present: boolean; enabled: boolean; active: boolean }> = {};
   for (const unit of WORKER_UNITS) {

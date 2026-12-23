@@ -4,7 +4,7 @@ import { present, integrationValue, type IntegrationFailure } from "../core/runt
 import { createZelavisClient } from "../sdk/fetch.js";
 
 const usage =
-  "zelavis data <collections|exists|modalities|count|create-collection|set-columns|drop-collection|get|insert|update|delete|query|page|write|kv-get|kv-has|kv-set|kv-delete|kv-scan|kv-changes|kv-write|kv-size|kv-clear|outbox|outbox-emit|outbox-remove|changes> --project ID [collection-namespace-or-topic] [id-or-key] [--data JSON] [--where JSON] [--order JSON] [--operations JSON] [--emit JSON] [--ids ID,ID] [--prefix PREFIX] [--lower KEY] [--upper KEY] [--direction asc|desc] [--ttl-ms N|--expires-at ISO] [--limit N] [--after CURSOR] [--mode merge|replace] [--expected-version N] [--idempotency-key KEY] [--columns FIELD,FIELD|all] [--url URL] [--token TOKEN] [--json] | set-analyzer|set-spatial|set-embedding|rewrite|traverse|search-statistics|scatter|summarize|summarize-by|covariance|histogram|related|create-index|drop-index|add-check|drop-check|add-reference|drop-reference|aggregates|get-aggregate|define-aggregate|refresh-aggregate|drop-aggregate|import-plan|import-run|import-verify|schemas|export-schema|import-schema|schema-types|schema-versions|save-schema|activate-schema|validate-schema|schema-activations|resume-schema-activations|series|series-range|series-aggregate|series-windows|series-moving|series-histogram|series-interpolate|series-ingest|health (bodies are the database's own JSON, given with --data; an import's export with --file)";
+  "zelavis data <collections|exists|modalities|count|create-collection|set-columns|drop-collection|get|get-many|insert|update|delete|query|page|write|kv-get|kv-has|kv-set|kv-delete|kv-scan|kv-changes|kv-write|kv-size|kv-clear|outbox|outbox-emit|outbox-remove|changes> --project ID [collection-namespace-or-topic] [id-or-key] [--data JSON] [--where JSON] [--order JSON] [--operations JSON] [--emit JSON] [--ids ID,ID] [--prefix PREFIX] [--lower KEY] [--upper KEY] [--direction asc|desc] [--ttl-ms N|--expires-at ISO] [--limit N] [--after CURSOR] [--mode merge|replace] [--expected-version N] [--idempotency-key KEY] [--columns FIELD,FIELD|all] [--url URL] [--token TOKEN] [--json] | set-analyzer|set-spatial|set-embedding|rewrite|traverse|search-statistics|scatter|summarize|summarize-by|covariance|histogram|related|create-index|drop-index|add-check|drop-check|add-reference|drop-reference|aggregates|get-aggregate|define-aggregate|refresh-aggregate|drop-aggregate|import-plan|import-run|import-verify|schemas|export-schema|import-schema|schema-types|schema-versions|save-schema|activate-schema|validate-schema|schema-activations|resume-schema-activations|series|series-range|series-aggregate|series-windows|series-moving|series-histogram|series-interpolate|series-ingest|health (bodies are the database's own JSON, given with --data; an import's export with --file)";
 
 /**
  * `zelavis data` — App data in one App Project, through the JS SDK client, so
@@ -261,6 +261,19 @@ export function runDataCommand(args: readonly string[]): Promise<void> {
       return;
     }
     print({ document }, () => `${describe(document)}\t${JSON.stringify(document.data)}`);
+    return;
+  }
+  if (action === "get-many") {
+    if (data === undefined && ids === undefined) {
+      throw new Error("data get-many requires --ids ID,ID or --data '{\"ids\":[...]}'.");
+    }
+    const input = data !== undefined
+      ? requireData() as { readonly ids: readonly string[]; readonly select?: readonly string[] }
+      : { ids: ids! };
+    const documents = (yield* integrationValue(api.documents.getMany(requireCollection(), input)));
+    print({ documents }, () =>
+      documents.map((document) => `${describe(document)}\t${JSON.stringify(document.data)}`).join("\n")
+      || "No matching documents.");
     return;
   }
   if (action === "insert") {

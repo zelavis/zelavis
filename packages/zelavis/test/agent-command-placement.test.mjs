@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runAgentCommand } from "../dist/cli/agent.js";
-import { createAgentProcessClient } from "../dist/adapters/_agent-ipc.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+import { createAgentProcessClient } from "../dist/adapters/agent/_agent-ipc.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 import { createProjectPlacementAuthority } from "../dist/platform/project-placement-authority.js";
 
 test("packaged Agent reads local committed placement and self-fences", async () => {

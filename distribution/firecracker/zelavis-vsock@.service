@@ -1,0 +1,10 @@
+[Unit]
+Description=Zelavis Firecracker guest vsock port %i
+
+[Service]
+User=zelavis-guest
+Group=zelavis-guest
+ExecStart=/usr/bin/socat VSOCK-LISTEN:%i,reuseaddr,fork,max-children=64 TCP4:127.0.0.1:%i
+Restart=on-failure
+NoNewPrivileges=yes
+UMask=0077

@@ -1,14 +1,16 @@
 import { Cause, Effect } from "effect";
+import { readMessageContracts, readWorkloadSourceContract, validateWorkloadMessageContracts, type WorkloadSourceContract } from "./contracts.js";
 import { isValidTenantId } from "../../db/naming.js";
 import type { DatabaseRuntimeApi } from "../../db/runtime-api.js";
 import {
   createModuleDataUrl, DEFAULT_SIGNATURE_HEADER, eventIdOf, isCronExpression, JOB_ENTITY, keptHeaders,
-  RESERVED_ENTITY_TYPES, TIMESTAMPED_SIGNATURE_HEADER, verifySignature, verifyTimestampedSignature, WEBHOOK_ENTITY,
+  RESERVED_ENTITY_TYPES, SCHEDULE_ENTITY, TIMESTAMPED_SIGNATURE_HEADER, verifySignature, verifyTimestampedSignature, WEBHOOK_ENTITY,
 } from "./durable.js";
 import { present, integration, integrationValue, unwrapFailure, type IntegrationFailure } from "../../core/runtime/effect-boundary.js";
 import { createJsonErrorResponse } from "../../core/runtime/http-errors.js";
 import type {
   ZelavisEndpointGroup,
+  ZelavisInterfaceExposurePolicy,
   ZelavisRouteContext,
 } from "../../core/index.js";
 
@@ -21,6 +23,11 @@ export interface WorkloadDefinition {
   name: string;
   code: string;
   route?: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  interfaces?: ZelavisInterfaceExposurePolicy;
+  messages?: WorkloadSourceContract["messages"];
   /** A schedule's cron expression (five fields, or six with seconds first). */
   schedule?: string;
   /**
@@ -491,12 +498,19 @@ function createWorkload(
     name,
     code: readString(input, "code", type === "entity" ? defaultEntityCode : type === "function" ? defaultFunctionCode : defaultDurableCode) ?? defaultFunctionCode,
     route: readString(input, "route"),
+    ...(typeof input.description === "string" ? { description: input.description } : {}),
+    ...(isRecord(input.inputSchema) ? { inputSchema: input.inputSchema } : {}),
+    ...(isRecord(input.outputSchema) ? { outputSchema: input.outputSchema } : {}),
+    ...(isRecord(input.interfaces) ? { interfaces: input.interfaces as ZelavisInterfaceExposurePolicy } : {}),
+    ...(input.messages !== undefined ? { messages: readMessageContracts(input.messages) } : {}),
     ...readDurableFields(input, type),
     enabled: readBoolean(input, "enabled", true),
     createdAt: timestamp,
     updatedAt: timestamp,
   };
 
+  const exported = readWorkloadSourceContract(workload.code);
+  validateWorkloadMessageContracts(workload.messages ?? exported.messages);
   return publicWorkload(yield* integrationValue(store.save(workload)));
 }));
   }
@@ -522,14 +536,57 @@ function updateWorkload(
     name,
     code: readString(input, "code", existing.code) ?? existing.code,
     route: readString(input, "route", existing.route),
+    ...(typeof input.description === "string"
+      ? (input.description === "" ? {} : { description: input.description })
+      : existing.description !== undefined ? { description: existing.description } : {}),
+    ...(isRecord(input.inputSchema)
+      ? { inputSchema: input.inputSchema }
+      : existing.inputSchema !== undefined ? { inputSchema: existing.inputSchema } : {}),
+    ...(isRecord(input.outputSchema)
+      ? { outputSchema: input.outputSchema }
+      : existing.outputSchema !== undefined ? { outputSchema: existing.outputSchema } : {}),
+    ...(isRecord(input.interfaces)
+      ? { interfaces: input.interfaces as ZelavisInterfaceExposurePolicy }
+      : existing.interfaces !== undefined ? { interfaces: existing.interfaces } : {}),
+    ...(input.messages !== undefined ? { messages: readMessageContracts(input.messages) } : {}),
     ...readDurableFields(input, existing.type, existing),
     enabled: readBoolean(input, "enabled", existing.enabled),
     updatedAt: now(),
   };
 
+  const exported = readWorkloadSourceContract(next.code);
+  validateWorkloadMessageContracts(next.messages ?? exported.messages);
   return publicWorkload(yield* integrationValue(store.save(next)));
 }));
   }
+
+export function triggerWorkloadSchedule(
+  tenant: ReturnType<DatabaseRuntimeApi["forTenant"]>,
+  workload: WorkloadDefinition,
+) {
+  return tenant.entities.send({
+    type: SCHEDULE_ENTITY,
+    id: workload.name,
+    tag: "manual",
+    payload: { schedule: workload.name, fireAt: now() },
+  });
+}
+
+export function enqueueJobWorkload(
+  database: WorkloadsDatabase | undefined,
+  workload: WorkloadDefinition,
+  body: unknown,
+) {
+  return enqueueJob(database, workload, body);
+}
+
+export function invokeFunctionWorkload(
+  store: WorkloadsStore,
+  workload: WorkloadDefinition,
+  request: Request,
+): Promise<HttpFunctionResponse> {
+  return runHttpFunction(store, workload, request);
+}
 
 function runWorkload(
   store: WorkloadsStore,

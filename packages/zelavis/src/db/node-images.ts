@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { Effect, Stream } from "effect";
 import type { DatabaseApi } from "./database.js";
-import { makeLmdbEngine } from "./engines/lmdb.js";
+import { STORAGE_ENGINES, isStorageEngine, type EngineName } from "./storage-engine.js";
 import { makeNodeSqliteEngine } from "./engines/node-sqlite.js";
 import { makeRocksdbJsEngine } from "./engines/rocksdb-js.js";
 import { InvalidImage, StoreError } from "./errors.js";
@@ -24,17 +24,14 @@ import type { ShardId } from "./topology.js";
  * every shard still holds exactly what was written. Removing images is by name or by keeping only the newest.
  */
 
-export const IMAGE_ENGINES = ["sqlite", "lmdb", "rocksdb"] as const;
-export type ImageEngine = (typeof IMAGE_ENGINES)[number];
 const IMAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const METADATA = "image.json";
 
 const failed = (op: string) => (cause: unknown) => new StoreError({ op, cause });
 
-export const destinationEngine = (engine: ImageEngine, directory: string) => (shard: ShardId): Effect.Effect<KvEngine, StoreError, import("effect").Scope.Scope> => {
+export const destinationEngine = (engine: EngineName, directory: string) => (shard: ShardId): Effect.Effect<KvEngine, StoreError, import("effect").Scope.Scope> => {
   switch (engine) {
     case "sqlite": return makeNodeSqliteEngine(shard, directory);
-    case "lmdb": return makeLmdbEngine(shard, directory);
     case "rocksdb": return makeRocksdbJsEngine(shard, directory);
   }
 };
@@ -68,7 +65,7 @@ const readMetadata = (directory: string, name: string): Effect.Effect<DatabaseIm
 
 export const imagesHost = (
   database: DatabaseApi,
-  options: { readonly directory: string; readonly engine: string },
+  options: { readonly directory: string; readonly engine: EngineName },
 ): DatabaseImagesHost => {
   const list = Effect.gen(function* () {
     const names = yield* Effect.tryPromise({ try: () => readdir(options.directory), catch: failed("image.list") }).pipe(
@@ -87,9 +84,9 @@ export const imagesHost = (
       if (!IMAGE_NAME.test(name)) {
         return yield* new InvalidImage({ reason: "An image name is 1 to 64 letters, digits, dots, dashes or underscores, starting with a letter or digit." });
       }
-      const engine = createOptions?.engine ?? (IMAGE_ENGINES.includes(options.engine as ImageEngine) ? options.engine : "sqlite");
-      if (!IMAGE_ENGINES.includes(engine as ImageEngine)) {
-        return yield* new InvalidImage({ reason: `An image is written to a local engine: ${IMAGE_ENGINES.join(", ")}, not "${engine}".` });
+      const engine = createOptions?.engine ?? options.engine;
+      if (!isStorageEngine(engine)) {
+        return yield* new InvalidImage({ reason: `An image is written to a local engine: ${STORAGE_ENGINES.join(", ")}, not "${engine}".` });
       }
       if ((yield* readMetadata(options.directory, name)) !== undefined) {
         return yield* new InvalidImage({ reason: `An image named "${name}" already exists.` });
@@ -99,10 +96,10 @@ export const imagesHost = (
       const final = join(options.directory, name);
       yield* Effect.tryPromise({ try: () => mkdir(partial, { recursive: true }), catch: failed("image.create") });
       return yield* Effect.gen(function* () {
-        const copied = yield* database.maintenance.image(destinationEngine(engine as ImageEngine, partial));
+        const copied = yield* database.maintenance.image(destinationEngine(engine, partial));
         // Read back what was written: a shard that does not hold every key copied is not an image.
         const shards = yield* Effect.forEach(copied, (entry) => Effect.scoped(Effect.gen(function* () {
-          const read = yield* digestOf(yield* destinationEngine(engine as ImageEngine, partial)(entry.shard));
+          const read = yield* digestOf(yield* destinationEngine(engine, partial)(entry.shard));
           if (read.keys !== entry.keys) {
             return yield* new StoreError({ op: "image.create", cause: `shard "${entry.shard}" holds ${read.keys} keys after copying ${entry.keys}` });
           }
@@ -142,9 +139,11 @@ export const imagesHost = (
     Effect.gen(function* () {
       const image = yield* held(name);
       const directory = join(options.directory, name);
+      const engine = image.engine;
+      if (!isStorageEngine(engine)) return yield* new InvalidImage({ reason: "Unknown image storage engine." });
       const shards = yield* Effect.forEach(image.shards, (expected) => Effect.scoped(Effect.gen(function* () {
         const read = yield* Effect.flatMap(
-          destinationEngine(image.engine as ImageEngine, directory)(expected.shard),
+          destinationEngine(engine, directory)(expected.shard),
           digestOf,
         ).pipe(Effect.catchTag("StoreError", (error) => Effect.succeed({ keys: 0, digest: "", problem: String(error.cause) })));
         const problem = "problem" in read ? read.problem

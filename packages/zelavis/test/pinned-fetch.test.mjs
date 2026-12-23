@@ -3,8 +3,8 @@ import { X509Certificate } from "node:crypto";
 import { createServer } from "node:https";
 import test from "node:test";
 
-import { generateAgentCertificate } from "../dist/adapters/_agent-certificate.js";
-import { createPinnedFetch, normalizeFingerprint } from "../dist/adapters/_pinned-fetch.js";
+import { generateAgentCertificate } from "../dist/adapters/agent/_agent-certificate.js";
+import { createPinnedFetch, normalizeFingerprint } from "../dist/adapters/network/_pinned-fetch.js";
 
 async function peer(handler) {
   const { keyPem, certPem } = generateAgentCertificate({ names: ["127.0.0.1"] });

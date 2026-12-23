@@ -1,5 +1,6 @@
 import { CollectionFieldEntrySchema } from "./schema/field-types.js";
-import { isPositiveInteger, isString, isBoolean, objectFields, parseJson } from "../core/json-validation.js";
+import type { ZelavisInterfaceExposurePolicy } from "../core/capabilities/types.js";
+import { arrayOf, isPositiveInteger, isString, isBoolean, objectFields, optional, parseJson, recordOf } from "../core/json-validation.js";
 import { Effect, Stream, Schema } from "effect";
 import { dieUnlessMoving, SchemaVersionExists, type TenantMoving } from "./errors.js";
 import type { JsonObject } from "./json.js";
@@ -66,8 +67,23 @@ export interface SchemaRecords {
   ) => Effect.Effect<SchemaValidationResult>;
 }
 
-const schemaRecord = objectFields<StoredCollectionSchema>({ collection: isString, version: isPositiveInteger,
-  active: isBoolean, fields: (value): value is StoredCollectionSchema["fields"] => Array.isArray(value) && value.every(Schema.is(CollectionFieldEntrySchema)) });
+const exposureRecord = objectFields<ZelavisInterfaceExposurePolicy>({
+  enabled: optional(isBoolean),
+  publicRead: optional(isBoolean),
+  publicInvoke: optional(isBoolean),
+  permissions: optional(arrayOf(isString)),
+  lenses: optional(recordOf(isBoolean)),
+});
+
+const schemaRecord = objectFields<StoredCollectionSchema>({
+  collection: isString,
+  version: isPositiveInteger,
+  active: isBoolean,
+  description: optional(isString),
+  interfaces: optional(exposureRecord),
+  fields: (value): value is StoredCollectionSchema["fields"] =>
+    Array.isArray(value) && value.every(Schema.is(CollectionFieldEntrySchema)),
+});
 
 export const schemasFor = (store: ObjectStoreApi, tenant: TenantId): SchemaRecords => {
   const readAt = (namespace: string, key: string) =>
@@ -124,7 +140,12 @@ export const schemasFor = (store: ObjectStoreApi, tenant: TenantId): SchemaRecor
         if (existing !== undefined) return yield* new SchemaVersionExists({ collection: schema.collection, version: schema.version });
         const seq = yield* txn.allocate;
         const stored: StoredCollectionSchema = {
-          collection: schema.collection, version: schema.version, active: false, fields: schema.fields,
+          collection: schema.collection,
+          version: schema.version,
+          active: false,
+          ...(typeof schema.description === "string" ? { description: schema.description } : {}),
+          ...(schema.interfaces !== undefined ? { interfaces: schema.interfaces } : {}),
+          fields: schema.fields,
         };
         yield* txn.put(seq, enc.encode(JSON.stringify(stored)), {
           terms: [], columns: [[SCHEMA_COLUMN, tenant]], measures: [], edges: [],

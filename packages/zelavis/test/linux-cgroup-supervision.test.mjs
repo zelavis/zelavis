@@ -39,11 +39,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createNodeHostOperationExecutor } from "../dist/adapters/_node-host-operation-executor.js";
+import { createNodeHostOperationExecutor } from "../dist/adapters/agent/_node-host-operation-executor.js";
 import {
   CgroupSupervisionUnavailableError,
   createCgroupV2OperationSupervisor,
-} from "../dist/adapters/_linux-cgroup-supervisor.js";
+} from "../dist/adapters/agent/_linux-cgroup-supervisor.js";
 import { createAuthorityKey } from "./fixtures/authority-keys.mjs";
 
 const CGROUP_ROOT = process.env.ZELAVIS_TEST_CGROUP_ROOT;
@@ -183,7 +183,7 @@ test("a delegated zelavis agent contains an escaping operation end to end", {
   skip: linuxSkip || (!process.env.ZELAVIS_TEST_DELEGATED_AGENT && "set ZELAVIS_TEST_DELEGATED_AGENT=1 inside a delegated scope"),
 }, async (t) => {
   const { runAgentCommand } = await import("../dist/cli/agent.js");
-  const { createAgentProcessClient } = await import("../dist/adapters/_agent-ipc.js");
+  const { createAgentProcessClient } = await import("../dist/adapters/agent/_agent-ipc.js");
   const { hostOperationArgumentsDigest, signAgentAuthority } = await import("../dist/index.js");
   const { randomUUID } = await import("node:crypto");
   const root = await mkdtemp(join(tmpdir(), "zelavis-delegated-agent-"));

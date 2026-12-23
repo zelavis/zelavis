@@ -1,5 +1,8 @@
 /// <reference types="node" />
 
+import { nodeQueryCache, type NodeQueryCacheOptions } from "./node-query-cache.js";
+import type { QueryCacheStats } from "./query-cache.js";
+export type { SharedCacheOptions, NodeQueryCacheOptions } from "./node-query-cache.js";
 import type { LeaseStore } from "./writer-lease.js";
 import type { DatabaseLeaseStandby, DatabaseLeaseStart } from "./database.js";
 import { present, integrationValue, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
@@ -15,11 +18,11 @@ import { httpShardChannel, type ShardChannel } from "./shard-authority-http.js";
 import type { ShardPlacementHost, ShardReplicaLocation } from "./shard-placement.js";
 import { makeDatabase, type DatabaseApi, type MakeDatabaseOptions } from "./database.js";
 import { StoreError } from "./errors.js";
-import { makeLmdbStore } from "./engines/lmdb.js";
+import { isStorageEngine, type EngineName } from "./storage-engine.js";
 import { makeNodeSqliteStore } from "./engines/node-sqlite.js";
-import { makeRocksdbJsStore } from "./engines/rocksdb-js.js";
+import { makeRocksdbJsStore, rocksdbSupportsPower } from "./engines/rocksdb-js.js";
 import { imagesHost } from "./node-images.js";
-import { backupsHost, databaseComponent, type BackupComponent } from "./node-backups.js";
+import { backupsHost, databaseComponent, type BackupComponent, type DatabaseBackupsHost } from "./node-backups.js";
 import { runtimeApiFor, type DatabaseRuntimeApi, type StorageChoiceHost } from "./runtime-api.js";
 import type { KvDurability } from "./kv.js";
 import type { ShardStoreApi } from "./store.js";
@@ -32,29 +35,25 @@ import {
   type ShardId,
 } from "./topology.js";
 
-export type EngineName = "sqlite" | "rocksdb" | "lmdb";
+export type { EngineName } from "./storage-engine.js";
 
 /**
  * Which storage engine a database opens on.
  *
- * `sqlite` is the default because it is the only one that needs nothing
- * installed: it is Node's own SQLite, so a database opens on a fresh machine
- * with no native build. The others are optional peer dependencies and fail with
- * a message naming the package when they are asked for and absent.
- *
- * Which to choose is a question about the working set rather than about speed.
- * `lmdb` is the fastest engine while the data fits in memory and the slowest to
- * say so when it stops. `rocksdb` stores the same data in roughly a sixth of
- * the space and barely notices a cold cache, so it is the one that keeps
- * working as the data outgrows the machine.
+ * SQLite is built into Node and is the default for local shards. Selecting
+ * RocksDB locally requires the optional binding. Fabric pins the engine for
+ * each new placement when a Project scales out.
  */
 export interface EngineOptions {
   readonly name?: EngineName;
-  /** What a returned commit survives; see `KvDurability`. `rocksdb` offers only `crash`. */
+  /** What a returned commit survives; see `KvDurability`. */
   readonly durability?: KvDurability;
 }
 
 export interface OpenNodeDatabaseOptions {
+  readonly cache?: false | NodeQueryCacheOptions;
+  /** Trusted host discovery. Managed Projects obtain this through the private shard channel. */
+  readonly discoverCache?: import("./native-query-cache.js").DiscoverCache;
   /** Directory holding one store per shard. */
   readonly directory: string;
   readonly engine?: EngineOptions;
@@ -64,6 +63,13 @@ export interface OpenNodeDatabaseOptions {
   readonly nodeId?: string;
   /** What scheduled backups capture besides the database: the host adds a Project's runtime store and media. */
   readonly backupComponents?: ReadonlyArray<BackupComponent>;
+  /**
+   * Where scheduled backups live and what this database's component is called. Defaults: `../backups` beside the shards,
+   * component `database`, schedules running while the database is open. A host that already owns a backups directory
+   * (the Platform's) names it here, so one host holds every component and one set of schedules covers them.
+   * `false` opens no backups host; another database's host may capture this one as a component.
+   */
+  readonly backups?: false | { readonly directory?: string; readonly componentName?: string; readonly scope?: Scope.Scope };
   /** Where writer leases are kept, so the runtime API can show, take over and give up a partition's lease (`followers.lease|promote|demote`). */
   readonly leases?: LeaseStore;
   /**
@@ -82,11 +88,15 @@ export interface OpenNodeDatabaseOptions {
 }
 
 export interface OpenNodeDatabase {
+  /** Counters for this database process only. No query text or cached data. */
+  readonly cacheStats: () => QueryCacheStats | undefined;
   readonly database: DatabaseApi;
   /** The Promise-facing surface the HTTP runtime uses. */
   readonly api: DatabaseRuntimeApi;
   readonly partitionMap: PartitionMap;
   readonly engine: EngineName;
+  /** The backups host this database's component belongs to. */
+  readonly backups: DatabaseBackupsHost | undefined;
   /** Closes every shard. Registered with the host runtime's shutdown. */
   readonly close: () => Promise<void>;
 }
@@ -101,8 +111,6 @@ const openLocalShardWith = (
   switch (engine?.name ?? "sqlite") {
     case "rocksdb":
       return (shard, { origin }) => makeRocksdbJsStore(shard, directory, { origin, durability });
-    case "lmdb":
-      return (shard, { origin }) => makeLmdbStore(shard, directory, { origin, durability });
     case "sqlite":
       return (shard, { origin }) => makeNodeSqliteStore(shard, directory, { origin, durability });
   }
@@ -189,8 +197,8 @@ export const openNodeDatabase = (
   options: OpenNodeDatabaseOptions,
 ): Promise<OpenNodeDatabase> => present(Effect.gen(function* (): Effect.fn.Return<OpenNodeDatabase, IntegrationFailure> {
   const engine = options.engine?.name ?? "sqlite";
-  if (!["sqlite", "lmdb", "rocksdb"].includes(engine)) {
-    throw new TypeError(`Unsupported storage engine "${engine}". Choose sqlite, lmdb or rocksdb.`);
+  if (!isStorageEngine(engine)) {
+    throw new TypeError(`Unsupported storage engine "${engine}". Choose sqlite or rocksdb.`);
   }
   if (options.engine && Object.keys(options.engine).some(key => key !== "name" && key !== "durability")) {
     throw new TypeError("Unknown storage engine option; this host accepts name and durability.");
@@ -201,11 +209,8 @@ export const openNodeDatabase = (
   if (durability !== "crash" && durability !== "power") {
     throw new TypeError(`Unsupported durability "${String(durability)}". Choose crash or power.`);
   }
-  if (durability === "power" && engine === "rocksdb" && recorded === undefined) {
-    throw new TypeError("The rocksdb engine cannot flush every commit; choose sqlite or lmdb for durability \"power\".");
-  }
-  // A recorded `power` on an engine that cannot keep it opens as `crash`, and health says so.
-  const effectiveDurability: KvDurability = durability === "power" && engine === "rocksdb" ? "crash" : durability;
+  const effectiveDurability: KvDurability = durability;
+  const canUsePower = engine !== "rocksdb" || (yield* integrationValue(Effect.runPromise(rocksdbSupportsPower)));
   if (options.lease !== undefined) {
     const locations = readShardLocations(options.directory);
     if (locations.remote.length > 0 || locations.replicas.length > 0) {
@@ -239,6 +244,7 @@ export const openNodeDatabase = (
   };
   const readers = new Map<ShardId, RemoteTenantReads>();
   const scope = (yield* integrationValue(Effect.runPromise(Scope.make())));
+  const cache = nodeQueryCache(options.cache, scope, options.discoverCache ?? channel?.discoverCache);
   const fallback = partitionMapFor(options.shards ?? DEFAULT_LOCAL_SHARDS, {
     ...(options.virtualRanges === undefined ? {} : { virtualRanges: options.virtualRanges }),
   });
@@ -246,7 +252,7 @@ export const openNodeDatabase = (
   const database = (yield* integrationValue(Effect.runPromise(
     Scope.provide(
       makeDatabase({
-        partitionMap: fallback,
+        partitionMap: fallback, cache,
         ...(options.nodeId === undefined ? {} : { nodeId: options.nodeId }),
         ...(options.crossTenantRefresh === undefined ? {} : { crossTenantRefresh: options.crossTenantRefresh }),
         openShard: openShardWith({ ...options.engine, durability: effectiveDurability }, options.directory, channel, readers),
@@ -255,7 +261,7 @@ export const openNodeDatabase = (
         ...(shardPlacement === undefined ? {} : { shardPlacement }),
       }),
       scope,
-    ),
+    ).pipe(Effect.onError(() => Scope.close(scope, Exit.void))),
   )));
 
   // The lease is taken before anything is handed out: a node that cannot hold it opens nothing, and the scope it was
@@ -275,24 +281,26 @@ export const openNodeDatabase = (
   }
 
   // Beside the shards and the images, so a database moved with its directory takes its schedules along.
-  const backups = (yield* integrationValue(Effect.runPromise(backupsHost({
-    directory: join(options.directory, "..", "backups"),
-    components: [databaseComponent(database, engine), ...(options.backupComponents ?? [])],
-    scope,
-  }))));
+  const backups = options.backups === false ? undefined : (yield* integrationValue(Effect.runPromise(backupsHost({
+    directory: options.backups?.directory ?? join(options.directory, "..", "backups"),
+    components: [databaseComponent(database, engine, options.backups?.componentName), ...(options.backupComponents ?? [])],
+    scope: options.backups?.scope ?? scope,
+  }).pipe(Effect.onError(() => Scope.close(scope, Exit.void))))));
   return {
     database,
+    cacheStats: () => cache === false ? undefined : cache.stats(),
     api: runtimeApiFor(database, {
-      backups,
+      ...(backups === undefined ? {} : { backups }),
       ...(options.leases === undefined ? {} : { leases: options.leases }),
       ...(options.nodeId === undefined ? {} : { nodeId: options.nodeId }),
       storage: { engine, durability: effectiveDurability },
-      storageChoice: storageChoiceFor(options.directory, engine, effectiveDurability),
+      storageChoice: storageChoiceFor(options.directory, engine, effectiveDurability, canUsePower),
       // Beside the shards, so a database moved with its directory takes its images along.
       images: imagesHost(database, { directory: join(options.directory, "..", "images"), engine }),
     }),
     partitionMap: database.partitionMap,
     engine,
+    backups,
     close: () => Effect.runPromise(Scope.close(scope, Exit.succeed(undefined))),
   };
 }));
@@ -354,14 +362,14 @@ const readStorageChoice = (directory: string): KvDurability | undefined => {
 };
 
 /** Reading and recording the durability this database opens with next. */
-const storageChoiceFor = (directory: string, engine: EngineName, running: KvDurability): StorageChoiceHost => ({
+const storageChoiceFor = (directory: string, engine: EngineName, running: KvDurability, canUsePower: boolean): StorageChoiceHost => ({
   get: () => {
     const next = readStorageChoice(directory) ?? running;
     return { engine, durability: running, ...(next !== running ? { pending: next } : {}) };
   },
   set: (durability) => {
     if (durability !== "crash" && durability !== "power") throw new TypeError(`Durability is crash or power, not "${String(durability)}".`);
-    if (durability === "power" && engine === "rocksdb") throw new TypeError("The rocksdb engine cannot flush every commit; this database can only use crash.");
+    if (durability === "power" && !canUsePower) throw new TypeError("rocksdb power durability requires a binding with syncWal; upgrade @harperfast/rocksdb-js");
     const file = storageChoiceFile(directory);
     const temporary = `${file}.${process.pid}`;
     writeFileSync(temporary, JSON.stringify({ durability }), { mode: 0o600 });

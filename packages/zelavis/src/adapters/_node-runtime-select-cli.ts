@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { selectNodeInstallationRuntime } from "./_node-runtime-selection.js";
+import { selectNodeInstallationRuntime } from "./runtime/_node-runtime-selection.js";
 
 // Private installer entrypoint. Public operations retain their ordinary
 // authenticated SDK/HTTP/CLI surfaces; this owns only local root inventory.

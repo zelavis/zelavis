@@ -92,7 +92,29 @@ export interface ZelavisServiceSourcePolicy {
   readonly git?: ZelavisGitSourcePolicy;
 }
 
+export interface ZelavisServiceAcquisitionSources {
+  /** Registries packages may be installed from, independently of module loading policy. */
+  npm?: ZelavisNpmSourcePolicy;
+  /** Hosts that may serve installable package archives directly. */
+  archives?: ZelavisHttpsSourcePolicy;
+  /** Git forges that may be installed from by pinned commit. */
+  git?: ZelavisGitSourcePolicy;
+}
+
 export const ZELAVIS_DEFAULT_NPM_REGISTRY = "https://registry.npmjs.org";
+
+/** A Marketplace gate can enable the default registry. Other sources require configuration. */
+export function resolveServiceAcquisitionPolicy(options: {
+  readonly sources?: ZelavisServiceAcquisitionSources;
+  readonly defaultRegistry?: string;
+  readonly marketplaceGate: boolean;
+}): ZelavisServiceSourcePolicy | undefined {
+  const { npm: configured, archives, git } = options.sources ?? {};
+  const npm = configured ?? (options.marketplaceGate
+    ? { registries: [options.defaultRegistry ?? ZELAVIS_DEFAULT_NPM_REGISTRY] }
+    : undefined);
+  return npm || archives || git ? { npm, https: archives, git } : undefined;
+}
 
 /** Package name rules, matching npm's own: no path traversal, no URL tricks. */
 const NPM_UNSCOPED = /^[a-z0-9][a-z0-9._-]*$/;

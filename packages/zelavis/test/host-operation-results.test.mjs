@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { createNodeHostOperationExecutor } from "../dist/adapters/_node-host-operation-executor.js";
+import { createNodeHostOperationExecutor } from "../dist/adapters/agent/_node-host-operation-executor.js";
 import { validateHostOperationManifest } from "../dist/core/deployment/index.js";
-import { createAgentProcessClient } from "../dist/adapters/_agent-ipc.js";
-import { readOrCreatePlatformAuthorityKey } from "../dist/adapters/_platform-authority-key.js";
+import { createAgentProcessClient } from "../dist/adapters/agent/_agent-ipc.js";
+import { readOrCreatePlatformAuthorityKey } from "../dist/adapters/agent/_platform-authority-key.js";
 import { runAgentCommand } from "../dist/cli/agent.js";
 import { createHostOperationBroker, createMemorySystemStore } from "../dist/index.js";
 
@@ -64,8 +64,9 @@ test("the shipped host report runs through Platform broker and Agent and returns
   const installed = join(root, "operations", template.id, template.version);
   await mkdir(installed, { recursive: true, mode: 0o700 });
   await copyFile(join(shipped, "artifact"), join(installed, "artifact"));
+  await chmod(join(installed, "artifact"), 0o755);
   const artifact = await readFile(join(installed, "artifact"));
-  await writeFile(join(installed, "manifest.json"), JSON.stringify(({ ...template, sha256: sha(artifact) })));
+  await writeFile(join(installed, "manifest.json"), JSON.stringify(({ ...template, sha256: sha(artifact) })), { mode: 0o644 });
   const authority = await readOrCreatePlatformAuthorityKey(join(root, "platform", "agent-authority"));
 
   const controller = new AbortController();

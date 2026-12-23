@@ -1,7 +1,9 @@
 import { Effect } from "effect";
-import { ApiError, array, label, object, request } from "./api.ts";
-import { button, field, link, node } from "./dom.ts";
+import { ApiError, array, label, object, request, type Config } from "./api.ts";
+import { button, empty, field, link, node } from "./dom.ts";
+import { emailSettingsCards } from "./email-settings.ts";
 import { card, dataRow, flashNotice, page, resourceNotice, rowsCard, setFlash } from "./page-kit.ts";
+import { nodeHostingPreview } from "./node-hosting-preview.ts";
 import type { ScreenContext } from "./screens.ts";
 import { dropdown } from "./dropdown.ts";
 
@@ -77,6 +79,8 @@ export const auditCard = Effect.fn("ui.assistantAudit")(function*(context: Scree
 
 export const settingsScreen = Effect.fn("ui.settingsScreen")(function*(context: ScreenContext) {
   if (context.path === "/settings/appearance") return yield* appearanceScreen(context);
+  if (context.path === "/settings/email") return page(...(yield* emailSettingsCards(context)));
+  if (context.path === "/settings/app-runtimes") return nodeHostingPreview();
   const api = context.config.api.basePath;
   const settings = object(yield* request(`${api}/runtime/settings`));
   const raw = object(yield* request(`${api}/runtime/config`));
@@ -105,7 +109,7 @@ export const settingsScreen = Effect.fn("ui.settingsScreen")(function*(context: 
     context.run(request(`${api}/runtime/edge/onboard`, "POST", { mode: mode.value, ...(name ? { hostname: name } : {}) }), result => { hostnameResult.replaceChildren(node("pre", { class: "json" }, JSON.stringify(result, null, 2))); });
   });
 
-  const updates = document.createElement("fuzor-island");
+  const updates = document.createElement("fz-island");
   updates.setAttribute("src", "update-card");
   const [provider, audit] = [yield* providerCard(context), yield* auditCard(context)];
 
@@ -124,8 +128,9 @@ export const settingsScreen = Effect.fn("ui.settingsScreen")(function*(context: 
     updates,
     provider,
     audit,
+    rowsCard("Email delivery", dataRow("SMTP", "Configure how this Platform sends email, send a test and follow deliveries.", link("Open", "/settings/email"))),
     rowsCard("Appearance", dataRow("Persistence", settings.persistence === "read-only" ? "Read-only until runtime settings storage is available." : "Runtime settings storage is available. Root path changes apply after restart."), dataRow("Theme", "Configure dashboard light, dark, or system mode.", link("Open", "/settings/appearance"))),
-    rowsCard("Runtime Services", dataRow("Mounted services", "Inspect core services and service-provided runtime pieces registered in this runtime.", link("Open", "/services"))));
+    rowsCard("Runtime Services", dataRow("Mounted services", "Inspect the subsystems and services registered in this runtime.", link("Open", "/services"))));
 });
 
 const THEMES = [["auto", "System"], ["light", "Light"], ["dark", "Dark"]] as const;
@@ -148,9 +153,42 @@ export const appearanceScreen = Effect.fn("ui.appearanceScreen")(function*(conte
     card("Preview", node("p", {}, "The preview uses the active dashboard tokens. Surface, border, accent, and text colors stay neutral in both light and dark mode."), node("div", { class: "k-row-meta" }, node("span", { class: "k-badge" }, "Dashboard control"))));
 });
 
-export const servicesScreen = Effect.fn("ui.servicesScreen")(function*(context: ScreenContext) {
-  const services = array(context.config.services).map(object);
-  return page(rowsCard("Mounted runtime pieces", ...(services.length
+export function mountedServicesCard(config: ScreenContext["config"]) {
+  const services = array(config.services).map(object);
+  return rowsCard("Mounted services", ...(services.length
     ? services.map(service => dataRow(label(service.name), `${label(service.scope, "extension")} ${label(service.kind, "plugin")} package · ${label(service.apiPath)}`, node("span", { class: "k-badge good" }, "ready")))
-    : [resourceNotice("Runtime config unavailable", "The dashboard config endpoint could not be loaded.")])));
+    : [resourceNotice("No mounted services", "This runtime did not report any services.")]));
+}
+
+export function agentsScreen(projectId?: string) {
+  return empty(
+    "No agents connected",
+    projectId
+      ? "The dashboard shell is ready for the Project agent service boundary."
+      : "The dashboard shell is ready for the Platform agent service boundary.",
+  );
+}
+
+export function extensionsOverviewScreen(context: ScreenContext, options?: { readonly scoped?: Config; readonly base?: string }) {
+  const isProject = options !== undefined;
+  const config = options?.scoped ?? context.config;
+  const agentsPath = options?.base ? `${options.base}/agents` : "/agents";
+  const marketplacePath = options?.base ? `${options.base}/marketplace` : "/marketplace";
+  return page(
+    mountedServicesCard(config),
+    rowsCard("Agents", dataRow(
+      isProject ? "Project agents" : "Platform agents",
+      isProject ? "View agents connected to this Project." : "View agents connected to this Platform.",
+      link("Open Agents", agentsPath),
+    )),
+    rowsCard("Marketplace", dataRow(
+      "Discover extensions",
+      isProject ? "Install plugins and frontends for this Project." : "Install apps, recipes, and plugins for this Platform.",
+      link("Open Marketplace", marketplacePath),
+    )),
+  );
+}
+
+export const servicesScreen = Effect.fn("ui.servicesScreen")(function*(context: ScreenContext) {
+  return extensionsOverviewScreen(context);
 });

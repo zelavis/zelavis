@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveLocalPackageManifest } from "../../../dist/adapters/_local-runtime.js";
+import { resolveLocalPackageManifest } from "../../../dist/adapters/services/local-services.js";
 import { loadPluginPackage } from "../../../dist/service.js";
 import { isDatabaseRuntimeApi } from "../../../dist/app/index.js";
 

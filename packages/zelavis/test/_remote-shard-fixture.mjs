@@ -7,8 +7,8 @@ import { promisify } from "node:util";
 import { request as httpsRequest } from "node:https";
 import { Effect } from "effect";
 
-import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
-import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
+import { createRemoteProjectAgent } from "../dist/adapters/agent/_remote-project-agent.js";
+import { createHttpsProjectDispatcher } from "../dist/adapters/agent/_project-dispatch-https.js";
 import { makeRemoteKvEngine } from "../dist/db/engines/remote-kv.js";
 import { makeRemoteTenantReads } from "../dist/db/engines/remote-reads.js";
 
@@ -19,7 +19,7 @@ const run = promisify(execFile);
  * Shard epochs are kept here per shard id so a test can move the Agent's
  * high-water (`commit`) separately from the epoch an engine's token carries.
  */
-export async function startRemoteShardAgent({ shards } = {}) {
+export async function startRemoteShardAgent({ shards, autoClose = true } = {}) {
   const root = await mkdtemp(join(tmpdir(), "zv-remote-shard-"));
   const keyFile = join(root, "tls.key"), certFile = join(root, "tls.crt");
   await run("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", keyFile, "-out", certFile, "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"]);
@@ -120,6 +120,6 @@ export async function startRemoteShardAgent({ shards } = {}) {
       await rm(root, { recursive: true, force: true });
     },
   };
-  after(() => self.close());
+  if (autoClose) after(() => self.close());
   return self;
 }

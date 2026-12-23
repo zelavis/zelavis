@@ -6,7 +6,7 @@ import type { ZelavisSystemStore, ZelavisSystemStoreValue } from "../system-stor
 /**
  * Node enrollment authority and runtime node registry (internal).
  *
- * Design and threat model: `.agents/references/node-enrollment-design.md`.
+ * Design and threat model: `docs/references/node-enrollment-design.md`.
  *
  * Authority and invariants:
  * - The authority to enroll is the authority to receive Project workloads, so a

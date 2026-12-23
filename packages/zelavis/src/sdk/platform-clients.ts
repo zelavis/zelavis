@@ -1,10 +1,10 @@
-// Clients for the Platform's own operations that were HTTP-only: the Fabric, the Assistant, deployment backends and the
+// Clients for the Platform's own operations that were HTTP-only: the Fabric, the Assistant, Project isolation and the
 // Agent's status. Each is a thin, typed map of method to route, over the SDK's `json` helper; bodies and answers are the
 // Platform's own JSON, passed through, so the three forms (route, SDK, CLI) cannot say different things.
 import { Data, Effect } from "effect";
 import { integration, present } from "../core/runtime/effect-boundary.js";
 import type { FabricMigration, FabricNode, FabricPlacementPlan, FabricProjectPlacement, FabricProjectPlacementRequest, FabricSnapshot } from "../core/fabric/index.js";
-import type { ZelavisDeploymentBackendPolicy, ZelavisDeploymentBackendSnapshot } from "../backends/registry.js";
+import type { ZelavisIsolationPolicy, ZelavisIsolationSnapshot } from "../isolation/registry.js";
 import type { ZelavisAgentIdentity, ZelavisAgentOperationSummary } from "../core/agent/index.js";
 import type { AssistantProviderStatus } from "../assistant-provider.js";
 import type { ZelavisServiceActivationResult } from "../index.js";
@@ -12,6 +12,11 @@ import type { PublicServiceRegistryIdentity, ServiceExtensionPoint } from "../pl
 import type { ZelavisAssistantMessage, ZelavisAssistantThread } from "../assistant.js";
 import type { AssistantApproval } from "../assistant-approvals.js";
 import type { AssistantAuditPage } from "../assistant-audit.js";
+import type {
+  ZelavisAssistantSpendLimits,
+  ZelavisAssistantSpendLimitsInput,
+  ZelavisAssistantSpendUsageSummary,
+} from "../assistant-limits.js";
 import type { ZelavisClientRequestOptions } from "./fetch.js";
 
 type Json = <T>(path: string, options?: ZelavisClientRequestOptions) => Promise<T>;
@@ -99,6 +104,12 @@ export interface ZelavisAssistantProviderInput { readonly provider: string; read
 export interface ZelavisAssistantClient {
   /** The trail of tool calls, newest first: `{ limit?, before?, principalId?, tool?, decision? }`. Needs `server.assistant.audit`. */
   audit(query?: { readonly limit?: number; readonly before?: string; readonly principalId?: string; readonly tool?: string; readonly decision?: string }): Promise<AssistantAuditPage>;
+  /** Current Assistant spend limits and usage counters; needs `system.settings.manage`. */
+  limits(): Promise<{ readonly limits: ZelavisAssistantSpendLimits; readonly usage: ZelavisAssistantSpendUsageSummary }>;
+  /** Configure Assistant spend limits; needs `system.settings.manage`. */
+  setLimits(input: ZelavisAssistantSpendLimitsInput): Promise<{ readonly limits: ZelavisAssistantSpendLimits }>;
+  /** Delete all Assistant threads and pending approvals for a removed owner/account; needs `system.settings.manage`. */
+  cleanupOwnerThreads(ownerId: string): Promise<{ readonly ownerId: string; readonly deletedThreads: number }>;
   /** The Platform's model provider, and whether it is set by code or by settings. */
   provider(): Promise<AssistantProviderStatus>;
   setProvider(input: ZelavisAssistantProviderInput): Promise<AssistantProviderStatus>;
@@ -125,6 +136,9 @@ export function createAssistantClient(json: Json, request: Raw): ZelavisAssistan
   const project = (id: string) => `${base}/projects/${segment(id, "Project id")}/provider`;
   return {
     audit: (query) => json(withQuery(`${base}/audit`, { ...query })),
+    limits: () => json(`${base}/limits`),
+    setLimits: (input) => json(`${base}/limits`, { method: "PUT", body: input }),
+    cleanupOwnerThreads: (ownerId) => json(`${base}/owners/${segment(ownerId, "owner id")}/threads`, { method: "DELETE" }),
     provider: () => json(`${base}/provider`),
     setProvider: (input) => json(`${base}/provider`, { method: "PUT", body: input }),
     clearProvider: () => json(`${base}/provider`, { method: "DELETE" }),
@@ -202,14 +216,14 @@ function streamEvents(open: () => Promise<Response>): AsyncIterable<ZelavisAssis
 
 /** What registering or changing a service answers: the registry as it now is, and whether the change is live. */
 export interface ZelavisServiceChange { readonly services: readonly PublicServiceRegistryIdentity[]; readonly activation: ZelavisServiceActivationResult }
-export interface ZelavisServiceRegistration { readonly specifier: string; readonly name?: string; readonly status?: "available" | "installed"; readonly source?: string; readonly order?: number }
+export interface ZelavisServiceRegistration { readonly specifier: string; readonly approvePermissions?: readonly string[]; readonly name?: string; readonly status?: "available" | "installed"; readonly source?: string; readonly order?: number }
 
 /** The service registry beyond the list `client.marketplace.services()` returns, over `/runtime/services`. Same contract as `zelavis services`. */
 export interface ZelavisServicesClient {
   /** Register an ESM service: `{ specifier, name?, status?: "available" | "installed", source?, order? }`. */
   register(input: ZelavisServiceRegistration): Promise<ZelavisServiceChange>;
   /** Install or disable a registered service, or change its order: `{ status?, order? }`. */
-  update(name: string, input: { readonly status?: "available" | "installed"; readonly order?: number }): Promise<ZelavisServiceChange>;
+  update(name: string, input: { readonly status?: "available" | "installed"; readonly order?: number; readonly approvePermissions?: readonly string[] }): Promise<ZelavisServiceChange>;
   /** Services that extend another, grouped by what they extend; `owner` limits it to one service. */
   extensions(owner?: string): Promise<{ readonly extensionPoints: readonly ServiceExtensionPoint[] }>;
 }
@@ -222,26 +236,22 @@ export function createServicesClient(json: Json): ZelavisServicesClient {
   };
 }
 
-/** Where the Platform may run Projects: Docker, native and what else was detected, over `/runtime/deployment-backends`. Same contract as `zelavis backends`. */
-export interface ZelavisDeploymentBackendsClient {
-  list(): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy; readonly backends: readonly ZelavisDeploymentBackendSnapshot[] }>;
-  /** Look again for what this host can run. */
-  detect(): Promise<{ readonly backends: readonly ZelavisDeploymentBackendSnapshot[] }>;
-  enable(backendId: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }>;
-  disable(backendId: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }>;
-  /** Make a backend the one new Projects start on. */
-  setDefault(backendId: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }>;
+export interface ZelavisIsolationClient {
+  snapshot(projectId: string): Promise<{ projectId: string; action: "snapshot"; completed: true }>;
+  restore(projectId: string, confirm: string): Promise<{ projectId: string; action: "restore"; completed: true }>;
+  list(): Promise<ZelavisIsolationSnapshot>;
+  detect(): Promise<ZelavisIsolationSnapshot>;
+  setPolicy(policy: Partial<ZelavisIsolationPolicy>): Promise<{ readonly policy: ZelavisIsolationPolicy }>;
 }
 
-export function createDeploymentBackendsClient(json: Json): ZelavisDeploymentBackendsClient {
-  const base = "/runtime/deployment-backends";
-  const act = (backendId: string, action: string): Promise<{ readonly policy: ZelavisDeploymentBackendPolicy }> => json<{ readonly policy: ZelavisDeploymentBackendPolicy }>(`${base}/${segment(backendId, "backend id")}/${action}`, { method: "POST", body: {} });
+export function createIsolationClient(json: Json): ZelavisIsolationClient {
+  const base = "/runtime/isolation";
   return {
     list: () => json(base),
     detect: () => json(`${base}/detect`, { method: "POST", body: {} }),
-    enable: (backendId) => act(backendId, "enable"),
-    disable: (backendId) => act(backendId, "disable"),
-    setDefault: (backendId) => act(backendId, "default"),
+    snapshot: projectId => json(`${base}/storage`, { method: "POST", body: { action: "snapshot", projectId } }),
+    restore: (projectId, confirm) => json(`${base}/storage`, { method: "POST", body: { action: "restore", projectId, confirm } }),
+    setPolicy: policy => json(`${base}/policy`, { method: "POST", body: { ...policy } }),
   };
 }
 

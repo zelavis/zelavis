@@ -21,6 +21,7 @@ export const backupSchedulesPanel = Effect.fn("ui.backupSchedules")(function*(
   schedulesApi: string,
   runsApi: string,
   act: (effect: Effect.Effect<unknown, unknown>, done: (result: unknown) => string) => void,
+  options?: { readonly managedApp?: string },
 ) {
   const schedules = array(object(yield* request(schedulesApi)).schedules).map(object);
   const runs = array(object(yield* request(runsApi)).runs).map(object).slice(0, 20);
@@ -46,14 +47,27 @@ export const backupSchedulesPanel = Effect.fn("ui.backupSchedules")(function*(
   });
   const runRows = runs.map(run => {
     const schedule = label(run.schedule, ""), runId = label(run.runId, "");
-    const state = `${label(run.status)}${run.bytes === undefined ? "" : ` · ${formatBytes(Number(run.bytes))}`}${run.verified === undefined ? "" : ` · ${run.verified ? "verified" : "does not verify"}`}${run.restoredTo ? ` · restored to ${label(run.restoredTo)}` : ""}${run.drill ? ` · drill ${object(run.drill).ok === true ? `ok, ${label(object(run.drill).rtoMs)} ms` : "failed"}` : ""}${run.error ? ` · ${label(run.error)}` : ""}`;
+    const restoredApp = run.restoredApp ? object(run.restoredApp) : undefined;
+    const restoredDetail = restoredApp
+      ? ` · restored into app (${array(restoredApp.restored).map(entry => label(entry)).join(", ")})`
+      : run.restoredTo ? ` · restored to ${label(run.restoredTo)}` : "";
+    const state = `${label(run.status)}${run.bytes === undefined ? "" : ` · ${formatBytes(Number(run.bytes))}`}${run.verified === undefined ? "" : ` · ${run.verified ? "verified" : "does not verify"}`}${restoredDetail}${run.drill ? ` · drill ${object(run.drill).ok === true ? `ok, ${label(object(run.drill).rtoMs)} ms` : "failed"}` : ""}${run.error ? ` · ${label(run.error)}` : ""}`;
     return dataRow(`${schedule} · ${runId}`, state, node("div", { class: "actions" }, ...(run.status !== "ok" ? [] : [
       button("Verify", () => act(request(`${schedulesApi}/${encodeURIComponent(schedule)}/runs/${encodeURIComponent(runId)}/verify`, "POST", {}),
         result => object(result).verified === true ? `Run ${runId} decrypts and matches its manifest.` : `Run ${runId} does not verify.`), { "aria-label": `Verify backup run ${runId}` }),
       button("Restore", () => {
-        if (!window.confirm(`Restore run ${runId} into an image directory on this host? The live database is not touched.`)) return;
+        const prompt = options?.managedApp
+          ? `Restore run ${runId} into ${options.managedApp}? This stops the app, puts its files and database back from the backup, and starts it again.`
+          : `Restore run ${runId} into an image directory on this host? The live database is not touched.`;
+        if (!window.confirm(prompt)) return;
         act(request(`${schedulesApi}/${encodeURIComponent(schedule)}/runs/${encodeURIComponent(runId)}/restore`, "POST", {}),
-          result => `Restored run ${runId} to ${label(object(result).restoredTo)}.`);
+          result => {
+            const out = object(result);
+            const app = out.restoredApp ? object(out.restoredApp) : undefined;
+            return app
+              ? `Restored run ${runId} into ${options?.managedApp ?? "the Project"} (${array(app.restored).map(entry => label(entry)).join(", ")}).`
+              : `Restored run ${runId} to ${label(out.restoredTo)}.`;
+          });
       }, { "aria-label": `Restore backup run ${runId}` }),
     ])));
   });

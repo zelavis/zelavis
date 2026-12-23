@@ -79,6 +79,8 @@ export interface ZelavisPlatformFrontend {
   readonly serviceUi?: {
     readonly script: string;
     readonly stylesheet: string;
+    /** Optional exact module key for the dashboard's frame layout, independent of the component opt-out. */
+    readonly layoutModule?: string;
     /** Static JavaScript build modules, keyed by flat content-hashed filename. Never include installation data. */
     readonly modules: Readonly<Record<string, string>>;
   };

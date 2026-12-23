@@ -1,0 +1,204 @@
+#!/bin/sh
+# Fixed, local Docker operation. Only the Agent can talk to the daemon.
+set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin
+export PATH LC_ALL=C
+umask 077
+die() { printf '%s\n' "$1" >&2; exit 1; }
+engine() { env -i PATH="$PATH" HOME=/var/empty docker --host unix:///var/run/docker.sock "$@"; }
+[ "$#" = 20 ] && [ "$1" = --action ] && [ "$3" = --cpu ] && [ "$5" = --image ] &&
+  [ "$7" = --memory ] && [ "$9" = --network ] && [ "${11}" = --pids ] && [ "${13}" = --port ] &&
+  [ "${15}" = --project ] && [ "${17}" = --slot ] && [ "${19}" = --storage ] || die 'Invalid Docker operation arguments.'
+action=$2 cpu=$4 image=$6 memory=$8 mode=${10} pids=${12} port=${14} project=${16} slot=${18} storage=${20}
+case "$action" in probe|verify|check|start|status|stop|destroy|snapshot|restore) ;; *) die 'Invalid Docker action.' ;; esac
+case "$mode" in none|bridge) ;; *) die 'Invalid network mode.' ;; esac
+case "$slot" in [0-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) die 'Invalid replica index.' ;; esac
+case "$storage" in none) ;; create|resume) [ "$slot" = 0 ] || die 'Only one writer is supported.' ;; *) die 'Invalid storage mode.' ;; esac
+case "$project" in ''|*[!a-z0-9-]*|-*|*-|*--*) die 'Invalid Project identity.' ;; esac
+[ "${#project}" -le 256 ] || die 'Project identity too long.'
+for number in "$cpu" "$memory" "$pids" "$port"; do
+  case "$number" in ''|*[!0-9]*|0*|??????*) die 'Invalid resource limit or port.' ;; esac
+done
+[ "$cpu" -ge 10 ] && [ "$cpu" -le 1000 ] && [ "$memory" -ge 16 ] && [ "$memory" -le 768 ] && [ "$pids" -ge 4 ] && [ "$pids" -le 96 ] &&
+  [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || die 'Resource limit or port out of range.'
+case "$action" in
+  probe|verify|check|start)
+    version=$(engine version --format '{{.Server.Version}}')
+    # Older Engines could expose a localhost publication on the local network.
+    major=${version%%.*}
+    [ "$major" -ge 28 ] || die 'Docker Engine 28 or later required.'
+    info=$(engine info --format '{{.OSType}} {{.CgroupVersion}} {{.MemoryLimit}} {{.PidsLimit}} {{.CPUCfsQuota}} {{json .SecurityOptions}}')
+    case "$info" in 'linux 2 true true true '*name=seccomp,profile=builtin*) ;; *) die 'Require Linux cgroup v2, CPU, memory, PID controls and built-in seccomp.' ;; esac
+    if [ "$action" = probe ]; then printf '{"ready":true,"major":%s}\n' "$major"; exit 0; fi
+    case "$image" in *[!a-z0-9._:/@-]*) die 'Invalid image reference.' ;; esac
+    [ "${#image}" -le 512 ] && printf '%s' "$image" | grep -Eq '^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$' || die 'Require pinned OCI image.'
+    if [ "$mode" = none ]; then
+      [ "$(id -u)" = 0 ] && [ -x /usr/lib/systemd/systemd-socket-proxyd ] &&
+        getent group zelavis >/dev/null && systemctl show-environment >/dev/null ||
+        die 'Private Docker ingress requires the Linux system Agent with systemd.'
+    fi
+    if [ "$storage" != none ]; then
+      [ "$(id -u)" = 0 ] && [ "$(uname -s)" = Linux ] && mv --help | grep -q -- --exchange ||
+        die 'Persistent Docker storage requires the Linux system Agent and atomic directory exchange.'
+    fi
+    volumes=$(engine image inspect --format '{{len .Config.Volumes}}' "$image")
+    [ "$volumes" = 0 ] || die 'Docker Projects cannot declare image volumes.'
+    if [ "$action" = verify ]; then printf '{"ready":true}\n'; exit 0; fi
+    ;;
+esac
+key=$(printf '%s' "$project:$slot" | sha256sum | cut -c1-32)
+name=zelavis-http-$key
+network=zelavis-net-$key
+owner=org.zelavis.project
+unit=zelavis-http-$key
+run=/run/zelavis-docker
+sock=$run/$key.sock
+state=/var/lib/zelavis-docker
+root=$state/$key
+data=$root/data
+private_directory() {
+  [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u:%a' "$1")" = 0:700 ]
+}
+valid_data() {
+  [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u:%g' "$1")" = 65532:65532 ]
+}
+if [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ]; then
+  mkdir -p -m 0700 "$state"
+  private_directory "$state" || die 'Invalid Docker authority directory.'
+  # Bound the lock table over repeated Project creation and removal.
+  stripe=$(printf '%.2s' "$key")
+  exec 9>"$state/$stripe.lock"
+  flock -w 20 9 || die 'Another Docker operation is running.'
+fi
+if [ -e "$root" ] || [ -L "$root" ]; then
+  private_directory "$root" && [ -f "$root/identity" ] && [ ! -L "$root/identity" ] &&
+    [ "$(cat "$root/identity")" = "$project" ] || die 'Docker storage ownership mismatch.'
+  case "$action:$storage" in start:none|check:none) die 'Refusing to discard persistent storage.' ;; esac
+elif { [ "$storage" = resume ] && [ "$action" != status ]; } || [ "$action" = snapshot ] || [ "$action" = restore ]; then
+  die 'Missing Docker storage identity. Restore the Project before starting.'
+fi
+stop_ingress() {
+  [ -d /run/systemd/system ] || return 0
+  for member in "$unit.socket" "$unit.service"; do
+    loaded=$(systemctl list-units --all --full --plain --no-legend "$member") || exit 1
+    if [ -n "$loaded" ]; then systemctl stop "$member"; fi
+  done
+}
+# Resolve names once. Destructive calls address the checked object by immutable id.
+id=$(engine container ls -aq --no-trunc --filter "name=^/$name$")
+net=$(engine network ls -q --no-trunc --filter "name=^$network$")
+if [ -n "$net" ]; then
+  [ "$(engine network inspect --format '{{index .Labels "org.zelavis.project"}} {{.Driver}}' "$net")" = "$project bridge" ] || die 'Foreign Docker network.'
+fi
+if [ -n "$id" ]; then
+  [ "$(engine inspect --type container --format '{{index .Config.Labels "org.zelavis.project"}}' "$id")" = "$project" ] || die 'Foreign Docker container.'
+fi
+case "$action" in
+  snapshot|restore)
+    [ "$slot" = 0 ] && [ "$storage" = resume ] && [ -z "$id" ] || die 'Stop the single writer before storage maintenance.'
+    source=$data target=$root/snapshot
+    if [ "$action" = restore ]; then source=$root/snapshot target=$data; fi
+    valid_data "$source" || die 'Missing Docker data or snapshot.'
+    if [ -e "$target" ] || [ -L "$target" ]; then valid_data "$target" || die 'Invalid storage target.'; fi
+    # Stage a cold local copy behind the root-only parent. Never follow Project links.
+    rm -rf --one-file-system -- "$root/pending"
+    trap 'rm -rf --one-file-system -- "$root/pending"' EXIT
+    cp -ax --reflink=auto -- "$source" "$root/pending"
+    sync -f "$root"
+    if [ -d "$target" ]; then mv --exchange -T "$root/pending" "$target"
+    else mv -T "$root/pending" "$target"; fi
+    sync -f "$root"
+    printf '{"completed":true}\n'; exit 0 ;;
+esac
+if [ "$action" = status ] && [ -z "$id" ]; then printf '{"running":false}\n'; exit 0; fi
+if [ "$action" = check ] || [ "$action" = start ] || [ "$action" = status ]; then
+  if [ "$storage" != none ]; then
+    if [ ! -d "$root" ] && [ "$action" = start ] && [ "$storage" = create ]; then
+      mkdir -m 0700 "$root"
+      printf '%s\n' "$project" >"$root/identity"
+      install -d -o 65532 -g 65532 -m 0700 "$data"
+      sync -f "$root"
+    fi
+    if [ "$action" = status ] && [ ! -d "$root" ]; then die 'Missing storage for existing Docker Project.'; fi
+    if [ -d "$root" ]; then valid_data "$data" || die 'Missing Docker data. Restore a snapshot.'; fi
+    storage=data
+  fi
+  spec=$(printf '%s' "$image $port $cpu $memory $pids $mode $storage $slot" | sha256sum | cut -c1-64)
+  if [ -n "$id" ]; then
+    [ "$(engine inspect --format '{{index .Config.Labels "org.zelavis.spec"}}' "$id")" = "$spec" ] || die 'Docker Project configuration changed.'
+  fi
+fi
+case "$action" in
+  check) printf '{"ready":true}\n'; exit 0 ;;
+  stop|destroy)
+    stop_ingress
+    if [ -n "$id" ]; then
+      engine stop --time 8 "$id" >/dev/null
+      engine rm "$id" >/dev/null
+    fi
+    if [ -n "$net" ]; then engine network rm "$net" >/dev/null; fi
+    if [ "$action" = destroy ] && [ -d "$root" ]; then rm -rf --one-file-system -- "$root"; fi
+    printf '{"running":false}\n'; exit 0 ;;
+  start)
+    if [ "$mode" = none ]; then
+      [ -z "$net" ] || die 'Unexpected bridge for private Project.'
+      set -- --network none
+    else
+      if [ -z "$net" ]; then
+        net=$(engine network create --driver bridge --label "$owner=$project" "$network")
+      fi
+      set -- --network "$net" --publish "127.0.0.1::$port/tcp"
+    fi
+    if [ "$storage" = data ]; then set -- "$@" --mount "type=bind,src=$data,dst=/data,bind-recursive=disabled"; fi
+    if [ -z "$id" ]; then
+      id=$(engine create --pull never --name "$name" --label "$owner=$project" --label "org.zelavis.spec=$spec" \
+        "$@" --init --restart no --no-healthcheck \
+        --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges=true --read-only \
+        --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m --pids-limit "$pids" \
+        --cpu-period 100000 --cpu-quota "$((cpu * 100))" --memory "${memory}m" --memory-swap "${memory}m" \
+        --log-driver local --log-opt max-size=1m --log-opt max-file=2 "$image")
+    fi
+    [ "$(engine inspect --format '{{index .Config.Labels "org.zelavis.spec"}}' "$id")" = "$spec" ] || die 'Docker Project configuration changed.'
+    engine start "$id" >/dev/null ;;
+esac
+if [ -z "$id" ] || [ "$(engine inspect --format '{{.State.Running}}' "$id")" != true ]; then
+  printf '{"running":false}\n'; exit 0
+fi
+controls=$(engine inspect --format '{{.Config.User}} {{.HostConfig.Privileged}} {{.HostConfig.ReadonlyRootfs}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' "$id")
+[ "$controls" = '65532:65532 false true ["ALL"] ["no-new-privileges=true"]' ] || die 'Docker isolation controls differ.'
+# Resource controls can change after creation. Refuse drift even if the
+# immutable labels still match the approved spec.
+effective=$(engine inspect --format '{{with .HostConfig}}{{.CpuPeriod}} {{.CpuQuota}} {{.Memory}} {{.MemorySwap}} {{.PidsLimit}}{{end}}' "$id")
+bytes=$((memory * 1048576))
+[ "$effective" = "100000 $((cpu * 100)) $bytes $bytes $pids" ] || die 'Docker Project resource controls differ.'
+mounts=$(engine inspect --format '{{range .Mounts}}{{if ne .Type "tmpfs"}}{{.Type}} {{.Source}} {{.Destination}} {{.RW}}{{end}}{{end}}' "$id")
+expected=
+if [ "$storage" = data ]; then expected="bind $data /data true"; fi
+[ "$mounts" = "$expected" ] || die 'Unexpected Docker Project storage.'
+if [ "$(engine inspect --format '{{.HostConfig.NetworkMode}}' "$id")" = none ]; then
+  [ "$mode" = none ] || die 'Unexpected private network.'
+  namespace=$(engine inspect --format '{{.NetworkSettings.SandboxKey}}' "$id")
+  printf '%s' "$namespace" | grep -Eq '^/var/run/docker/netns/[0-9a-f]{12}$' && [ -e "$namespace" ] ||
+    die 'No private Docker network namespace.'
+  if [ "$action" = start ]; then
+    mkdir -p -m 0755 "$run"
+    [ ! -L "$run" ] && [ "$(stat -c '%u:%a' "$run")" = 0:755 ] || die 'Invalid Docker ingress directory.'
+    if ! systemctl is-active --quiet "$unit.socket" || [ "$(systemctl show -p NetworkNamespacePath --value "$unit.service")" != "$namespace" ]; then
+      stop_ingress
+      systemd-run --quiet --collect --unit="$unit" "--socket-property=ListenStream=$sock" \
+        --socket-property=SocketMode=0660 --socket-property=SocketGroup=zelavis --socket-property=RemoveOnStop=yes \
+        -p "NetworkNamespacePath=$namespace" -p DynamicUser=yes -p NoNewPrivileges=yes -p 'CapabilityBoundingSet=' \
+        -p TasksMax=8 -p MemoryMax=32M -p PrivateDevices=yes -p ProtectSystem=strict \
+        /usr/lib/systemd/systemd-socket-proxyd "127.0.0.1:$port"
+    fi
+  fi
+  [ -S "$sock" ] && [ "$(systemctl show -p NetworkNamespacePath --value "$unit.service")" = "$namespace" ] ||
+    { printf '{"running":false}\n'; exit 0; }
+  printf '{"running":true,"private":true}\n'; exit 0
+fi
+[ "$mode" = bridge ] || die 'Private Docker network was required.'
+[ -n "$net" ] && [ "$(engine inspect --format '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$id")" = "$net" ] ||
+  die 'Docker Project network does not match the owned bridge.'
+binding=$(engine inspect --format '{{range .NetworkSettings.Ports}}{{range .}}{{.HostIp}}:{{.HostPort}}{{end}}{{end}}' "$id")
+printf '%s' "$binding" | grep -Eq '^127\.0\.0\.1:[1-9][0-9]{3,4}$' || die 'Expected a single loopback port.'
+printf '{"running":true,"port":%s}\n' "${binding#*:}"

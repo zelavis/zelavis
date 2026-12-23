@@ -25,11 +25,13 @@ origins are the whole trust chain, and a release is `npm publish`. Linux uses sy
 with root/sudo; macOS and Linux without sudo use user mode (`--user`), followed by
 `zelavis serve`. The new installer ships with the next alpha. An APT repository and a
 published `.deb` are planned. See the
-[installation guide](website/src/content/docs/getting-started/installation.md)
+[installation guide](website/pages/getting-started/installation/index.md)
 and [distribution documentation](distribution/README.md).
 
 Native installers print a one-time bootstrap token. Open the dashboard to use
 the first-run browser wizard, or finish from the terminal with `zelavis setup`.
+
+To run a published npm release in Docker, see the [container guide](distribution/README.md#container-distribution).
 
 ## Product Model
 
@@ -40,11 +42,11 @@ Zelavis starts at a Projects overview. A project is the operational unit the das
 - The **global Marketplace** is outside any project and is for Project recipes presented as apps and starters, plus templates and server provider plugins. Project plugins belong inside a Zelavis-native project.
 - The **Server** area is outside projects and owns machine-level concerns such as domains, backups, and logs.
 
-The current Node host can create multiple Zelavis App projects from the
-shipped `zelavis/app` Project recipe. Each project locks its exact recipe
-version and runs with its own process and data directory. This default
-is operational isolation for trusted code; stronger OCI and microVM drivers
-remain future implementations of the same project-runtime contract.
+Zelavis Isolation selects the strongest compatible mode for each new Project.
+Bundled Apps prefer a qualified Firecracker microVM, then Hardened Linux,
+then a standard process for trusted code. Set a stricter minimum under
+**Server → Isolation** to refuse weaker modes. Docker is optional for pinned
+HTTP image recipes. Fabric owns placement in every mode.
 
 Zelavis serves one dashboard application from the Platform OS. Project
 runtimes do not contain hidden dashboard copies. When a user opens a project,
@@ -133,8 +135,9 @@ and AI agents should all pass through that same model.
 
 The base authorization contract lives in `zelavis/core`, because route
 access requirements must be enforceable for every service no matter which auth
-method produced the principal. `zelavis/app/identity` owns accounts, credentials,
-sessions, and pluggable authentication methods.
+method produced the principal. Zelavis Auth (`zelavis/auth`) owns accounts,
+credentials, sessions and sign-in methods, with one instance per runtime: the
+Platform's accounts and each App's users never share a store, key or cookie.
 
 That split is important for the future official Hosting Provider module:
 customers and resellers should not get a separate permission system. They
@@ -144,21 +147,24 @@ or customer view based on the current principal.
 
 ## Workspace
 
-Packages live in [packages/](packages) and official plugins live in [zelavis-services/](plugins).
+Packages live in [packages/](packages) and official plugins live in [zelavis-services/](zelavis-services).
 
 Core package and public surfaces:
 
 - [packages/zelavis](packages/zelavis)
   The unified framework and App Platform. Reusable runtime and Fabric code is
-  under `src/core`; the official versioned App recipe, Auth, Database, and
-  Workloads stack is under `src/app`; trusted product services are under
+  under `src/core`; Zelavis Auth is under `src/auth`; the App stack
+  (workloads, email) is under `src/app`; trusted product services are under
   `src/platform`.
 - [packages/zelavis/src/core](packages/zelavis/src/core)
   Public `zelavis/core`, `zelavis/runtime`, `zelavis/fabric`,
   `zelavis/workload`, `zelavis/artifact`, and `zelavis/provider` surfaces.
 - [packages/zelavis/src/app](packages/zelavis/src/app)
-  Public `zelavis/app`, `zelavis/app/identity`, and `zelavis/app/workloads`
+  Public `zelavis/app`, `zelavis/app/email`, and `zelavis/app/workloads`
   surfaces.
+- [packages/zelavis/src/auth](packages/zelavis/src/auth)
+  Public `zelavis/auth` surface: Zelavis Auth, with per-file upstream
+  provenance in `upstream.json` (Apache-2.0, see `packages/zelavis/NOTICE`).
 - [packages/zelavis/src/db](packages/zelavis/src/db)
   Public `zelavis/db` multi-model object store and its Node opener.
 - [packages/zelavis/src/platform](packages/zelavis/src/platform)
@@ -191,7 +197,7 @@ Official domain plugins:
 
 ## Runtime Defaults
 
-Applications should usually import from `zelavis`, where core services are included by default:
+Applications should usually import from `zelavis`, where the Platform subsystems are included by default:
 
 ```ts
 import { Zelavis } from "zelavis";
@@ -277,11 +283,11 @@ That moves the dashboard and APIs together:
 /admin/api/v1/workloads
 ```
 
-Use scoped packages such as `zelavis/core`, `zelavis/db`, and `zelavis/app/identity` when building lower-level primitives, adapters, plugins, or tests that need direct package APIs.
+Use scoped packages such as `zelavis/core`, `zelavis/db`, and `zelavis/auth` when building lower-level primitives, adapters, plugins, or tests that need direct package APIs.
 
-## Core Services
+## Subsystems and bundled services
 
-Core services use the same service contract as extension services. The high-level `Zelavis` runtime currently includes dashboard delivery, auth, database, website, and workloads by default.
+The high-level `Zelavis` runtime composes its subsystems (auth, database, website, and workloads) and the bundled dashboard by default. Bundled services use the same service contract as extension services.
 
 The dashboard and admin experience are still evolving. The runtime already serves the current UI package, but the overall product surface should be treated as early and subject to change.
 
@@ -332,7 +338,7 @@ Current database architecture includes:
 - A document API for create, read, query, update, and delete operations.
 - An in-memory driver for development and tests.
 - Optional SQL capability contracts.
-- SQLite, RocksDB and LMDB storage engines.
+- SQLite by default and RocksDB for scale-out.
 - `defineDatabaseService(database)` for mounting database routes through `zelavis/core`, with documents exposed as a nested service.
 
 The core implementation is intentionally portable and does not depend on native bindings or host-specific storage APIs. Durable database drivers live behind adapter packages.
@@ -419,12 +425,20 @@ The repository currently uses protected `main`, repository-level auto-merge, pri
 
 ## Community
 
-- [CONTRIBUTING.md](CONTRIBUTING.md)
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Zelavis is open source, not open contribution (we do not accept outside pull requests; bug reports, Discussions, and plugins are welcome)
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - [SECURITY.md](SECURITY.md)
 
 Maintainers publishing packages should follow the [release workflow](CONTRIBUTING.md#release-workflow) in CONTRIBUTING.md.
 If you use `NPM_TOKEN`, set it in your local shell or CI secret store. Do not commit tokens to this repository.
+
+## License
+
+- **Zelavis Platform** (core, runtime, Fabric, Edge, `zelavis/db`, Agent, CLI, dashboard, `@zelavis/app`, Marketplace, Auth, cloud): **GNU AGPL-3.0-only** ([LICENSE](LICENSE)).
+- **SDK, service/recipe contracts, official services (`zelavis-services/*`), and examples**: **MIT** ([LICENSE-MIT](LICENSE-MIT)).
+- **Plugin exception:** Independent services, plugins, recipes, and frontends using only the public MIT-licensed SDK, HTTP APIs, and manifest contracts may use any license (see [LICENSE-MIT](LICENSE-MIT)).
+- **Derived Auth files:** Third-party derived files in `packages/zelavis/src/auth/` remain under **Apache-2.0** ([packages/zelavis/LICENSE-APACHE](packages/zelavis/LICENSE-APACHE), [packages/zelavis/NOTICE](packages/zelavis/NOTICE)).
+- **Commercial license:** Available without AGPL-3.0-only obligations — contact **licensing@zelavis.com**.
 
 ## Security
 

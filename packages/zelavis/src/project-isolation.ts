@@ -1,9 +1,9 @@
-import type { ZelavisDeploymentBackendCapabilities } from "./backends/registry.js";
+import type { ZelavisIsolationCapabilities } from "./isolation/registry.js";
 
 /**
  * Whether an unmet isolation requirement refuses the Project or is reported.
  *
- * `required` is never downgraded: a backend that cannot prove it refuses
+ * `required` is never downgraded: a driver that cannot prove it refuses
  * creation and start. `advisory` is reported on the Project record and never
  * changes where or whether it runs.
  */
@@ -12,18 +12,23 @@ export type ZelavisIsolationEnforcement = "required" | "advisory";
 /** Boundary strength, weakest first. */
 export type ZelavisIsolationBoundary = "process" | "os-container" | "microvm";
 
+/** A persisted mode must be an exact isolation slug. */
+export function isProjectIsolationMode(value: unknown): value is "process" | "hardened-os" | "microvm" | "container" {
+  return value === "process" || value === "hardened-os" || value === "microvm" || value === "container";
+}
+
 export type ZelavisIsolationDimension =
   | "filesystem"
   | "process"
   | "network";
 
-/** A resource a backend can bound per Project. */
+/** A resource a driver can bound per Project. */
 export type ZelavisResourceControl = "cpu" | "memory" | "pids" | "disk";
 
 /**
  * A per-Project ceiling, in the unit its key names. Quantities are locked with
  * the recipe and handed to the driver in the recipe lock; they are a limit the
- * backend must enforce, not a reservation or a scheduling request.
+ * driver must enforce, not a reservation or a scheduling request.
  */
 export interface ZelavisResourceLimitIntent {
   readonly limit: number;
@@ -42,8 +47,8 @@ export interface ZelavisProjectResourceIntent {
  *
  * Declared in the recipe's `package.json` under `zelavis.project.isolation` and
  * locked with the exact recipe version, so a Platform update never weakens the
- * intent of an existing Project. It states what must hold, never which backend
- * to use: backend choice remains administrator policy.
+ * intent of an existing Project. It states what must hold, never which driver
+ * to use: driver choice remains administrator policy.
  */
 export interface ZelavisProjectIsolationIntent {
   readonly boundary?: {
@@ -64,7 +69,7 @@ export interface ZelavisProjectIsolationShortfall {
   readonly enforcement: ZelavisIsolationEnforcement;
   /** Boundary name, or `available` for a dimension. */
   readonly expected: string;
-  /** What the assigned backend advertises; `unknown` when nothing describes it. */
+  /** What the assigned driver advertises; `unknown` when nothing describes it. */
   readonly actual: string;
 }
 
@@ -87,12 +92,12 @@ const DIMENSION_CAPABILITY = {
   network: "networkIsolation",
 } as const satisfies Record<
   ZelavisIsolationDimension,
-  keyof ZelavisDeploymentBackendCapabilities
+  keyof ZelavisIsolationCapabilities
 >;
 
 const DIMENSIONS = Object.keys(DIMENSION_CAPABILITY) as ZelavisIsolationDimension[];
 
-/** Resource key → backend control and the inclusive integer bounds accepted. */
+/** Resource key → driver control and the inclusive integer bounds accepted. */
 const RESOURCE_LIMITS = {
   cpuMillicores: { control: "cpu", minimum: 10, maximum: 1_024_000 },
   memoryMiB: { control: "memory", minimum: 16, maximum: 16_777_216 },
@@ -209,17 +214,17 @@ export function normalizeProjectIsolationIntent(
 }
 
 /**
- * Compares declared intent with what a backend advertises.
+ * Compares declared intent with what a driver advertises.
  *
  * Only an `available` feature state satisfies a dimension; `planned` is a
  * statement of direction, not enforcement. With no capabilities to compare —
- * a host with no backend registry — every requirement is unmet: absence of a
+ * a host with no driver registry — every requirement is unmet: absence of a
  * description proves nothing.
  */
 export function assessProjectIsolation(
   intent: ZelavisProjectIsolationIntent,
   runtimeKind: string,
-  capabilities: ZelavisDeploymentBackendCapabilities | undefined,
+  capabilities: ZelavisIsolationCapabilities | undefined,
 ): ZelavisProjectIsolationAssessment {
   const shortfalls: ZelavisProjectIsolationShortfall[] = [];
   if (intent.boundary) {
@@ -267,4 +272,16 @@ export function assessProjectIsolation(
     satisfied: shortfalls.every((shortfall) => shortfall.enforcement !== "required"),
     shortfalls: Object.freeze(shortfalls.map((shortfall) => Object.freeze(shortfall))),
   });
+}
+
+/** The planner and both signed operations must reserve the same integer shares.
+ * Only explicit resource declarations can exceed the normal single-Project budget. */
+export function httpReplicaResources(resources: ZelavisProjectResourceIntent | undefined, slots: number) {
+  const share = (total: number | undefined, perSlotCap: number) =>
+    Math.min(perSlotCap, Math.floor((total ?? perSlotCap) / slots));
+  return {
+    cpuMillicores: share(resources?.cpuMillicores?.limit, 1000),
+    memoryMiB: share(resources?.memoryMiB?.limit, 768),
+    pids: share(resources?.pids?.limit, 96),
+  };
 }

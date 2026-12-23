@@ -1,5 +1,6 @@
 import { Cause, Effect } from "effect";
 import { createS3CompatibleFileStorage } from "../storage/s3.js";
+import { createZelavisMediaProcessor } from "./media-processing.js";
 import { checkUserPath, RESERVED_PREFIX, storageControls } from "./storage-uploads.js";
 import { present, integration, integrationValue, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 /**
@@ -210,6 +211,15 @@ export function resolveStorageEndpointGroup(
   }
 
   const controls = storageControls(storage);
+  const mediaProcessor = createZelavisMediaProcessor({
+    storage,
+    ...(options.media?.malwareScanner ? { scanner: options.media.malwareScanner } : {}),
+    ...(options.media?.cdn ? { cdn: options.media.cdn } : {}),
+    ...(options.media?.transformDriver ? { driver: options.media.transformDriver } : {}),
+    ...(options.media?.maxSourceBytes !== undefined ? { maxSourceBytes: options.media.maxSourceBytes } : {}),
+    ...(options.media?.maxDerivativeBytes !== undefined ? { maxDerivativeBytes: options.media.maxDerivativeBytes } : {}),
+    ...(options.media?.defaultCompress !== undefined ? { defaultCompress: options.media.defaultCompress } : {}),
+  });
   const run = <A>(effect: Effect.Effect<A, unknown>) => effect.pipe(
     Effect.map((body) => ({ status: 200, body })),
     Effect.catchCause((cause) => Effect.succeed(zelavisErrorResponse(unwrapFailure(Cause.squash(cause)), 400))),
@@ -230,6 +240,18 @@ export function resolveStorageEndpointGroup(
           method: "GET",
           path: "/files",
           access: { permissions: ["storage.read"] },
+          spec: {
+            operationId: "listStorageFiles",
+            summary: "List stored files under an optional path prefix",
+            description: "Returns stored file entries and canonical file references, excluding reserved internal `.zelavis/` objects.",
+            tags: ["storage"],
+            queryParams: {
+              prefix: { type: "string", description: "Optional key prefix filter" },
+            },
+            responses: {
+              200: { description: "{ files, references }" },
+            },
+          },
           handler: ({ query }) => present(Effect.gen(function* () {
                           const prefix = query.get("prefix") ?? undefined;
               const files = (storage.list ? yield* integration(() => storage.list!(prefix)) : []).filter((file) => !file.path.startsWith(RESERVED_PREFIX));
@@ -322,6 +344,22 @@ export function resolveStorageEndpointGroup(
           id: "storage.files.read",
           method: "GET",
           path: "/files/*path",
+          spec: {
+            operationId: "readStorageFile",
+            summary: "Read a stored file or its metadata",
+            description: "Returns raw file bytes by default, or `{ file, reference }` JSON when `format=metadata` is supplied.",
+            tags: ["storage"],
+            pathParams: {
+              path: { type: "string", required: true, description: "Relative object path within storage" },
+            },
+            queryParams: {
+              format: { type: "string", enum: ["metadata"], description: "Pass `metadata` to inspect file metadata instead of raw bytes" },
+            },
+            responses: {
+              200: { description: "File bytes or metadata record" },
+              404: { description: "File not found" },
+            },
+          },
           handler: ({ params, query }) => present(Effect.gen(function* () {
                           const path = params.path ?? "";
               if (!path) {
@@ -387,17 +425,46 @@ export function resolveStorageEndpointGroup(
           method: "PUT",
           path: "/files/*path",
           access: { permissions: ["storage.write"] },
+          spec: {
+            operationId: "writeStorageFile",
+            summary: "Write or overwrite a file in storage",
+            description: "Stores the request body under `path` within the configured storage quota and records its SHA-256 checksum.",
+            tags: ["storage"],
+            pathParams: {
+              path: { type: "string", required: true, description: "Destination object path within storage" },
+            },
+            responses: {
+              200: { description: "{ file, reference }" },
+              400: { description: "Invalid path or quota exceeded" },
+            },
+          },
           handler: ({ params, request, requestHeaders }) => present(Effect.gen(function* () {
                           const path = params.path ?? "";
               checkUserPath(path);
               const body = yield* integration(() => readRequestBytes(request));
+              const contentType =
+                requestHeaders?.get("content-type") ?? undefined;
+              if (options.media?.malwareScanner) {
+                const scan = yield* integration(() =>
+                  mediaProcessor.scanBytes({ path, contentType, bytes: body }),
+                );
+                if (scan.verdict !== "clean") {
+                  return {
+                    status: 422,
+                    body: {
+                      error: scan.verdict === "infected"
+                        ? `Upload rejected by malware scanner "${scan.scanner}"${scan.signature ? ` (${scan.signature})` : ""}.`
+                        : `Malware scanner "${scan.scanner}" could not verify upload.`,
+                      code: scan.verdict === "infected" ? "malware_detected" : "scan_error",
+                    },
+                  };
+                }
+              }
               const checksum = yield* integration(() => computeSha256Hex(body));
               const metadata = createStorageMetadata(
                 readStorageMetadataHeaders(requestHeaders),
                 checksum,
               );
-              const contentType =
-                requestHeaders?.get("content-type") ?? undefined;
               const cacheControl =
                 requestHeaders?.get("cache-control") ?? undefined;
               const contentDisposition =
@@ -443,6 +510,18 @@ export function resolveStorageEndpointGroup(
           method: "DELETE",
           path: "/files/*path",
           access: { permissions: ["storage.write"] },
+          spec: {
+            operationId: "deleteStorageFile",
+            summary: "Delete a file from storage",
+            tags: ["storage"],
+            pathParams: {
+              path: { type: "string", required: true, description: "Object path to remove from storage" },
+            },
+            responses: {
+              200: { description: "{ deleted: true, path }" },
+              404: { description: "File not found" },
+            },
+          },
           handler: ({ params }) => present(Effect.gen(function* () {
                           const path = params.path ?? "";
               if (!path) {
@@ -454,6 +533,7 @@ export function resolveStorageEndpointGroup(
               if (!deleted) {
                 throw new ZelavisValidationError("Storage file not found.");
               }
+              yield* integration(() => mediaProcessor.cleanupDerivatives(path)).pipe(Effect.ignore);
 
               return {
                 status: 200,

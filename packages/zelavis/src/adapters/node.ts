@@ -1,18 +1,27 @@
-import { appShardConfiguration, appShardEnvironment } from "./_app-shard-environment.js";
-import { projectLeaseConfiguration, projectLeaseEnvironment, projectLeaseEnvironmentAt, type ProjectLeaseRole } from "./_project-lease-environment.js";
-import type { NodeDatabaseLease } from "../db/node-host.js";
-import { acquireLocalDataOwnership, acquireLocalEdgeOwnership, type LocalOwnershipLease } from "./_local-ownership.js";
-import { backupsHost, directoryComponent, sqliteFileComponent, type BackupComponent, type DatabaseBackupsHost } from "../db/node-backups.js";
+import { fileURLToPath } from "node:url";
+import { createCacheIssuer } from "./agent/_query-cache.js";
+import { appShardConfiguration, appShardEnvironment } from "./projects/_app-shard-environment.js";
+import { projectLeaseConfiguration, projectLeaseEnvironment, projectLeaseEnvironmentAt, type ProjectLeaseRole } from "./projects/_project-lease-environment.js";
+import { openNodeDatabase, type NodeDatabaseLease, type OpenNodeDatabase } from "../db/node-host.js";
+import { acquireLocalDataOwnership, acquireLocalEdgeOwnership, type LocalOwnershipLease } from "./runtime/_local-ownership.js";
+import { databaseComponent, directoryComponent, sqliteFileComponent, type BackupComponent, type DatabaseBackupsHost } from "../db/node-backups.js";
 import { InvalidBackup } from "../db/errors.js";
 import { systemStoreComponent } from "../platform/platform-backups.js";
 import { join, resolve } from "node:path";
-import { loadPlatformMasterSecret } from "../platform/master-secret.js";
+import { attachMasterSecretProvider, loadPlatformMasterSecret, type MasterSecretProvider } from "../platform/master-secret.js";
+import { installedLegacyMasterSecretReader, selectNodeMasterSecretProvider } from "./storage/_node-master-secret.js";
 import { createZelavisEdgePreviews } from "../edge/previews.js";
-import { createNodeDnsTxtResolver } from "../domain-verifier.js";
+import { createAuthoritativeDnsTxtResolver } from "./network/_node-authoritative-dns.js";
+export { namecheapRegistrar, createNamecheapRegistrar } from "./providers/_registrar-namecheap.js";
+import { namecheapRegistrar } from "./providers/_registrar-namecheap.js";
+import { cloudflareDnsProvider } from "./providers/_dns-cloudflare.js";
+/** The built-in Cloudflare DNS driver; `createCloudflareDnsProvider({ apiBase })` points it elsewhere (tests, a proxy). */
+export { cloudflareDnsProvider, createCloudflareDnsProvider } from "./providers/_dns-cloudflare.js";
+import { smtpTransport } from "./network/_node-smtp.js";
 import { preflightHostname } from "../edge/onboarding.js";
 import { isProjectDomainLoopbackTarget, PROJECT_DOMAIN_PROBE_PATH, type ProjectDomainTlsMode } from "../edge/project-domains.js";
-import { fetchNodeSite } from "./_node-site-fetch.js";
-import { createNodeEdgePreviewHost } from "./_node-edge-previews.js";
+import { fetchNodeSite } from "./network/_node-site-fetch.js";
+import { createNodeEdgePreviewHost } from "./network/_node-edge-previews.js";
 import {
   defineAdapter,
   type ZelavisOptions,
@@ -20,57 +29,85 @@ import {
   type ZelavisServiceRegistryEntry,
   type ZelavisServiceSetupContext,
 } from "../index.js";
-import { createAgentProcessClient } from "./_agent-ipc.js";
-import { writeFile } from "node:fs/promises";
+import { createAgentProcessClient } from "./agent/_agent-ipc.js";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { Cause, Effect, Exit, Option, Scope } from "effect";
 import { integration, IntegrationFailure, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
+import { isRecord, isString, objectFields, parseJson } from "../core/json-validation.js";
 import type { AppShardPlacementNode } from "../platform/app-data-placement.js";
+import { APP_SHARD_ROCKSDB_LABEL } from "../core/agent/app-shard-grant.js";
 import { createNodeEnrollmentAuthority } from "../platform/node-enrollment.js";
 import { publishAgentTrust, publishEnrollmentEndpoint } from "../platform/node-routes.js";
-import { availableRequirements } from "./_recipe-requirements.js";
-import { runtimePlatform } from "./_recipe-runtimes.js";
+import { availableRequirements } from "./recipes/_recipe-requirements.js";
+import { runtimePlatform } from "./recipes/_recipe-runtimes.js";
 import { provisionableRequirements } from "../project-host-packages.js";
-import { composeCloudCapacity, readCloudPolicy } from "../platform/cloud-engine.js";
+import { composeCloudCapacity } from "../platform/cloud-engine.js";
 import type { CloudCapacityController } from "../platform/cloud-capacity.js";
-import { loadRemoteNodeSources } from "./_remote-node-sources.js";
-import { createHttpsProjectDispatcher } from "./_project-dispatch-https.js";
+import { loadRemoteNodeSources } from "../platform/remote-node-sources.js";
+import { createReplicaTransport, createHttpsProjectDispatcher, probeProjectAgent } from "./agent/_project-dispatch-https.js";
 import type { ZelavisProjectDispatcher } from "../project.js";
 import type { FabricNode } from "../core/fabric/index.js";
-import { createLocalAgentProcessRunner } from "./_agent-process-runner.js";
-import { createAgentRemoteEnvironment, REMOTE_ENVIRONMENT_WORKLOAD_PREFIX } from "./_agent-remote-environment.js";
+import { createLocalAgentProcessRunner } from "./agent/_agent-process-runner.js";
+import { createAgentRemoteEnvironment, REMOTE_ENVIRONMENT_WORKLOAD_PREFIX } from "./agent/_agent-remote-environment.js";
 import type { ZelavisAgentProcessRunner } from "../core/agent/process-command.js";
-export { createAgentRemoteEnvironment } from "./_agent-remote-environment.js";
+export { createAgentRemoteEnvironment } from "./agent/_agent-remote-environment.js";
 export {
   createHttpsProjectDispatcher,
   createProjectDispatchHttpsServer,
   type ProjectDispatchHttpsServer,
-} from "./_project-dispatch-https.js";
-export { createRemoteProjectAgent } from "./_remote-project-agent.js";
-import { createLocalSqliteSystemStore } from "./_sqlite-system-store.js";
+} from "./agent/_project-dispatch-https.js";
+export { createReplicatedHttpPoolWitness, createHttpPoolWitness, createHttpPoolPeer } from "./network/_http-pool-witness.js";
+export { createHttpProjectRuntime } from "./projects/_http-project-runtime.js";
+export { createReplicaTransport } from "./agent/_project-dispatch-https.js";
+export { createRemoteProjectAgent } from "./agent/_remote-project-agent.js";
+import { createLocalSqliteSystemStore } from "./storage/_sqlite-system-store.js";
 import {
   createLocalProjectRuntime,
   type LocalProjectRuntimeOptions,
-} from "./_local-project-runtime.js";
+} from "./projects/_local-project-runtime.js";
 import {
   createLocalFileStorage,
   createMemoryKeyValueStore,
-} from "./_shared.js";
+} from "./storage/local-storage.js";
 import {
   normalizeDataDirectory,
   createLocalFrontendDirectoryResolver,
   createLocalServiceSources,
   createLocalRuntimeServiceImporter,
-  createLocalRuntimeServicePackageInstaller,
-  type LocalRuntimeServiceOptions,
-} from "./_local-runtime.js";
-import { createBuiltinDeploymentBackends } from "../backends/index.js";
-import { createNodeBackendHostProbes } from "./_node-backend-host.js";
-import { installAsyncPluginContextStorage } from "./_async-plugin-context.js";
+  resolveBundledServiceDirectory,
+} from "./services/local-services.js";
+import type { LocalRuntimeServiceOptions } from "./services/local-service-options.js";
+import { createLocalRuntimeServicePackageInstaller } from "./services/package-installer.js";
+import { ZELAVIS_VERSION } from "../version.js";
+import { createHttpProjectRuntime, DOCKER_PROJECT_OPERATION, HTTP_PROJECT_OPERATION } from "./projects/_http-project-runtime.js";
+import { createIsolationHost } from "../isolation/index.js";
+import { createFirecrackerProjectRuntime, FIRECRACKER_PROJECT_OPERATION } from "./firecracker/_firecracker-project-runtime.js";
+import { createHardenedProjectRuntime, HARDENED_PROJECT_OPERATION } from "./projects/_hardened-project-runtime.js";
+import { createNodeIsolationHostProbes } from "./runtime/_node-isolation-host.js";
+export { createNodeIsolationHostProbes } from "./runtime/_node-isolation-host.js";
+export {
+  ZelavisConfinementError,
+  assertNoSymlinkOrHardlinkEscape,
+  verifyLinuxHardenedExecution,
+  type LinuxHardenedExecutionVerification,
+} from "./runtime/_linux-hardened-exec.js";
+import { installAsyncPluginContextStorage } from "./services/_async-plugin-context.js";
+import { installNodePluginWorkerIsolate } from "./services/_plugin-worker-isolate.js";
+export {
+  createNodePluginWorkerIsolate,
+  installNodePluginWorkerIsolate,
+  type NodePluginWorkerIsolate,
+  type NodePluginWorkerIsolateOptions,
+  type NodePluginWorkerIsolateStats,
+  type PluginIsolateInvokeRequest,
+} from "./services/_plugin-worker-isolate.js";
 import { createNodeUpdateControl } from "./_node-updates.js";
-import { createNodeDiagnosticsControl } from "./_node-diagnostics.js";
-import { createNodeTerminalControl } from "./_node-terminal.js";
+import { createNodeDiagnosticsControl } from "./runtime/_node-diagnostics.js";
+import { createNodeTelemetryControl } from "./runtime/_node-telemetry.js";
+export { createNodeTelemetryCollector, createNodeTelemetryControl } from "./runtime/_node-telemetry.js";
+import { createNodeTerminalControl } from "./runtime/_node-terminal.js";
 import type { ZelavisTerminalControl } from "../terminal.js";
-import { readOrCreatePlatformAuthorityKey } from "./_platform-authority-key.js";
+import { readOrCreatePlatformAuthorityKey } from "./agent/_platform-authority-key.js";
 import {
   createHostOperationBroker,
   type ZelavisHostOperationBroker,
@@ -90,17 +127,18 @@ import {
 export {
   resolveLocalPackageManifest,
   createLocalRuntimeServiceManifestResolver,
-} from "./_local-runtime.js";
+} from "./services/local-services.js";
 export {
   createNodeFileArtifactStore,
   type NodeFileArtifactStoreOptions,
-} from "./_node-artifact-store.js";
+} from "./storage/_node-artifact-store.js";
 export {
   createNodeInstallationUninstaller,
   type NodeInstallationUninstallerOptions,
-} from "./_node-installation-uninstaller.js";
+} from "./installation/_node-installation-uninstaller.js";
 
 export interface NodeAdapterDatabaseOptions {
+  cache?: false | import("../db/node-host.js").NodeQueryCacheOptions;
   /** Directory holding one SQLite file per shard. */
   directory?: string;
   /**
@@ -172,6 +210,8 @@ export interface NodeAdapterProjectOptions {
    * has no handles to them, so it reclaims them and starts fresh.
    */
   agentEndpoint?: string;
+  /** Aggregate HTTP pool ceilings. Defaults to 1 CPU, 768 MiB and 96 tasks. */
+  httpPoolBudget?: { cpuMillicores: number; memoryMiB: number; pids: number };
   /** Remote Node Agents reached over pinned TLS with signed Project grants. */
   remoteDispatch?: {
     readonly localNodeId: string;
@@ -213,15 +253,17 @@ export interface NodeAdapterOptions {
   /** Fixed local HTTP listener used by the operator's external TLS terminator. */
   externalProjectDomainTarget?: string;
   /** Installer-selected host authority, never inferred from an HTTP request. */
-  installation?: { prefix: string; instance: string; edge: boolean };
+  installation?: { prefix: string; instance: string; edge: boolean; configDirectory?: string };
+  /** Override the OS-native master-secret custody provider (defaults to zero-config OS custody). */
+  masterSecretProvider?: MasterSecretProvider;
   /** Where machines enroll and the pin to use; published for operators when the host serves one. */
   enrollmentEndpoint?: { url: string; fingerprint: string };
   /**
-   * Cloud capacity: the bundled engine and the operator's policy file (location, image, approved
-   * sizes, ceiling). Needs an enrollment endpoint, because a machine the Platform creates must be
-   * able to join it. Without both, connecting a provider answers 503.
+   * Set false to disable cloud capacity. Otherwise it is composed on Platforms with an enrollment
+   * endpoint and System Store. Operators save the machine policy through /runtime/cloud/policy;
+   * the provider bundle loads only on first Hetzner use.
    */
-  cloud?: { bundlePath: string; policyFile: string };
+  cloud?: false;
   /**
    * More of what a Project's backups capture, beside its database, runtime store and media: a managed app's
    * integration runtime adds the app's own data (`app`, see `stageRecipeBackup`).
@@ -234,6 +276,7 @@ export const createNodeServiceImporter = createLocalRuntimeServiceImporter;
 
 export function nodeAdapter(options: NodeAdapterOptions = {}) {
   installAsyncPluginContextStorage();
+  installNodePluginWorkerIsolate();
   let ownership: Promise<LocalOwnershipLease> | undefined;
   let edgeOwnership: Promise<LocalOwnershipLease> | undefined;
   let ownerOptions: ZelavisOptions | undefined;
@@ -290,6 +333,9 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             workloads: false,
           };
 
+      // Every runtime, the Platform and each App, sends its own mail over SMTP.
+      nextSubsystems.email = { send: smtpTransport() };
+
       const systemStoreOptions =
         options.systemStore === false ? undefined : options.systemStore;
       const systemStoreFilename = systemStoreOptions?.filename
@@ -303,23 +349,65 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
         options.systemStore === false
           ? undefined
           : createLocalSqliteSystemStore({ filename: systemStoreFilename });
-      if (systemStore) stores.add(systemStore);
+      if (systemStore) {
+        stores.add(systemStore);
+        attachMasterSecretProvider(
+          systemStore,
+          options.masterSecretProvider ?? (yield* selectNodeMasterSecretProvider(systemStore, {
+            dataDirectory,
+            ...(options.installation?.configDirectory ? { configDirectory: options.installation.configDirectory } : {}),
+          })),
+          yield* installedLegacyMasterSecretReader(options.installation?.prefix),
+        );
+      }
 
-      // The Platform's own backups: its System Store, on the schedules its owner makes. Their loops live in a
-      // scope that closes with the runtime.
+      // One Platform backups host captures the System Store, private Auth data and services database.
+      // The identity database (Platform users' Auth data) is separate from the System Store and from every Project's
+      // database, opened for no route and no service; it brings the one backups host the schedules run on.
+      // Their loops live in a scope that closes with the runtime.
       let platformBackups: DatabaseBackupsHost | undefined;
       if (!isProjectRuntime && systemStore) {
         const backupScope = yield* integration(() => Effect.runPromise(Scope.make()));
-        stores.add({ close: () => Effect.runPromise(Scope.close(backupScope, Exit.void)) });
+        let identity: OpenNodeDatabase | undefined;
+        let services: OpenNodeDatabase | undefined;
+        stores.add({ close: () => present(Scope.close(backupScope, Exit.void).pipe(
+          Effect.ensuring(integration(() => identity?.close()).pipe(
+            Effect.ensuring(integration(() => services?.close()).pipe(Effect.orDie)),
+            Effect.orDie,
+          )),
+        )) });
+        const servicesDirectory = join(dataDirectory, "services-database");
+        const shardDirectory = yield* integration(() => stat(join(servicesDirectory, "shards"))).pipe(
+          Effect.catchIf((failure) => (unwrapFailure(failure) as NodeJS.ErrnoException).code === "ENOENT", () => Effect.succeed(undefined)),
+        );
+        if (shardDirectory === undefined) {
+          const entries = yield* integration(() => readdir(servicesDirectory)).pipe(
+            Effect.catchIf((failure) => (unwrapFailure(failure) as NodeJS.ErrnoException).code === "ENOENT", () => Effect.succeed([] as string[])),
+          );
+          if (entries.some((name) => name.startsWith("shards.replaced-"))) {
+            return yield* new IntegrationFailure(new Error("An interrupted services-database restore needs finishing: run zelavis services-database restore again."));
+          }
+        }
+        services = yield* integration(() => openNodeDatabase({
+          directory: join(dataDirectory, "services-database", "shards"),
+          nodeId: "local",
+          shards: ["services-0"],
+          backups: false,
+        }));
         const writeLines = (path: string, lines: ReadonlyArray<string>) => Effect.tryPromise({
           try: () => writeFile(path, lines.length === 0 ? "" : `${lines.join("\n")}\n`, { mode: 0o600 }),
           catch: (cause) => new InvalidBackup({ reason: `system-store.write: ${String(cause)}` }),
         });
-        platformBackups = yield* integration(() => Effect.runPromise(backupsHost({
-          directory: join(dataDirectory, "backups"),
-          components: [systemStoreComponent(systemStore, writeLines)],
-          scope: backupScope,
-        })));
+        identity = yield* integration(() => openNodeDatabase({
+          directory: join(dataDirectory, "identity-database", "shards"),
+          nodeId: "local",
+          shards: ["identity-0"],
+          backups: { directory: join(dataDirectory, "backups"), componentName: "identity", scope: backupScope },
+          backupComponents: [systemStoreComponent(systemStore, writeLines), databaseComponent(services.database, services.engine)],
+        }));
+        platformBackups = identity.backups;
+        nextSubsystems.identityDatabase = identity.api;
+        nextSubsystems.servicesDatabase = services.api;
       }
 
       if (databaseOptions !== false) {
@@ -331,6 +419,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             ? resolve(databaseOptions.directory)
             : join(dataDirectory, "data", "primary", "shards"),
           nodeId: "local",
+          ...(databaseOptions.cache === undefined ? {} : { cache: databaseOptions.cache }),
           ...(databaseOptions.shards ? { shards: databaseOptions.shards } : {}),
           ...(databaseOptions.virtualRanges === undefined
             ? {}
@@ -385,6 +474,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
       let agentClient: Awaited<ReturnType<typeof createAgentProcessClient>> | undefined;
       let agentRunner: ZelavisAgentProcessRunner | undefined;
       let platformAuthority: Awaited<ReturnType<typeof readOrCreatePlatformAuthorityKey>> | undefined;
+      let remoteReplicas: ReturnType<typeof createReplicaTransport> | undefined;
       let projectDispatcher: ZelavisProjectDispatcher | undefined;
       let appShardNodes: (() => Promise<readonly AppShardPlacementNode[]>) | undefined;
       let hostAgentClient: Awaited<ReturnType<typeof createAgentProcessClient>> | undefined;
@@ -498,23 +588,43 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             localNodeId: remote.localNodeId,
             staticNodes: remote.nodes,
             ...(systemStore ? { registry: createNodeEnrollmentAuthority({ store: systemStore }) } : {}),
+            loadDestination: (node) =>
+              integration(() => readFile(resolve(node.caFile), "utf8")).pipe(
+                Effect.map((caPem) => ({ url: node.url, agentId: node.agentId, caPem })),
+              ),
+            probe: (destination, nodeId) => integration(() => probeProjectAgent(destination, nodeId)),
+            workerRuntime: { runtimeEngine: "node", runtimeDriver: "local-project" },
           });
-          projectDispatcher = createHttpsProjectDispatcher({
+          const dispatchOptions = {
             localNodeId: remote.localNodeId,
             projectsDirectory: runtimeOptions.directory,
             destinations: sources.destinations,
+            cacheDestinations: sources.cacheDestinations,
             ...(sources.resolveDestination ? { resolveDestination: sources.resolveDestination } : {}),
             keyId: platformAuthority.signer.keyId,
             privateKey: platformAuthority.signer.privateKey,
-          });
+          };
+          projectDispatcher = createHttpsProjectDispatcher(dispatchOptions);
+          if (databaseOptions !== false && nextSubsystems.database) {
+            const cluster = createCacheIssuer(dispatchOptions);
+            nextSubsystems.database = {
+              ...nextSubsystems.database,
+              discoverCache: cluster.issue(JSON.stringify(["platform", remote.localNodeId])),
+            };
+          }
+          remoteReplicas = createReplicaTransport(dispatchOptions);
           // Only remote Nodes can host a shard: the local Node has no Agent listener for shard storage.
           appShardNodes = () => present(sources.inventoryNodes().pipe(Effect.map((nodes) => nodes.flatMap((node): AppShardPlacementNode[] =>
             node.status === "ready" && node.capacity?.cpuCores && node.capacity.memoryBytes && node.capacity.diskBytes
-              ? [{ id: node.id, ready: true, cpuCores: node.capacity.cpuCores, memoryBytes: node.capacity.memoryBytes, diskBytes: node.capacity.diskBytes }]
+              ? [{ id: node.id, ready: true, cpuCores: node.capacity.cpuCores, memoryBytes: node.capacity.memoryBytes, diskBytes: node.capacity.diskBytes,
+                ...(node.labels?.[APP_SHARD_ROCKSDB_LABEL] === "ready" ? { rocksdb: true } : {}) }]
               : []))));
           const localNode = {
             id: remote.localNodeId, status: "ready" as const,
-            roles: ["gateway", "control", "worker"] as const,
+            roles: (projectLeases !== undefined
+              && projectLeases.node !== remote.localNodeId
+              && projectLeases.standby !== remote.localNodeId
+              ? ["gateway", "control"] : ["gateway", "control", "worker"]) as readonly ("gateway" | "control" | "worker")[],
             runtimeEngine: "node", runtimeDriver: "local-project",
           };
           nextSubsystems.fabric = {
@@ -554,8 +664,61 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
           agent: operationAgent,
           signer: platformAuthority.signer,
           store: systemStore,
+          allowsOperation: (id) => id !== FIRECRACKER_PROJECT_OPERATION && id !== HARDENED_PROJECT_OPERATION && id !== DOCKER_PROJECT_OPERATION && id !== HTTP_PROJECT_OPERATION,
         });
       }
+
+      // These privileged operations are only reachable from Project lifecycle
+      // code. The installed manifest is deliberately absent from the public
+      // host-operation catalogue and accepts no caller-supplied paths.
+      const isolationAgent = hostAgentClient && platformAuthority && systemStore &&
+        options.installation?.instance === "default"
+        ? hostAgentClient : undefined;
+      const isolationInvoker = (operation: string, timeoutMs: number) => {
+        if (!isolationAgent) return undefined;
+        const broker = createHostOperationBroker({
+          agent: isolationAgent, signer: platformAuthority!.signer, store: systemStore!, rateLimit: false,
+          allowsOperation: id => id === operation,
+        });
+        return createAgentHostOperationInvoker({
+          broker: { submit: (input, principal) => broker.submit({ ...input, deadlineMs: timeoutMs }, principal) },
+          agent: isolationAgent,
+          principal: { id: `system:platform:${operation}`, type: "system", permissions: ["server.isolation.manage"] },
+          timeoutMs,
+        });
+      };
+      const firecrackerInvoker = isolationInvoker(FIRECRACKER_PROJECT_OPERATION, 120_000);
+      const bundledApp = firecrackerInvoker && resolveBundledServiceDirectory("@zelavis/app");
+      const bundledAppVersion = bundledApp
+        ? yield* integration(() => readFile(join(bundledApp, "package.json"), "utf8")).pipe(Effect.map((body) =>
+          parseJson(body, objectFields<{ version: string }>({ version: isString })).version))
+        : undefined;
+      const firecracker = projectsEnabled && !isProjectRuntime ? createFirecrackerProjectRuntime({ execute: firecrackerInvoker?.execute, bundledAppVersion,
+        projectsDirectory: projectOptions?.directory ? resolve(projectOptions.directory) : join(dataDirectory, "projects"),
+      }) : undefined;
+      const firecrackerQualification = firecracker && (projectOptions?.remoteDispatch || projectLeases || appShards
+        ? { ...firecracker.qualification, probe: () => Promise.resolve({ ready: false, error: "New Firecracker Projects require a single-node installation with local App data." }) }
+        : firecracker.qualification);
+      const hardenedInvoker = isolationInvoker(HARDENED_PROJECT_OPERATION, 60_000);
+      const dockerInvoker = isolationInvoker(DOCKER_PROJECT_OPERATION, 60_000);
+      const httpInvoker = isolationInvoker(HTTP_PROJECT_OPERATION, 60_000);
+      const http = projectsEnabled && !isProjectRuntime && dockerInvoker && httpInvoker && !projectLeases && !appShards
+        ? createHttpProjectRuntime({
+            httpPoolBudget: projectOptions?.httpPoolBudget,
+            remote: remoteReplicas, localNodeId: projectOptions?.remoteDispatch?.localNodeId, store: systemStore!,
+            execute: (operation, args) => (operation === HTTP_PROJECT_OPERATION ? httpInvoker : dockerInvoker).execute(operation, args),
+          }) : undefined;
+      const hardened = projectsEnabled && !isProjectRuntime && hardenedInvoker ? createHardenedProjectRuntime({
+        execute: hardenedInvoker.execute,
+        supportsLocalProjects: !projectOptions?.remoteDispatch && !projectLeases && !appShards,
+        retainedProxyPort: id => present(Effect.gen(function* () {
+          const project = (yield* integration(() => systemStore!.get("projects", id)))?.value;
+          if (!isRecord(project) || project.isolationMode !== "hardened-os" || !isRecord(project.runtime) ||
+              project.runtime.status !== "running" || !isString(project.runtime.url)) return undefined;
+          const port = Number(/^http:\/\/127\.0\.0\.1:([0-9]{4,5})$/u.exec(project.runtime.url)?.[1]);
+          return port >= 1024 && port <= 65535 ? port : undefined;
+        })),
+      }) : undefined;
 
       let edgeManager: ZelavisEdgeManager | undefined;
       let edgeRoutes: ZelavisEdgeRouteStore | undefined;
@@ -634,21 +797,20 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
       if (edgePreviews) stores.add(edgePreviews);
 
       let cloudCapacity: CloudCapacityController | undefined;
-      if (options.cloud && options.enrollmentEndpoint && systemStore && !isProjectRuntime) {
-        const cloud = options.cloud;
+      if (options.cloud !== false && options.enrollmentEndpoint && systemStore && !isProjectRuntime) {
         const endpoint = options.enrollmentEndpoint;
         const store = systemStore;
         const masterSecret = yield* integration(() => loadPlatformMasterSecret(store));
-        const policy = yield* readCloudPolicy(cloud.policyFile).pipe(Effect.mapError((error) => new IntegrationFailure(error)));
         // One stable id per installation: it labels every machine this Platform creates.
         const platformId = yield* integration(() => store.setIfAbsent("fabric.cloud-platform.v1", "id", crypto.randomUUID()))
           .pipe(Effect.map((result) => String(result.record.value)));
         cloudCapacity = yield* composeCloudCapacity({
-          store, masterSecret, platformId, bundlePath: cloud.bundlePath, policy, endpoint,
+          store, masterSecret, platformId, bundlePath: fileURLToPath(new URL("./capacity/bundle.js", import.meta.url)), endpoint,
           workDir: join(dataDirectory, "system", "cloud"),
         }).pipe(Effect.mapError((error) => new IntegrationFailure(error)));
       }
 
+      const authoritativeDns = createAuthoritativeDnsTxtResolver();
       return {
         subsystems: nextSubsystems,
         role: isProjectRuntime ? "project" : "platform",
@@ -670,21 +832,43 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
           systemStore,
           publicSiteFetch: fetchNodeSite,
           projectRuntime: projectsEnabled ? projectRuntime : undefined,
-          deploymentBackends: isProjectRuntime
+          ...(firecracker?.migration ? { firecrackerMigration: {
+            ...firecracker.migration,
+            candidate: (project) => projectOptions?.remoteDispatch || projectLeases || appShards
+              ? present(new IntegrationFailure(new Error("Firecracker migration requires local placement and local App data.")))
+              : firecracker.migration!.candidate(project),
+            cleanupSource: (project) => projectRuntime!.destroy(project.id),
+          } } : {}),
+          isolationHost: isProjectRuntime
             ? undefined
-            : createBuiltinDeploymentBackends({
-                host: createNodeBackendHostProbes(),
-                nativeProjectRuntime: projectsEnabled ? projectRuntime : undefined,
+            : createIsolationHost({
+                host: createNodeIsolationHostProbes(),
+                engineVersion: ZELAVIS_VERSION,
+                dockerRuntime: http?.driver,
+                httpRuntime: http?.driver,
+                sampleReplicaLoad: http?.sample,
+                remoteHttpReplicas: !!remoteReplicas && !!http,
+                dockerProbe: http?.probe,
+                storage: http?.storage,
+                projectRuntime: projectsEnabled ? projectRuntime : undefined,
+                hardenedProjectRuntime: hardened?.driver,
+                hardenedQualification: hardened ? {
+                  probe: hardened.probe,
+                  supports: (recipe) => recipe.name === "@zelavis/app" && recipe.version === bundledAppVersion && !recipe.managed && !recipe.install,
+                } : undefined,
+                microVmProjectRuntime: firecracker?.driver,
+                microVmQualification: firecrackerQualification,
               }),
           ...(hostOperations ? { hostOperations } : {}),
           ...(cloudCapacity ? { cloudCapacity } : {}),
           // What recipes can be installed here: the tools already present, plus what an approved package
           // set (with the operation Agent) or Homebrew could add. Checked when a Project is created or started.
           ...(!isProjectRuntime ? { projectInstallHost: () => present(availableRequirements(provisionableRequirements(hostOperations !== undefined)).pipe(
-            Effect.map((requirements) => ({ drivers: ["js" as const], requirements, ...(runtimePlatform() ? { platform: runtimePlatform()! } : {}) })))) } : {}),
+            Effect.map((requirements) => ({ drivers: http ? ["js" as const, "oci" as const] : ["js" as const], requirements, ...(runtimePlatform() ? { platform: runtimePlatform()! } : {}) })))) } : {}),
           ...(remoteEnvironment ? { remoteEnvironment } : {}),
+          ...(!isProjectRuntime && systemStore ? { edgeDnsProviders: [cloudflareDnsProvider], edgeRegistrars: [namecheapRegistrar], edgeAuthoritativeTxt: authoritativeDns } : {}),
           ...(!isProjectRuntime && systemStore ? { projectDomainIngress: {
-            dns: createNodeDnsTxtResolver(),
+            dns: authoritativeDns,
             ...(externalTarget ? { externalTarget } : {}),
             preflight: (hostname: string) => present(Effect.gen(function* () {
               const dns = yield* integration(() => preflightHostname(hostname));
@@ -704,6 +888,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
           ...(serviceSources.marketplace ? { marketplace: serviceSources.marketplace.control } : {}),
           ...(!isProjectRuntime && systemStore ? { updates: createNodeUpdateControl({ dataDirectory }) } : {}),
           ...(!isProjectRuntime && systemStore ? { diagnostics: createNodeDiagnosticsControl({ dataDirectory }) } : {}),
+          ...(!isProjectRuntime && systemStore ? { telemetry: createNodeTelemetryControl({ dataDirectory }) } : {}),
           ...(!isProjectRuntime && systemStore && options.terminal !== false ? { terminal: options.terminal ?? createNodeTerminalControl({ dataDirectory }) } : {}),
           ...(platformBackups === undefined ? {} : { platformBackups }),
         },

@@ -2,9 +2,9 @@ import { Effect, Scope } from "effect";
 import { integration, IntegrationFailure, type TaggedFailure } from "../../core/runtime/effect-boundary.js";
 import { executeZelavisInstallationPlanProgram } from "../../core/runtime/installation-plan.js";
 import { planZelavisWorkerInstallProgram, WORKER_ACCOUNT, validateWorkerInstallPaths } from "../../core/runtime/worker-installation-plan.js";
-import { acquireNodeInstallerLock } from "../../adapters/_local-ownership.js";
-import { assertNodeInstallationPrivilege, createNodeInstallHost, nodeWorkerInstallationPaths } from "../../adapters/_install-host.js";
-import { assembleNpmReleaseTreeProgram } from "../../adapters/_release-tree.js";
+import { acquireNodeInstallerLock } from "../../adapters/runtime/_local-ownership.js";
+import { assertNodeInstallationPrivilege, createNodeInstallHost, nodeWorkerInstallationPaths } from "../../adapters/installation/_install-host.js";
+import { assembleNpmReleaseTreeProgram } from "../../adapters/installation/_release-tree.js";
 
 /** The flags `zelavis install --role worker` accepts, already parsed. */
 export interface WorkerInstallOptions {

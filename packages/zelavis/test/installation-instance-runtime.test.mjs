@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { stageEngineFixture } from "./fixtures/stage-engine.mjs";
-import { readNodeInstallationRuntime } from "../dist/adapters/_installation-runtime.js";
+import { readNodeInstallationRuntime } from "../dist/adapters/installation/_installation-runtime.js";
 import { runCli } from "../dist/cli/index.js";
 
 async function fixture(t) {
@@ -90,7 +90,7 @@ test("shared management CLI re-executes the selected immutable release and serve
 
 test("shared prefix/release/instance directories and public descriptors survive a restrictive umask", async (t) => {
   const f = await fixture(t);
-  const { createNodeInstallHost } = await import("../dist/adapters/_install-host.js");
+  const { createNodeInstallHost } = await import("../dist/adapters/installation/_install-host.js");
   const { planZelavisReleaseInstall, executeZelavisInstallationPlan } = await import("../dist/core/runtime/installation-plan.js");
   const source = join(f.root, "source"); await mkdir(source); await writeFile(`${source}/manifest.json`, '{"version":"1.0.0"}');
   const paths = {prefix: f.prefix, instance: "preview", dataDirectory: f.descriptor.dataDirectory, configDirectory: f.descriptor.configDirectory, commandPath: `${f.root}/bin/zelavis`, systemCommandPath: `${f.root}/system-bin/zelavis`, systemdDirectories: [`${f.root}/units`]};
@@ -102,7 +102,7 @@ test("shared prefix/release/instance directories and public descriptors survive 
     assert.equal((await stat(f.descriptor.dataDirectory)).mode & 0o777, 0o700);
     assert.equal((await stat(`${f.scope}/runtime.json`)).mode & 0o777, 0o644);
     assert.equal((await stat(`${f.scope}/installation.json`)).mode & 0o777, 0o600);
-    const { claimLocalEdgeOwner } = await import("../dist/adapters/_local-ownership.js");
+    const { claimLocalEdgeOwner } = await import("../dist/adapters/runtime/_local-ownership.js");
     await claimLocalEdgeOwner({prefix: f.prefix, instance: "default", dataDirectory: `${f.root}/default-data`});
     assert.equal((await stat(`${f.prefix}/edge-owner.json`)).mode & 0o777, 0o644);
     assert.equal((await stat(`${f.prefix}/.edge-owner.lock`)).mode & 0o777, 0o660);

@@ -6,14 +6,14 @@ import test from "node:test";
 import { inspect } from "node:util";
 import { Effect } from "effect";
 
-import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
+import { createHttpsProjectDispatcher } from "../dist/adapters/agent/_project-dispatch-https.js";
 import { makeRemoteKvEngine } from "../dist/db/engines/remote-kv.js";
 import { createAppShardPlacementAuthority } from "../dist/platform/app-data-placement.js";
 import { createAppShardActivation } from "../dist/platform/app-shard-activation.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
 import { startRemoteShardAgent } from "./_remote-shard-fixture.mjs";
 
-const fixture = await startRemoteShardAgent();
+const fixture = await startRemoteShardAgent({ shards: { rocksdbModule: new URL(import.meta.resolve("@harperfast/rocksdb-js")) } });
 const projectsDirectory = await mkdtemp(join(tmpdir(), "zv-activation-"));
 
 const plain = () => createHttpsProjectDispatcher({
@@ -31,7 +31,7 @@ const failing = (n) => {
   } };
 };
 const allocation = { projectId: "p", generation: 1, allowedNodeIds: ["node-b"], cpuCores: 4, memoryBytes: 1e9, diskBytes: 1e10 };
-const nodes = [{ id: "node-b", ready: true, cpuCores: 8, memoryBytes: 1e10, diskBytes: 1e11 }];
+const nodes = [{ id: "node-b", ready: true, rocksdb: true, cpuCores: 8, memoryBytes: 1e10, diskBytes: 1e11 }];
 const setup = (dispatcher = plain(), leaseGuarded = false) => {
   const authority = createAppShardPlacementAuthority({ store: createMemorySystemStore(), allocation: () => allocation, nodes: () => nodes });
   return { authority, make: (use = dispatcher, guarded = leaseGuarded) => createAppShardActivation({ authority, dispatcher: () => use, leaseGuarded: guarded }) };
@@ -68,6 +68,31 @@ test("activation commits a reserved shard and the token reads through the Agent"
   assert.equal(result.access.destination.url, fixture.agent.address);
   assert.equal(await read(result.access, new Uint8Array([1])), undefined);
   assert.ok(await storedShards() >= 1);
+});
+
+test("a failed RocksDB launch stays preparing and retries with the same engine after Agent restart", async () => {
+  const shards = { rocksdbModule: new URL("./missing-rocksdb-binding.mjs", import.meta.url) };
+  const target = await startRemoteShardAgent({ shards });
+  const dispatcher = () => createHttpsProjectDispatcher({
+    localNodeId: "node-a", projectsDirectory, keyId: target.signer.keyId, privateKey: target.signer.privateKey,
+    destinations: { "node-b": { url: target.agent.address, agentId: "agent-b", caPem: target.certPem } },
+  });
+  const { authority, make } = setup(dispatcher());
+  const { shardId, operationId } = await reserve(authority);
+  const input = { projectId: "p", shardId, operationId, projectEpoch: 1 };
+  assert.equal((await make().activate(input)).reason, "agent-unavailable");
+  const preparing = await authority.current("p", shardId);
+  assert.deepEqual([preparing.state, preparing.epoch, preparing.engine], ["preparing", 1, "rocksdb"]);
+  const identity = { projectId: "p", incarnation: preparing.incarnation, shardId, nodeId: "node-b", epoch: 1 };
+  const access = await dispatcher().authorizeAppShardAccess(identity);
+  assert.equal((await target.post("/v1/shards/kv", { op: "get", key: "YQ", access: access.token })).body.code, "not-committed");
+  await assert.rejects(dispatcher().deliverAppShardGrant({ ...identity, state: "committed", durability: "crash", engine: "rocksdb" }));
+
+  shards.rocksdbModule = new URL(import.meta.resolve("@harperfast/rocksdb-js"));
+  await target.restart();
+  const recovered = await make(dispatcher()).activate(input);
+  assert.equal(recovered.granted, true, JSON.stringify(recovered));
+  assert.deepEqual([recovered.placement.state, recovered.placement.epoch, recovered.placement.engine], ["committed", 1, "rocksdb"]);
 });
 
 for (const n of [1, 2]) {

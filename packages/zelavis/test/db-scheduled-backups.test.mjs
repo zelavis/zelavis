@@ -201,3 +201,81 @@ test("a restore drill restores the newest run into a fresh directory, opens it, 
   assert.equal(failed.drill.ok, false);
   assert.match(failed.drill.error, /decrypt/);
 });
+
+for (const name of ["sqlite", "rocksdb"]) {
+  test(`${name}: local and foreign drills read the backed-up engine, including an empty database`, async (t) => {
+    const root = scratch(t, "zv-drill-engine-");
+    const target = { kind: "directory", path: join(root, "offsite") };
+    const source = await openNodeDatabase({ directory: join(root, "source", "shards"), engine: { name }, crossTenantRefresh: false });
+    try {
+      const backups = source.api.backups;
+      const { recoveryKey } = await backups.createSchedule({ name: "nightly", cron: "0 3 * * *", keep: 2, target });
+      const empty = await backups.runNow("nightly");
+      const checked = await backups.drill("nightly", empty.runId);
+      assert.equal(checked.drill.ok, true, checked.drill.error);
+      assert.equal(checked.drill.tenants, 0);
+      const docs = source.api.forTenant("acme").documents;
+      await docs.createCollection({ name: "posts" });
+      await docs.insert({ collection: "posts", id: "hello", data: { title: "world" } });
+      const run = await backups.runNow("nightly");
+      assert.equal(run.status, "ok", run.error);
+      const local = await backups.drill("nightly", run.runId);
+      assert.equal(local.drill.ok, true, local.drill.error);
+      assert.equal(local.drill.tenants, 1);
+      assert.equal(local.drill.records, 2);
+      const other = await openNodeDatabase({ directory: join(root, "other", "shards"), crossTenantRefresh: false });
+      try {
+        const foreign = await other.api.backups.drillFrom({ target, schedule: "nightly", recoveryKey, runId: run.runId });
+        assert.equal(foreign.ok, true, foreign.error);
+        assert.equal(foreign.tenants, 1);
+        assert.equal(foreign.records, 2);
+      } finally { await other.close(); }
+    } finally { await source.close(); }
+  });
+}
+
+test("restore upgrades unlabelled components on the copy and refuses mismatched or ambiguous storage", async (t) => {
+  const { backupsHost, directoryComponent } = await import("../dist/db/node-backups.js");
+  const { Effect, Exit, Scope } = await import("effect");
+  const root = scratch(t, "zv-drill-layout-");
+  const original = await openNodeDatabase({ directory: join(root, "shards"), engine: { name: "rocksdb" }, crossTenantRefresh: false });
+  try {
+    await original.api.forTenant("acme").documents.createCollection({ name: "posts" });
+    await original.api.images.create("older");
+  } finally { await original.close(); }
+  const image = join(root, "images", "older");
+  const scope = Effect.runSync(Scope.make());
+  try {
+    const host = await Effect.runPromise(backupsHost({
+      directory: join(root, "drills"), scope, components: [directoryComponent("database", image), directoryComponent("identity", image)],
+    }));
+    await host.createSchedule({ name: "nightly", cron: "0 3 * * *", keep: 1, target: { kind: "directory", path: join(root, "target") } });
+    const backup = async () => {
+      const run = await host.runNow("nightly");
+      assert.equal(run.status, "ok", run.error);
+      return run.runId;
+    };
+    const id = await backup();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { restoredTo } = await host.restore("nightly", id);
+      for (const component of ["database", "identity"]) {
+        assert.equal(readFileSync(join(restoredTo, component, ".zelavis-backup-engine"), "utf8"), "rocksdb");
+      }
+    }
+    assert.ok(!readdirSync(image).includes(".zelavis-backup-engine"));
+    assert.equal((await host.verify("nightly", id)).verified, true);
+    const { drill: legacy } = await host.drill("nightly", id);
+    assert.equal(legacy.ok, true, legacy.error);
+    assert.equal(legacy.tenants, 1);
+    const refuse = async (reason) => {
+      const runId = await backup();
+      await assert.rejects(() => host.restore("nightly", runId), reason);
+      assert.ok(!readdirSync(join(root, "drills", "restored")).includes(`nightly-${runId}`));
+      assert.match((await host.drill("nightly", runId)).drill.error, reason);
+    };
+    writeFileSync(join(image, ".zelavis-backup-engine"), "sqlite");
+    await refuse(/does not match/);
+    writeFileSync(join(image, "zv.topology.sqlite"), "another engine");
+    await refuse(/ambiguous/);
+  } finally { await Effect.runPromise(Scope.close(scope, Exit.void)); }
+});

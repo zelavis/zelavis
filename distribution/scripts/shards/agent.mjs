@@ -9,7 +9,7 @@ import { join } from "node:path";
 const root = process.env.ZELAVIS_DRILL_ROOT ?? "/";
 const packageRoot = process.env.ZELAVIS_DRILL_PACKAGE ?? "/repo/packages/zelavis";
 const [host, port] = (process.env.ZELAVIS_DRILL_LISTEN ?? "0.0.0.0:8443").split(":");
-const { createRemoteProjectAgent } = await import(join(packageRoot, "dist/adapters/_remote-project-agent.js"));
+const { createRemoteProjectAgent } = await import(join(packageRoot, "dist/adapters/agent/_remote-project-agent.js"));
 const trustFile = join(root, "shared/trust.json");
 const trust = () => existsSync(trustFile) ? JSON.parse(readFileSync(trustFile, "utf8")) : { keys: [] };
 const agent = await createRemoteProjectAgent({

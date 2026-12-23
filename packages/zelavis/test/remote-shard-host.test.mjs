@@ -10,9 +10,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { createMemorySystemStore } from "../dist/index.js";
-import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
-import { createRemoteShardHost } from "../dist/adapters/_remote-shard-host.js";
-import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
+import { createRemoteProjectAgent } from "../dist/adapters/agent/_remote-project-agent.js";
+import { createRemoteShardHost } from "../dist/adapters/agent/_remote-shard-host.js";
+import { createHttpsProjectDispatcher } from "../dist/adapters/agent/_project-dispatch-https.js";
 import { appShardKey, signAppShardAccess, signAppShardGrant } from "../dist/core/agent/app-shard-grant.js";
 // One clock read per window: two reads a millisecond apart make a window at the limit one millisecond too long.
 const windowOf = (millis) => { const issuedAt = Date.now(); return { issuedAt, expiresAt: issuedAt + millis }; };

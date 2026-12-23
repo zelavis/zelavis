@@ -99,6 +99,10 @@ export interface ZelavisAssistantManager {
     projectId: string,
     onDeleted?: (threadId: string) => Promise<unknown>,
   ): Promise<number>;
+  deleteOwnerThreads(
+    ownerId: string,
+    onDeleted?: (threadId: string) => Promise<unknown>,
+  ): Promise<number>;
   /** Deletes one of the owner's threads. `false` when there is none (or it is not theirs). */
   delete(id: string, ownerId: string): Promise<boolean>;
   /**
@@ -147,6 +151,7 @@ export class ZelavisAssistantNotFoundError extends Error {
 }
 
 const ASSISTANT_THREADS_NAMESPACE = "assistant-threads";
+const ASSISTANT_OWNER_THREADS_NAMESPACE = "assistant-owner-threads";
 
 /** A prompt is a sentence or a paragraph, not a document; it is stored and re-sent on every turn. */
 export const ASSISTANT_MAX_PROMPT_CHARS = 8_000;
@@ -210,27 +215,78 @@ export function createAssistantManager(options: {
   }));
   }
 
+  function parseOwnerIndex(value: ZelavisSystemStoreValue | undefined): readonly string[] | undefined {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+    const ids = (value as { threadIds?: unknown }).threadIds;
+    if (!Array.isArray(ids) || !ids.every((id): id is string => typeof id === "string")) return undefined;
+    return ids;
+  }
+
+  function writeOwnerIndex(ownerId: string, threadIds: readonly string[]) {
+    return integrationValue(
+      store.set(ASSISTANT_OWNER_THREADS_NAMESPACE, ownerId, { threadIds: [...new Set(threadIds)] }),
+    );
+  }
+
+  function readOwnerThreadIds(ownerId: string) {
+    return Effect.gen(function* () {
+      const existing = yield* integrationValue(store.get(ASSISTANT_OWNER_THREADS_NAMESPACE, ownerId));
+      const indexed = parseOwnerIndex(existing?.value);
+      if (indexed !== undefined) return indexed;
+      const records = yield* integrationValue(store.list(ASSISTANT_THREADS_NAMESPACE));
+      const threadIds = records
+        .map((record) => parseStoredThread(record.value))
+        .filter((thread) => thread.ownerId === ownerId)
+        .map((thread) => thread.id);
+      yield* writeOwnerIndex(ownerId, threadIds);
+      return threadIds;
+    });
+  }
+
+  function removeFromOwnerIndex(ownerId: string, threadId: string) {
+    return Effect.gen(function* () {
+      const existing = yield* integrationValue(store.get(ASSISTANT_OWNER_THREADS_NAMESPACE, ownerId));
+      const indexed = parseOwnerIndex(existing?.value);
+      if (indexed === undefined) return;
+      const remaining = indexed.filter((id) => id !== threadId);
+      if (remaining.length === 0) {
+        yield* integrationValue(store.delete(ASSISTANT_OWNER_THREADS_NAMESPACE, ownerId));
+      } else if (remaining.length !== indexed.length) {
+        yield* writeOwnerIndex(ownerId, remaining);
+      }
+    });
+  }
+
   return {
     responder: responder.name,
     list(ownerId, projectId) {
     return present(Effect.gen(function* () {
       const normalizedProjectId = normalizeOptionalText(projectId);
-      const records = (yield* integrationValue(store.list(ASSISTANT_THREADS_NAMESPACE)));
-      return (yield* integrationValue(records
+      const threadIds = yield* readOwnerThreadIds(ownerId);
+      const records = yield* Effect.forEach(
+        threadIds,
+        (id) => integrationValue(store.get(ASSISTANT_THREADS_NAMESPACE, id)),
+        { concurrency: 8 },
+      );
+      return records
+        .filter((record): record is NonNullable<typeof record> => record !== undefined)
         .map((record) => parseStoredThread(record.value))
         .filter(
           (thread) =>
             thread.ownerId === ownerId &&
             (normalizedProjectId === undefined || thread.projectId === normalizedProjectId),
         )
-        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))));
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     }));
   },
     get: readOwned,
     delete(id, ownerId) {
     return present(Effect.gen(function* () {
       const thread = (yield* integrationValue(readOwned(id, ownerId)));
-      return thread ? (yield* integrationValue(store.delete(ASSISTANT_THREADS_NAMESPACE, thread.id))) : false;
+      if (!thread) return false;
+      const removed = (yield* integrationValue(store.delete(ASSISTANT_THREADS_NAMESPACE, thread.id)));
+      if (removed) yield* removeFromOwnerIndex(ownerId, thread.id);
+      return removed;
     }));
   },
     deleteProjectThreads(projectId, onDeleted) {
@@ -248,9 +304,32 @@ export function createAssistantManager(options: {
           (yield* integrationValue(store.delete(ASSISTANT_THREADS_NAMESPACE, record.key)))
         ) {
           deleted += 1;
+          yield* removeFromOwnerIndex(thread.ownerId, thread.id);
           (yield* integrationValue(onDeleted?.(thread.id)));
         }
       }
+      return deleted;
+    }));
+  },
+    deleteOwnerThreads(ownerId, onDeleted) {
+    return present(Effect.gen(function* () {
+      const normalizedOwnerId = normalizeOptionalText(ownerId);
+      if (!normalizedOwnerId) {
+        throw new ZelavisAssistantValidationError("Owner id is required.");
+      }
+      const threadIds = yield* readOwnerThreadIds(normalizedOwnerId);
+      let deleted = 0;
+      for (const threadId of threadIds) {
+        const thread = yield* integrationValue(readOwned(threadId, normalizedOwnerId));
+        if (
+          thread &&
+          (yield* integrationValue(store.delete(ASSISTANT_THREADS_NAMESPACE, thread.id)))
+        ) {
+          deleted += 1;
+          (yield* integrationValue(onDeleted?.(thread.id)));
+        }
+      }
+      yield* integrationValue(store.delete(ASSISTANT_OWNER_THREADS_NAMESPACE, normalizedOwnerId));
       return deleted;
     }));
   },
@@ -277,21 +356,20 @@ export function createAssistantManager(options: {
   },
     create(ownerId, input = {}) {
     return present(Effect.gen(function* () {
-      if (!normalizeOptionalText(ownerId)) {
+      const normalizedOwnerId = normalizeOptionalText(ownerId);
+      if (!normalizedOwnerId) {
         throw new ZelavisAssistantValidationError("An Assistant thread needs an owner.");
       }
-      const owned = ((yield* integrationValue(store.list(ASSISTANT_THREADS_NAMESPACE))))
-        .map((record) => parseStoredThread(record.value))
-        .filter((thread) => thread.ownerId === ownerId).length;
-      if (owned >= ASSISTANT_MAX_THREADS_PER_OWNER) {
+      const ownedIds = yield* readOwnerThreadIds(normalizedOwnerId);
+      if (ownedIds.length >= ASSISTANT_MAX_THREADS_PER_OWNER) {
         throw new ZelavisAssistantValidationError(
           `You already have ${ASSISTANT_MAX_THREADS_PER_OWNER} chats. Delete some before starting another.`,
         );
       }
       const timestamp = new Date().toISOString();
-      return (yield* integrationValue(write({
+      const created = (yield* integrationValue(write({
         id: createId("thread"),
-        ownerId,
+        ownerId: normalizedOwnerId,
         title: normalizeOptionalText(input.title) ?? "New chat",
         ...(normalizeOptionalText(input.projectId)
           ? { projectId: normalizeOptionalText(input.projectId) }
@@ -300,6 +378,8 @@ export function createAssistantManager(options: {
         createdAt: timestamp,
         updatedAt: timestamp,
       })));
+      yield* writeOwnerIndex(normalizedOwnerId, [...ownedIds, created.id]);
+      return created;
     }));
   },
     appendMessage(id, prompt, principal, callOptions) {
@@ -340,23 +420,53 @@ export function createAssistantManager(options: {
         messages: [...current.messages, userMessage],
         updatedAt: userMessage.createdAt,
       };
-      let streamedText = false;
+      let streamedText = "";
+      const streamedTools = new Map<string, ZelavisAssistantActivity>();
+      const streamedApprovalIds: string[] = [];
+      const trackEvents = Boolean(callOptions?.onEvent || callOptions?.signal);
       const reply = (yield* integrationValue(responder.respond({
         thread: withUser,
         prompt: normalizedPrompt,
         principal,
-        ...(callOptions?.onEvent
+        ...(trackEvents
           ? {
               onEvent: (event: ZelavisAssistantStreamEvent) => {
-                if (event.type === "text") streamedText = true;
-                callOptions.onEvent!(event);
+                if (event.type === "text") streamedText += event.delta;
+                else if (event.type === "tool" && event.status !== "running") {
+                  streamedTools.set(event.id, { label: event.label, status: event.status });
+                } else if (event.type === "approval") {
+                  streamedApprovalIds.push(event.id);
+                }
+                callOptions?.onEvent?.(event);
               },
             }
           : {}),
         ...(callOptions?.signal ? { signal: callOptions.signal } : {}),
-      })));
+      })).pipe(
+        Effect.catchCause((cause) => Effect.gen(function* () {
+          const partialContent = streamedText.trim();
+          const partialActivity = [...streamedTools.values()];
+          if (callOptions?.signal?.aborted && (partialContent.length > 0 || partialActivity.length > 0 || streamedApprovalIds.length > 0)) {
+            const partialMessage: ZelavisAssistantMessage = {
+              id: createId("message"),
+              role: "assistant",
+              content: partialContent,
+              ...(partialActivity.length ? { activity: partialActivity } : {}),
+              ...(streamedApprovalIds.length ? { approvalIds: streamedApprovalIds } : {}),
+              provider: responder.name,
+              createdAt: new Date().toISOString(),
+            };
+            yield* integrationValue(write({
+              ...withUser,
+              messages: [...withUser.messages, partialMessage],
+              updatedAt: partialMessage.createdAt,
+            }));
+          }
+          return yield* Effect.failCause(cause);
+        })),
+      ));
       // A responder that cannot stream still reaches a streaming caller.
-      if (callOptions?.onEvent && !streamedText && reply.content) {
+      if (callOptions?.onEvent && streamedText.length === 0 && reply.content) {
         callOptions.onEvent({ type: "text", delta: reply.content });
       }
       const assistantMessage: ZelavisAssistantMessage = {

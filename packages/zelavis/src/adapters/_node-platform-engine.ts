@@ -1,21 +1,21 @@
 import { isUnknown, optional, objectFields, recordOf, parseJson } from "../core/json-validation.js";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { Effect, Exit, Scope } from "effect";
-import { serveAgentEngineControl } from "./_agent-engine-control.js";
+import { serveAgentEngineControl } from "./agent/_agent-engine-control.js";
 import { Zelavis, defineAdapter, type ZelavisPlatformResources } from "../index.js";
 import { nodeAdapter, type NodeAdapterProjectOptions } from "./node.js";
-import { provideHostPackagesTo } from "./_service-resolution.js";
-import { resolveBundledServiceDirectory } from "./_local-runtime.js";
+import { provideHostPackagesTo } from "./services/_service-resolution.js";
+import { resolveBundledServiceDirectory } from "./services/local-services.js";
 import { resolveBundledFrontend } from "../cli/bundled-frontend.js";
 import { effectOperations, evaluate, integration, present, type TaggedFailure } from "../core/runtime/effect-boundary.js";
 import type { ZelavisProjectManager, ZelavisProjectRecord, ZelavisProjectRuntimeDriver } from "../project.js";
 import { createZelavisEdgePreviews, type ZelavisEdgePreviews } from "../edge/previews.js";
-import { requestNodeRuntimeControl, NODE_RUNTIME_PREVIEW_ID, NODE_RUNTIME_PREVIEW_KEY } from "./_node-runtime-control.js";
+import { requestNodeRuntimeControl, NODE_RUNTIME_PREVIEW_ID, NODE_RUNTIME_PREVIEW_KEY } from "./runtime/_node-runtime-control.js";
 import type { NodeRuntimeEngine } from "./_node-runtime-worker.js";
 import { ensureProductionEdge } from "../edge/production.js";
-import { classifyProjectPublicAuthRequest, hasCanonicalSitePath, PROJECT_AUTH_API, PROJECT_AUTH_ROOT } from "../platform/project-public-auth.js";
+import { classifyProjectPublicAuthIngress, hasCanonicalSitePath } from "../platform/project-public-auth.js";
+import { isolationDriver } from "../isolation/registry.js";
 
 export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configuration: Readonly<Record<string, unknown>>): Effect.fn.Return<NodeRuntimeEngine, TaggedFailure> {
   const options = yield* evaluate(() => {
@@ -27,7 +27,7 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
     return { dataDirectory: resolve(configuration.dataDirectory), host: configuration.host,
       servicesDirectory: typeof configuration.servicesDirectory === "string" ? resolve(configuration.servicesDirectory) : undefined,
       custody: configuration.custody as { ownerSession: string; endpoint: string; token: string; preserveOnShutdown: boolean } | undefined,
-      installation: configuration.installation as { prefix: string; instance: string; edge: boolean } | undefined,
+      installation: configuration.installation as { prefix: string; instance: string; edge: boolean; configDirectory?: string } | undefined,
       enrollmentEndpoint: configuration.enrollmentEndpoint as { url: string; fingerprint: string } | undefined };
   });
   const frontend = yield* integration(() => resolveBundledFrontend({ bundledDirectory: name => {
@@ -78,8 +78,6 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
           } : {}),
           ...(options.servicesDirectory ? { services: { directory: options.servicesDirectory } } : {}),
           ...(options.enrollmentEndpoint ? { enrollmentEndpoint: options.enrollmentEndpoint } : {}),
-          ...(process.env.ZELAVIS_CLOUD_POLICY ? { cloud: { policyFile: resolve(process.env.ZELAVIS_CLOUD_POLICY),
-            bundlePath: fileURLToPath(new URL("../../services/zelavis-cloud/bundle/index.js", import.meta.url)) } } : {}),
           projects: { previewHost: options.custody ? false : options.host,
             ...(process.env.ZELAVIS_AGENT_ENDPOINT ? { agentEndpoint: process.env.ZELAVIS_AGENT_ENDPOINT } : {}),
             // A Platform that accepts machines dispatches to them: enrolled nodes arrive through the registry.
@@ -113,7 +111,11 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
           }
           return { ...resolved, resources: { ...resources,
             ...(resources?.projectRuntime ? { projectRuntime: wrap(resources.projectRuntime) } : {}),
-            ...(resources?.deploymentBackends ? { deploymentBackends: resources.deploymentBackends.map(backend => ({ ...backend, ...(backend.projectRuntime ? { projectRuntime: wrap(backend.projectRuntime) } : {}) })) } : {}),
+            ...(resources?.isolationHost ? { isolationHost: {
+              ...resources.isolationHost,
+              drivers: Object.fromEntries(Object.entries(resources.isolationHost.drivers)
+                .map(([mode, driver]) => [mode, driver ? wrap(driver) : undefined])),
+            } } : {}),
             ...(previews ? { edgePreviews: previews } : {}),
             // A registry change reaches traffic through a fresh engine of this release.
             ...(options.custody ? { engineReload: () => present(requestNodeRuntimeControl(options.custody!.endpoint, { action: "reload" }, options.custody!.token).pipe(
@@ -149,14 +151,15 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
           initialProbe = false;
           if (configuration.handover !== true) return;
         }
-        if (!options.custody || !resources?.systemStore || !resources.projectRuntime) return;
+        if (!options.custody || !resources?.systemStore) return;
         const records = yield* integration(() => resources!.systemStore!.list("projects"));
         const current = records.map(record => record.value as unknown as ZelavisProjectRecord).filter(project => project.runtime?.status === "running");
         const projects = new Map([...incomingContinuity, ...current].map(project => [project.id, project]));
         yield* Effect.forEach([...projects.values()], project => Effect.gen(function* () {
-          const driver = project.runtimeKind === "native" ? resources!.projectRuntime
-            : resources!.deploymentBackends?.find(backend => backend.id === project.runtimeKind)?.projectRuntime;
-          if (!driver) return yield* evaluate(() => { throw new Error(`Project ${project.id} has no driver for its locked backend ${project.runtimeKind}.`); });
+          const driver = resources!.isolationHost
+            ? isolationDriver(resources!.isolationHost.drivers, project.isolationMode)
+            : project.runtimeKind === "native" ? resources!.projectRuntime : undefined;
+          if (!driver) return yield* evaluate(() => { throw new Error(`Project ${project.id} has no driver for its locked isolation mode ${project.isolationMode}.`); });
           yield* evaluate(() => {
             if (!driver.capabilities(project).survivesControlPlaneRestart) throw new Error(`Project ${project.id} has no qualified Agent custody for a Platform handover.`);
           });
@@ -181,7 +184,7 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
         const projectId = request.headers.get(NODE_RUNTIME_PREVIEW_ID);
         if (!projectId) return runtime.fetch(request, context);
         if (!options.custody || request.headers.get(NODE_RUNTIME_PREVIEW_KEY) !== options.custody.token) return Promise.resolve(new Response("Private preview authority required.", { status: 401 }));
-        if (!hasCanonicalSitePath(request, context) && classifyProjectPublicAuthRequest(request.method, new URL(request.url).pathname, PROJECT_AUTH_ROOT, PROJECT_AUTH_API)) {
+        if (!hasCanonicalSitePath(request, context) && classifyProjectPublicAuthIngress(request.method, new URL(request.url).pathname)) {
           return Promise.resolve(new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } }));
         }
         const headers = new Headers(request.headers); headers.delete(NODE_RUNTIME_PREVIEW_ID); headers.delete(NODE_RUNTIME_PREVIEW_KEY);

@@ -65,7 +65,7 @@ try {
   assert.equal(await page.evaluate(() => new FormData(document.getElementById("form")).get("plan")), "plus");
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await page.waitForFunction(() => new FormData(document.getElementById("form")).get("plan") === "basic");
-  await page.evaluate(() => { for (let index = 0; index < 40; index++) document.body.append(document.createElement(index % 2 ? "zv-select" : "fuzor-select")); });
+  await page.evaluate(() => { for (let index = 0; index < 40; index++) document.body.append(document.createElement(index % 2 ? "zv-select" : "fz-select")); });
   await page.waitForLoadState("networkidle");
   assert.equal(requests.filter(item => /\/select-[\w-]+\.js$/.test(item.path)).length, 1, "one import for repeated canonical and branded tags");
   assert.equal(await page.evaluate(() => Boolean(customElements.get("zv-dialog"))), false, "select does not import dialog");
@@ -86,11 +86,11 @@ try {
   assert.equal(await page.evaluate(() => Boolean(customElements.get("zv-toggle"))), false);
 
   // Page lifetime stops discovery and a restored document resumes it.
-  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); document.body.append(document.createElement("fuzor-dialog")); });
+  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); document.body.append(document.createElement("fz-dialog")); });
   await page.waitForTimeout(100);
-  assert.equal(await page.evaluate(() => Boolean(customElements.get("fuzor-dialog"))), false);
+  assert.equal(await page.evaluate(() => Boolean(customElements.get("fz-dialog"))), false);
   await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
-  await page.waitForFunction(() => Boolean(customElements.get("fuzor-dialog") && customElements.get("zv-dialog")));
+  await page.waitForFunction(() => Boolean(customElements.get("fz-dialog") && customElements.get("zv-dialog")));
   assert.deepEqual(errors, []);
   await context.close();
 

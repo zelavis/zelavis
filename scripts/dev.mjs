@@ -211,7 +211,7 @@ async function main() {
         ZELAVIS_UI_BASE_PATH: uiBasePath,
       },
     ),
-    startProcess("node-runtime-example", "pnpm", ["--filter", "@zelavis/example-nodejs", "dev"], {
+    startProcess("zelavis-demo", "pnpm", ["--filter", "@zelavis/example-zelavis-demo", "dev"], {
       PORT: String(backendPort),
       ZELAVIS_BOOTSTRAP_TOKEN: bootstrapToken,
       ZELAVIS_DATA_DIR: dataDirectory,

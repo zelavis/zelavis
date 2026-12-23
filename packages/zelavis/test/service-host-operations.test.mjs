@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { installAsyncPluginContextStorage } from "../dist/adapters/_async-plugin-context.js";
+import { installAsyncPluginContextStorage } from "../dist/adapters/services/_async-plugin-context.js";
 import { validatePluginPackageManifest } from "../dist/core/service/manifest.js";
 import { scopeHostOperations } from "../dist/platform/service-host-operations.js";
 import { activateServiceRegistry, loadPluginPackage, ZelavisHostOperationNotFoundError } from "../dist/index.js";

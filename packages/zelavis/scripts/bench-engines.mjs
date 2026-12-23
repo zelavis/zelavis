@@ -42,12 +42,14 @@ const build = () => {
   for (let i = 0; i < N; i++) {
     const words = [pick(WORDS), pick(WORDS)];
     const region = pick(REGIONS);
+    const status = pick(STATUS);
+    const visits = Math.floor(rand() * 50000);
     rows.push({
       bytes: enc.encode(JSON.stringify({ i, region, title: words.join(" ") })),
       manifest: {
         terms: words.map((w) => ["title", w]),
-        columns: [["region", region], ["status", pick(STATUS)]],
-        measures: [["visits", Math.floor(rand() * 50000)]],
+        columns: [["region", region], ["status", status], ["visits", visits]],
+        measures: [["visits", visits]],
         edges: [["uses", 1_000_000 + Math.floor(rand() * 300)]],
       },
     });
@@ -104,6 +106,7 @@ const measureAll = async (store, row) => {
     run(store.ordered({ column: "visits", direction: "desc", limit: 100 })));
   row.orderedPageMs = ordered.ms;
   row.orderedRows = ordered.out.rows.length;
+  if (row.orderedRows !== Math.min(N, 100)) throw new Error("Incomplete ordered page");
 
   const point = await timed(async () => {
     for (let i = 1; i <= 1000; i++) await run(store.read(asSeq(i)));

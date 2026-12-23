@@ -4,10 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const DEFINITIONS = [
-  ["node-sqlite", new URL("../dist/db/engines/node-sqlite.js", import.meta.url).href, "makeNodeSqliteStore", (partition, dir) => [partition, dir]],
-  ["rocksdb-js", new URL("../dist/db/engines/rocksdb-js.js", import.meta.url).href, "makeRocksdbJsStore", (partition, dir) => [partition, dir]],
-  ["rocksdb", new URL("../dist/db/engines/rocksdb.js", import.meta.url).href, "makeRocksdbStore", (partition, dir) => [partition, dir]],
-  ["lmdb", new URL("../dist/db/engines/lmdb.js", import.meta.url).href, "makeLmdbStore", (partition, dir) => [partition, dir]],
+  ["sqlite", new URL("../dist/db/engines/node-sqlite.js", import.meta.url).href, "makeNodeSqliteStore", (partition, dir) => [partition, dir]],
+  ["rocksdb", new URL("../dist/db/engines/rocksdb-js.js", import.meta.url).href, "makeRocksdbJsStore", (partition, dir) => [partition, dir]],
 ];
 
 const selected = new Set((process.env.ENGINES ?? "").split(",").map((name) => name.trim()).filter(Boolean));

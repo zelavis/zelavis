@@ -1,3 +1,4 @@
+import { arrayOf, isString, isUnknown, objectFields, optional, parseJson, recordOf } from "../json-validation.js";
 import {
   ZELAVIS_SERVICE_KINDS,
   type ZelavisServiceKind,
@@ -9,6 +10,7 @@ export interface ZelavisManifestConfig {
   kind: string;
   namespace?: string;
   capabilities?: readonly string[];
+  principal?: { readonly permissions: readonly string[] };
   /**
    * Fixed host operations this plugin may ask the Platform to run for its callers, by id. The caller's own
    * permissions still decide each request; this only says which operations the plugin can name.
@@ -32,6 +34,22 @@ export function validatePluginNamespace(value: unknown): string {
   return value;
 }
 
+export const PLUGIN_ENTRY_SOURCE: unique symbol = Symbol.for("zelavis.plugin_entry_source");
+
+export function attachPluginEntrySource<T extends Record<string, unknown>>(
+  manifest: T,
+  source: string | undefined,
+): T {
+  if (typeof source !== "string") return manifest;
+  return Object.assign({}, manifest, { [PLUGIN_ENTRY_SOURCE]: source });
+}
+
+export function readPluginEntrySource(manifest: unknown): string | undefined {
+  if (!manifest || typeof manifest !== "object") return undefined;
+  const value = (manifest as Record<symbol, unknown>)[PLUGIN_ENTRY_SOURCE];
+  return typeof value === "string" ? value : undefined;
+}
+
 export interface ZelavisPackageManifest {
   name: string;
   version?: string;
@@ -40,6 +58,26 @@ export interface ZelavisPackageManifest {
   main?: unknown;
   zelavis?: ZelavisManifestConfig;
   [key: string]: unknown;
+}
+
+const servicePackageRecord = objectFields<ZelavisPackageManifest>({
+  name: isString,
+  version: optional(isString),
+  type: optional(isString),
+  exports: isUnknown,
+  main: isUnknown,
+  zelavis: optional(objectFields<ZelavisManifestConfig>({
+    kind: isString,
+    namespace: optional(isString),
+    capabilities: optional(arrayOf(isString)),
+    principal: optional(objectFields({ permissions: arrayOf(isString) })),
+    hostOperations: optional(arrayOf(isString)),
+    marketplace: optional(recordOf(isUnknown)),
+  })),
+});
+
+export function parseServicePackageManifest(source: string): ZelavisPackageManifest {
+  return parseJson(source, servicePackageRecord);
 }
 
 /**
@@ -152,6 +190,17 @@ export function validatePluginPackageManifest(
           `Invalid Zelavis service "${name}":\n"${String(capability)}" is not a valid capability.\nUse "<package or namespace>:<name>", as in "@zelavis/auth:credentials".`,
         );
       }
+    }
+  }
+
+  const principal = (zelavis as Record<string, unknown>).principal;
+  if (principal !== undefined) {
+    const permissions = principal && typeof principal === "object" && !Array.isArray(principal)
+      ? (principal as Record<string, unknown>).permissions : undefined;
+    if (!Array.isArray(permissions) || permissions.length < 1 || permissions.length > 30 ||
+        new Set(permissions).size !== permissions.length || permissions.some((permission) =>
+          typeof permission !== "string" || permission.length > 128 || !/^[a-z][a-z0-9.\-:/]*$/.test(permission))) {
+      throw new TypeError(`Invalid Zelavis service "${name}": "zelavis.principal.permissions" must list 1–30 distinct concrete permission names.`);
     }
   }
 

@@ -8,8 +8,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { Effect } from "effect";
 
-import { acquireRuntimes, pruneRuntimeStore, runtimePlatform } from "../dist/adapters/_recipe-runtimes.js";
+import { acquireRuntimes, pruneRuntimeStore, runtimePlatform } from "../dist/adapters/recipes/_recipe-runtimes.js";
 import { parseRecipeManifest } from "../dist/core/recipe/index.js";
+import { planRecipeRuntimeCommands } from "../dist/core/recipe/runtimes.js";
 
 const scratch = async (t) => { const base = await mkdtemp(join(tmpdir(), "zv-runtimes-")); t.after(() => rm(base, { recursive: true, force: true })); return base; };
 
@@ -129,6 +130,21 @@ test("a build no Project names any more is pruned once it is old enough; named a
   await mkdir(join(store, digest("9")), { recursive: true });
   assert.deepEqual(await Effect.runPromise(pruneRuntimeStore({ store, projects })), []);
   assert.ok(existsSync(join(store, digest("9"))));
+});
+
+test("runtime commands select method-specific builds and declared host fallbacks", () => {
+  const php = { command: "php", downloads: { "linux-x86_64": {} } };
+  const db = { command: "mariadbd", methods: ["native"], hostRequirement: "mariadb", downloads: { "linux-x86_64": {} } };
+  const runtimes = [php, db];
+  assert.deepEqual(planRecipeRuntimeCommands({ id: "native", requires: [] }, runtimes, "linux-x86_64"), {
+    hostRequirements: [], pinnedRuntimes: [php, db],
+  });
+  assert.deepEqual(planRecipeRuntimeCommands({ id: "native", requires: ["mariadb"] }, runtimes, "linux-aarch64"), {
+    hostRequirements: ["mariadb"], pinnedRuntimes: [php],
+  });
+  assert.deepEqual(planRecipeRuntimeCommands({ id: "container", requires: ["docker"] }, runtimes, "linux-aarch64"), {
+    hostRequirements: ["docker"], pinnedRuntimes: [php],
+  });
 });
 
 test("a package set is not offered where the recipe brings what it would install", async () => {

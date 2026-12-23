@@ -67,10 +67,15 @@ export const initializeMariaDb = (host: RecipeHostApi, context: RecipeContext, s
   }
   const marker = `${spec.data.absolute}/.zelavis-initialized`;
   if (yield* host.files.exists(marker)) return;
+  // A logical restore, an older install or an interrupted bootstrap can leave data without the marker.
+  // No marker proves that initialization was not recorded. It does not authorize a new database.
+  for (const entry of ["mysql", spec.name, "ibdata1", "aria_log_control"]) {
+    if (yield* host.files.exists(`${spec.data.absolute}/${entry}`)) {
+      return yield* Effect.fail(refuse("install", "The MariaDB directory contains data but is missing its initialization marker. Verify the database before retrying."));
+    }
+  }
   yield* host.progress({ phase: "install", message: "Initializing the database." });
   const { root } = context.directories;
-  // An earlier attempt that died partway left a data directory with nothing in it worth keeping.
-  yield* host.files.remove(spec.data.absolute);
   yield* host.files.mkdir(spec.data.absolute);
   // The first FLUSH PRIVILEGES turns account management on: bootstrap runs without grant tables.
   yield* host.files.write("run/init.sql", [
@@ -162,6 +167,41 @@ export const dumpMariaDb = (host: RecipeHostApi, context: RecipeContext, spec: M
     args: [...options, "--protocol=TCP", "--host=127.0.0.1", `--port=${context.ports.db}`, `--result-file=${root}/${into}/database.sql`, spec.name],
   });
   if (dumped.code !== 0) return yield* failed("The database could not be dumped", dumped);
+});
+
+/**
+ * Loads a logical dump written by `dumpMariaDb` back into the application's database, for the recipe's `restore`
+ * phase: run by the client of the same build that runs the database (`mariadb`, or the container image's own),
+ * reading `database.sql` from `from` (relative to the recipe's root) with the application's own credentials in
+ * the environment.
+ */
+export const restoreMariaDb = (host: RecipeHostApi, context: RecipeContext, spec: MariaDbSpec, from: string) => Effect.gen(function* () {
+  if (!/^[a-z][a-z0-9-]{0,63}$/.test(from)) return yield* Effect.fail(refuse("restore", "A dump is read from a plain directory name below the recipe's root."));
+  if (!(yield* host.files.exists(`${from}/database.sql`))) {
+    return yield* Effect.fail(refuse("restore", `No database dump was found at ${from}/database.sql.`));
+  }
+  const { root } = context.directories;
+  const options = ["--default-character-set=utf8mb4", `--user=${spec.user}`, "--protocol=TCP", "--host=127.0.0.1"];
+  const image = databaseContainer(context);
+  const failed = (step: string, result: { readonly stdout: string; readonly stderr: string }) =>
+    Effect.fail(refuse("restore", `${step}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`));
+  if (image !== undefined) {
+    const inside = "/tmp/zelavis-restore.sql";
+    const copied = yield* host.run({ command: "docker", timeoutMs: DUMP_TIMEOUT_MS, args: ["cp", `${root}/${from}/database.sql`, `${containerName(context)}:${inside}`] });
+    if (copied.code !== 0) return yield* failed("The database dump could not be copied into its container", copied);
+    const restored = yield* host.run({
+      command: "docker", timeoutMs: DUMP_TIMEOUT_MS, env: { MYSQL_PWD: { secret: "db-password" } },
+      args: ["exec", "--env", "MYSQL_PWD", containerName(context), "mariadb", ...options, "--port=3306", `--database=${spec.name}`, `--execute=source ${inside}`],
+    });
+    yield* host.run({ command: "docker", timeoutMs: 60_000, args: ["exec", containerName(context), "rm", "-f", inside] });
+    if (restored.code !== 0) return yield* failed("The database could not be restored", restored);
+    return;
+  }
+  const restored = yield* host.run({
+    command: "mariadb", timeoutMs: DUMP_TIMEOUT_MS, env: { MYSQL_PWD: { secret: "db-password" } },
+    args: [...options, `--port=${context.ports.db}`, `--database=${spec.name}`, `--execute=source ${root}/${from}/database.sql`],
+  });
+  if (restored.code !== 0) return yield* failed("The database could not be restored", restored);
 });
 
 /**

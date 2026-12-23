@@ -40,7 +40,8 @@ const describeOperation = (operation: { kind: string; shardId: string; phase: st
 
 const describeReplica = (replica: ZelavisShardDescription["replica"]) => replica === undefined
   ? ""
-  : ` · replica on ${replica.nodeId ?? "unknown Node"} (${replica.status}${replica.lagMillis === undefined ? "" : `, ${replica.lagMillis} ms behind`})`;
+  : ` · replica on ${replica.nodeId ?? "unknown Node"} (${[replica.engine, replica.status,
+    replica.lagMillis === undefined ? undefined : `${replica.lagMillis} ms behind`].filter(Boolean).join(", ")})`;
 
 const table: CliTable = {
   name: "shards",
@@ -51,7 +52,8 @@ const table: CliTable = {
       run: (input) => shards(input).list(),
       text: (result: { shards: ReadonlyArray<ZelavisShardDescription>; operation: ZelavisShardOperation | null }) =>
         [
-          ...result.shards.map((shard) => `${shard.shardId}\t${shard.location}${shard.nodeId === undefined ? "" : ` (${shard.nodeId}, ${shard.state ?? "unknown"}${shard.available === false ? ", NOT ANSWERING" : ""})`}\t${shard.virtualRanges} ranges${describeReplica(shard.replica)}`),
+          ...result.shards.map((shard) => `${shard.shardId}\t${shard.location}${shard.nodeId === undefined ? "" : ` (${[shard.nodeId, shard.engine,
+            shard.state ?? "unknown", shard.available === false ? "NOT ANSWERING" : undefined].filter(Boolean).join(", ")})`}\t${shard.virtualRanges} ranges${describeReplica(shard.replica)}`),
           describeOperation(result.operation),
         ].join("\n"),
     },

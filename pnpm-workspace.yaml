@@ -14,11 +14,6 @@ packages:
   - "!**/build/**"
 
 overrides:
-  # `@astrojs/mdx` depends on an exact `@astrojs/markdown-satteri@0.4.0`, and
-  # 0.4.0 is too old to render `.mdx` at all — it fails `astro build` and
-  # `astro dev` the moment any `.mdx` file is present. The exact pin means no
-  # `^` range reaches the fix, so pin the patched 0.4.1 here instead.
-  '@astrojs/markdown-satteri': 0.4.1
   # Every codemirror sub-package resolved its own older copy of these two
   # while the dashboard's direct dependency resolved a newer one, so an
   # `EditorView` from one copy was not the `EditorView` the other's types
@@ -56,7 +51,6 @@ allowBuilds:
   better-sqlite3: true
   esbuild: true
   lightningcss: true
-  lmdb: true
   msgpackr-extract: true
   msw: true
   sharp: true
@@ -66,7 +60,6 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - effect@4.0.0
-  - '@astrojs/markdown-satteri@0.4.1'
   - esbuild@0.28.2
   - form-data@4.0.6
   - morgan@1.12.0
@@ -94,4 +87,5 @@ minimumReleaseAgeExclude:
   - '@effect/tsgo-win32-x64@0.43.0 || 0.47.2'
   - '@effect/tsgo@0.43.0 || 0.47.2'
   # The owner's own Fuzor releases: the dashboard is built with them, so they are trusted the day they are published.
-  - fuzor@0.5.0 || 0.5.1 || 0.5.2 || 0.5.3
+  - fuzor@0.5.0 || 0.5.1 || 0.5.2 || 0.5.3 || 0.6.0 || 0.7.0 || 0.8.0 || 0.9.0 || 0.10.0
+  - fuzor-language-tools@0.7.0 || 0.8.0 || 0.9.0 || 0.10.0

@@ -11,16 +11,27 @@ root. Internal symlinks are supported; arbitrary filesystem imports require the
 explicit filesystem source policy. Managed files must remain under host control
 while code is loaded; these checks do not sandbox executable plugins.
 Lower-level packages such as `zelavis/core`, `zelavis/app/db`, and
-`zelavis/app/identity` remain independently useful primitives.
+`zelavis/auth` remain independently useful primitives.
 
 `zelavis/core` owns reusable Fabric, workload, Agent, service, routing, and
 access primitives. The Platform composes them into native subsystems (the
-Server Control Plane, Identity, Database, Fabric) with Platform authority; those
-mount as endpoint groups, not services. The bundled `@zelavis/marketplace`,
+Server Control Plane, Auth, Email, Database, Fabric) with Platform authority; those
+mount as endpoint groups, not services. Email (`zelavis/app/email`) is SMTP
+delivery with a durable outbox in each runtime's own System Store, so the
+Platform and every native App send with their own settings; see the Email
+Delivery guide. The bundled `@zelavis/marketplace`,
 `@zelavis/auth` and `@zelavis/ui` packages add the product Marketplace, Auth
 settings and dashboard, which owns the Server navigation. This assembly, plus official Project recipes such as
 `zelavis/app`, is what makes the reusable server framework the Zelavis
 Platform OS.
+
+Cloud capacity ships in this package behind the capacity adapter boundary. Platforms with
+an enrollment endpoint expose a revisioned machine policy (`/runtime/cloud/policy`,
+`client.cloud.policy` / `setPolicy`, `zelavis cloud policy` / `set-policy`) and the dashboard's
+Providers page. Hetzner uses the Alchemy bundle only on first use; the signed HTTPS webhook
+provider connects operator automation without loading it. Existing servers need no provider.
+Real Hetzner boot/provisioning remains unqualified; local fake-provider and browser tests cover
+the implemented flow. See the [node enrollment and capacity guide](https://zelavis.com/architecture/node-enrollment/).
 
 The Platform OS creates projects from services with `kind: "app"`. With the
 Node adapter, every project receives its own data directory and long-running
@@ -84,10 +95,11 @@ users can still sign in. New Platform accounts have the `customer` role and
 new App accounts have the `user` role, with no implicit grants.
 
 An administrator can replace another human account's access with
-`client.auth.admin.setAccountAccess(accountId, input)` or
-`zelavis auth set-account-access ACCOUNT --data JSON --json`.
-The input carries `expectedRevision`, one `role`, `permissions` and explicit
-`grants`. Read `accessRevision` through `auth.admin.accounts(accountId)`.
+`client.auth.admin.setAccess(accountId, input)` or
+`zelavis auth admin set-access ACCOUNT --data JSON --json`.
+The input carries `expectedRevision`, one `role`, `permissions`, explicit
+`grants` and `roleAssignments` (custom roles, each optionally for named
+Projects; `client.auth.admin.roles()` and `zelavis auth roles` list them). Read `accessRevision` through `auth.admin.accounts(accountId)`.
 Platform role labels are `customer`, `operator` and `reseller`. An App uses
 `user`. The administrator must hold every existing and requested capability.
 Changed access atomically invalidates earlier sessions. A matching no-op keeps
@@ -97,6 +109,18 @@ Platform owners can grant customers access to manage exact Project hostnames.
 Project Domains verifies a DNS TXT challenge before routing a hostname to the
 Project. The dashboard, JavaScript SDK and `zelavis projects` commands share
 the same domain operations.
+
+The Platform's **Server → Domains** registrar section uses the operator's own
+account to register, transfer in and explicitly renew domains. Namecheap is
+built into the Node adapter; plugins extend `zelavis/edge:registrar`. System-scoped
+`server.domains.view` reads inventory/orders, and `server.domains.purchase` owns
+connections, contacts and spending. `client.registrar`, `/runtime/registrar/*`
+and `zelavis registrar` share fresh price confirmation and durable idempotency;
+uncertain submissions are reconciled without resubmission. Credentials and
+contacts are encrypted, and transfer codes are never stored. Availability/pricing,
+registration, renewal and inventory passed Namecheap sandbox qualification on
+November 17, 2026; production registrar purchases remain unqualified. See the Domain
+Registration guide for recovery limits and the qualification command.
 
 Project account edits use `client.projects.setAccountAccess(projectId, accountId, input)`
 or `zelavis projects set-account-access PROJECT ACCOUNT --data JSON --json`.
@@ -128,10 +152,11 @@ attempt state and privacy-safe security events; administrators can inspect the
 audit stream and revoke individual or all account sessions without exposing
 stored token hashes.
 
-Credential recovery is provider-owned and endpoint-backed under
-`/zelavis/api/v1/auth/recovery/*`. Password plugins can opt into expiring,
-hashed one-time recovery tokens with an operator-supplied delivery callback;
-successful recovery revokes the account's active sessions.
+The built-in password provider sends single-use verification and recovery
+links through the runtime's own SMTP outbox. Verification is optional by
+default. The `emailVerification` registration setting can require it before
+issuing a session. Successful recovery changes the password and revokes
+the account's existing sessions.
 
 SQLite-compatible App drivers serialize top-level write transactions and
 enforce unique event-stream revisions. Raw `sql.execute()` accepts one
@@ -176,9 +201,8 @@ recipe driver: `parseRecipeManifest`, `defineRecipe`, `RecipeHost`, and
 `parseProcessPlan`. It validates contract 1 metadata, independent software
 versions, digest-pinned OCI declarations and supervised process plans.
 `selectRecipeMethod` selects an available named method at creation and refuses
-an unavailable explicit choice. Driver integration, persisting that choice in
-Project locks, and OCI execution remain planned; existing Projects still use
-`zelavis/adapters/project-runtime`.
+an unavailable explicit choice. Projects lock the method and software version.
+An OCI method also locks its image digest and HTTP port.
 WordPress remains a managed app with hosting-style controls; it does not mount
 Zelavis App database/auth/content services. Maintainers can refresh the recipe
 pin from the official WordPress version API with:
@@ -187,44 +211,36 @@ pin from the official WordPress version API with:
 pnpm --filter @zelavis/wordpress update:wordpress
 ```
 
-The recipe is intentionally independent of its native execution strategy so a
-future OCI driver can run the same Project kind without changing the creation
-API or dashboard model.
+### Zelavis Isolation
 
-Project records nevertheless own an explicit runtime assignment. Current App
-recipes and the local driver advertise only `native`; server policy selects the
-assignment for a new Project, and a request-level `docker` override is rejected
-before Zelavis claims the Project ID. A future Docker capability can therefore
-be enabled without changing existing Projects or silently migrating them.
+Open **Server → Isolation**, run `zelavis isolation list` or read
+`GET /zelavis/api/v1/runtime/isolation`. New bundled Apps prefer a qualified
+Firecracker guest, then Hardened Linux, then a trusted process. The minimum
+can exclude processes or require a guest. Each Project keeps its assigned
+mode until an explicit, verified migration. Isolated storage cannot be cloned
+or upgraded in place through a process driver.
 
-Deployment backend policy is server-owned. Administrators can inspect it under
-`/zelavis/server/runtimes` or through
-`GET /zelavis/api/v1/runtime/deployment-backends`. The Node adapter currently
-reports Zelavis Native plus a read-only Docker probe. Native is the enabled
-default; Docker cannot be enabled until a Docker Project driver and privileged
-Agent path exist. Ordinary Project creation does not accept a backend override.
+Docker defaults off. With a qualified local Agent, `zelavis isolation docker on`
+admits stateless HTTP recipes with a locally available digest-pinned OCI image.
+The Agent runs one read-only, resource-limited container on a dedicated bridge.
+Its port is published on loopback. Outbound traffic is unrestricted.
+Fabric controls placement. See [Project isolation](https://zelavis.com/architecture/isolation/).
 
 A Project recipe may declare isolation intent under
 `zelavis.project.isolation`: a minimum `boundary` (`process`, `os-container`,
 or `microvm`), `filesystem`, `process` and `network` requirements, and
 `resources` ceilings (`cpuMillicores`, `memoryMiB`, `pids`, `diskMiB`, each
-`{ limit, enforcement }`), each `required` or `advisory`. Backends advertise
+`{ limit, enforcement }`), each `required` or `advisory`. Drivers advertise
 per-resource `resourceControls`. The intent is validated when the
 package loads (unknown keys are refused) and locked with the exact recipe
-version. Only a backend capability reported as `available` satisfies a
+version. Only a driver capability reported as `available` satisfies a
 dimension; `planned` does not. A `required` shortfall refuses creation before
 the Project ID is claimed (HTTP 409, `ZelavisProjectIsolationError`) and
-refuses start and restart; Zelavis never falls back to weaker isolation. When
-the default backend falls short of a required item, creation selects the first
-other backend in the administrator's enabled order that is healthy, executable
-and satisfies it; existing Projects are never moved. Advisory shortfalls are
-reported in the Project record's
-`isolation` assessment. The assessment compares advertised capability, not
-enforcement proof; no shipped backend currently advertises hardened isolation,
-so required intent is refused everywhere today. The refusal body carries
-`code: "project.isolation.unsatisfied"` and the `isolation` assessment.
+refuses start and restart. Advisory shortfalls appear in the Project's
+`isolation` assessment. Required shortfalls return the same assessment with
+`code: "project.isolation.unsatisfied"`.
 
-Native Zelavis Apps upgrade their complete engine through the same live handover
+Process-mode Zelavis Apps upgrade their complete engine through the same live handover
 as the Platform. Managed app recipe updates refresh the Zelavis integration while
 the app keeps serving and owns its software updates. They stage and commit the
 verified recipe without provisioning, rewriting runtime configuration, or
@@ -256,19 +272,9 @@ context propagation, loads stay serialized with no deadline. Service setup
 hooks each have a 60-second deadline (`setupTimeoutMs`); a timeout fails
 composition naming the service and refuses its later `addEndpointGroup` calls.
 
-The current native driver is still intended for trusted applications on local
-or small self-hosted installations. Its capability report does not claim
-hardened filesystem, process, network, or resource isolation. The planned
-production-native backend adds per-Project Unix identities, Linux namespace/
-filesystem views, cgroup v2 limits, systemd supervision, and policy confinement
-behind a separately supervised Agent.
-
-Deployment backends are centralized under `zelavis/backends`, with built-in
-`native` and `docker` adapters and a shared registry/policy contract. That
-subpath is runtime-neutral: detection reads through injected
-`ZelavisBackendHostProbes`, which the Node adapter supplies. Lifecycle calls
-that carry only a Project ID route by the stored backend assignment and refuse
-a missing or malformed one instead of assuming native. The
+The runtime-neutral `zelavis/isolation` subpath uses injected
+`ZelavisIsolationHostProbes`. Lifecycle calls dispatch by the stored mode
+and refuse a missing or malformed assignment. The
 `zelavis/agent` surface provides stable Agent identity, operation-bound signed
 authority, and a durable lease-based operation journal. Agent records can be
 read through `/zelavis/api/v1/runtime/agent`. There is no general
@@ -510,7 +516,7 @@ Use scoped packages when building lower-level primitives, adapters, services, or
 
 ```ts
 import { zelavis } from "zelavis/sdk";
-import { authService } from "zelavis/app/identity";
+import { defineOAuthProviders } from "zelavis/auth";
 ```
 
 Plugins are standard npm packages configured via `package.json` manifests (`"type": "module"`, `"exports"`, and `"zelavis": { "kind": "plugin" }`).
@@ -612,7 +618,7 @@ That split is intentional:
 - the class is for real application code
 - the function is for internal/runtime-facing work
 
-Application code can use the core services through the runtime instance:
+Application code can use the subsystems through the runtime instance:
 
 ```ts
 const tenantDb = zv.db.forTenant("tenant_acme");
@@ -903,12 +909,103 @@ overlay remain within that operation; transactions remain shard-local.
 | --- | --- |
 | Memory | Synchronous checks and batch within the same engine instance. |
 | Node SQLite | Checks and writes inside `BEGIN IMMEDIATE`; independent local connections and SQLite processes are tested on macOS. |
-| LMDB | Checks and writes inside an abortable child transaction; local independent connections and process takeover are tested. Queued ordinary transaction callbacks alone do not guarantee rollback on callback failure. |
 | RocksDB bindings | Native exclusive process/file ownership plus a scoped permit around checks and batches. The evaluated binding shares permits across local handles for the same resolved directory. Concurrent process owners, shared filesystems, and remote takeover are unsupported. |
 
+SQLite ships with Node and is the default for local databases. To select
+RocksDB directly, install the optional `@harperfast/rocksdb-js` peer. When
+an App reserves its first new primary on another Node, that primary and
+later new primaries use RocksDB. The Agent installs the pinned binding on
+first use. Existing shards keep their engine and replicas inherit the
+engine of their primary.
+
+Workspace tests require both engines, including ordered scans over long
+keys and backup drills on a second host. A RocksDB scan can visit extra
+entries when long keys share the first 4 KiB. For large text you never filter or order by, declare the
+collection's indexed columns explicitly to avoid storing that text in keys.
+
+After building, run `pnpm --filter zelavis bench:fields` to measure selective
+reads, full reads, batched writes and encoded sizes on SQLite and RocksDB.
+The benchmark compares the current JSON payload with a field offset table
+and a layout that puts one large field last. Both alternatives live only in
+the benchmark. They speed up skipping a large field at a cost on small records.
+
+Tenant document queries use bounded local memory and share encrypted results
+through Fabric Agents by default in clusters. After a local miss, Zelavis learns
+which query shapes cost less to read directly and temporarily skips shared
+lookups and fills for those queries. It periodically checks one request, backs
+off while sharing stays slow and resumes sharing on a faster hit. Use `cache: { adaptive: false }` to keep
+sharing every eligible local miss. Pass `cache: { shared: false }`
+to `openNodeDatabase` for local caching alone, or `cache: false` to disable it.
+Redis and Valkey are optional shared providers through the `@redis/client` peer. See the
+[database guide](https://zelavis.com/api/database/#query-caching) for configuration.
+
+After building, run `pnpm --filter zelavis bench:cache` with `redis-server` and
+`valkey-server` on PATH. Set `ZELAVIS_TEST_REDIS_SERVER` and
+`ZELAVIS_TEST_VALKEY_SERVER` to executable paths to override discovery and
+include live provider tests in `pnpm run verify`. The benchmark starts isolated
+loopback servers and compares warm hits, cold misses and a 95% read workload
+across both engines with caching off, native, shared only and combined.
+`bench:api` disables the query cache for engine comparisons.
+
+For sustained document traffic, build first and run each engine separately on
+a disposable Linux volume with at least 12 GiB free. Each invocation creates a
+fresh database under the working directory and removes it when finished.
+The default document bodies total 1.75 GiB. To exceed available memory, use
+a 1.25 GiB VM with no swap or increase `ROWS_PER_TENANT` and the disk budget.
+
+```sh
+ENGINE=sqlite pnpm --filter zelavis bench:sustained
+ENGINE=rocksdb ROCKSDB_BUFFER_MIB=128 pnpm --filter zelavis bench:sustained
+PROFILE=paced ENGINE=rocksdb ROCKSDB_BUFFER_MIB=128 pnpm --filter zelavis bench:sustained
+PROFILE=paced ENGINE=sqlite pnpm --filter zelavis bench:sustained
+```
+
+The examples give RocksDB a shared 128 MiB write-buffer budget in the
+benchmark process. This does not cap total memory. Omit `ROCKSDB_BUFFER_MIB`
+to test the shipped defaults. On a 1.25 GiB guest without swap the Linux OOM
+killer terminated the default RocksDB run during loading. Only use a
+disposable VM for memory pressure tests.
+
+For a comparison at the shipped defaults with 3 GiB of document bodies,
+use a 2.5 GiB VM without swap and at least 14 GiB of free disk space.
+
+```sh
+ENGINE=rocksdb ROWS_PER_TENANT=12288 SECONDS_PER_PHASE=60 pnpm --filter zelavis bench:sustained
+ENGINE=sqlite ROWS_PER_TENANT=12288 SECONDS_PER_PHASE=60 pnpm --filter zelavis bench:sustained
+```
+
+Sixteen clients share four shards. Each Tenant defaults to 7,168 documents with
+16 KiB bodies. The capacity run disables query caching and measures 20% and
+50% updates under `crash`, then 20% under `power`. Ordered ten-document pages
+make up 5% of requests and the rest are point reads. The paced run uses local
+caching, `crash` durability, 20% updates and 300 scheduled requests per second.
+It directs 80% of point reads and updates to a hot 10% of each Tenant's data.
+Capacity latency measures time inside the API call. Paced latency starts at
+the scheduled arrival and includes queuing. Each phase has a ten-second warmup
+and 90 measured seconds by default. Override `SECONDS_PER_PHASE` to change the
+measurement length. The JSON lines include per-operation latency percentiles,
+ten-second throughput samples, Linux process I/O counters and disk usage
+after close. A reopen checks the last acknowledged update per Tenant.
+
+Run `pnpm --filter zelavis bench:cache:cluster` for two reader processes and two
+TLS Agent processes. The readers start from separate copies of a closed SQLite
+fixture at the same revision. The benchmark checks the serving tier for every
+mode and times first fills, reuse by the other reader and warm local hits. All
+processes run on one host. The Agent path uses pinned HTTPS, the disposable
+Redis and Valkey servers use authenticated loopback TCP. Run
+`pnpm --filter zelavis bench:cache:cluster --tls` with OpenSSL and TLS-enabled
+server binaries to compare all three over TLS. The provider tables disable
+automatic selection to isolate each path. The remaining tables compare automatic
+selection with forced sharing while the receiving reader's local storage is off,
+including a simulated 2 ms request delay through a local TCP proxy. The final
+table times 4,096 reads after learning, including every probe. It compares
+them with 2,048 direct reads before and 2,048 after the trial. The benchmark
+removes the delay on the active connection and verifies that sharing resumes.
+
 Generations are eight bytes and remain safe integers; activation refuses
-exhaustion at `Number.MAX_SAFE_INTEGER` or malformed state. A store written by
-another layout is refused, never upgraded: recreate it. Recovery must retain the
+exhaustion at `Number.MAX_SAFE_INTEGER` or malformed state. The engine refuses
+other layouts. Use the explicit Project upgrade to migrate published layouts
+or recreate development stores from unreleased layouts. Recovery must retain the
 current generation/session metadata; restoring an old authority snapshot is not
 a supported takeover procedure.
 
@@ -1010,8 +1107,7 @@ const client = createBrowserZelavisClient({
 const config = await client.runtime.config();
 ```
 
-The SDK also re-exports the runtime-neutral `zelavis/app/db` and
-`zelavis/app/identity` core APIs. Today that enables in-memory local development.
+Use the browser SDK's `client.auth` and `client.data(projectId)` for HTTP access to a runtime.
 Future browser storage adapters such as IndexedDB and SQLite WASM should attach
 to the same database driver boundary instead of creating a separate browser DB
 model.
@@ -1036,11 +1132,11 @@ These scripts compile only the selected SDK source entry and its imports. They
 are the current enforcement point for keeping browser and native-fetch SDK
 surfaces separate from UI, host runtimes, and local server adapters.
 
-Runtime resources now also feed real core-service persistence in the high-level `Zelavis` class:
+Runtime resources also feed subsystem persistence in the high-level `Zelavis` class:
 
 - dashboard settings persist through the Platform System Store, or through a configured KV resource in runtimes without a System Store
-- the storage core service can expose local file storage through the Zelavis API
-- website pages can persist through local files when no database core service is configured
+- the storage subsystem can expose local file storage through the Zelavis API
+- website pages can persist through local files when no database subsystem is configured
 
 The dashboard settings endpoint exposes runtime-editable dashboard preferences:
 
@@ -1113,7 +1209,7 @@ Zelavis dashboard internals.
 
 `menu.path` and `menu.page.file` intentionally mean different things:
 
-- `menu.path` is the dashboard URL. Core services whose screens already ship
+- `menu.path` is the dashboard URL. System services whose screens already ship
   with `@zelavis/ui` should use this without `menu.page`; the dashboard renders
   the local React Router route directly and no iframe is mounted.
 - `menu.page.file` is a browser-extension-style HTML entry file inside the
@@ -1177,7 +1273,7 @@ service-owned endpoint returns a JSON menu fragment:
 }
 ```
 
-When a file storage resource exists, Zelavis can also expose a built-in storage core service:
+When a file storage resource exists, Zelavis can also expose the built-in storage subsystem:
 
 ```txt
 GET /zelavis/api/v1/storage/files
@@ -1233,7 +1329,7 @@ native App cards. SDK `client.projects.versions(id?)` and
 Choices are qualified installed engines; each uses its matching bundled recipe.
 The default for new Apps is the latest available engine. An installation without
 the persistent host needs one full installer run with a restart before it can use
-live updates. See the [update architecture](../../website/src/content/docs/architecture/updates.md).
+live updates. See the [update architecture](../../website/pages/architecture/updates/index.md).
 
 The dashboard, project registry, Platform settings, and service registry state
 persist through the separate System Store. Zelavis App capabilities run inside
@@ -1246,7 +1342,7 @@ from `zelavis/sdk` while a package is loaded. The manifest namespace owns its
 generated routes, and the existing SDK and CLI discover those operations.
 Use `{ routes: false }` for local authoring helpers and `operations.create`
 for explicit schemas, response codes, and route contracts. See the
-[plugin API guide](../../website/src/content/docs/guides/plugin-api.md).
+[plugin API guide](../../website/pages/guides/plugin-api/index.md).
 
 Running local Projects receive a separate HTTP preview port from Zelavis Edge.
 The dashboard's Site and managed Admin links use its browser hostname and that
@@ -1255,3 +1351,16 @@ Project's private loopback target. The port survives Project and Platform
 restarts, closes while stopped, and is removed on deletion. Previews follow the
 Platform's listen host; remote Node previews are unavailable. Preview HTTP is
 separate from hostname and HTTPS configuration.
+
+## License
+
+The Zelavis Platform is licensed under the GNU Affero General Public License v3.0
+only (`LICENSE`, `AGPL-3.0-only`). The client SDK (`zelavis/sdk*`), authoring
+contracts (`zelavis/service`, `zelavis/recipe`), and their runtime helpers are
+licensed under the MIT License (`LICENSE-MIT`), which also includes an AGPLv3
+Section 7 plugin exception for independent services and plugins. Third-party
+derived authentication source files remain under the Apache License, Version 2.0
+(`LICENSE-APACHE`): each carries its provenance header, `src/auth/upstream.json`
+records them, and `NOTICE` carries the attribution. The package's SPDX expression
+is therefore `AGPL-3.0-only AND MIT AND Apache-2.0`. Commercial licenses without
+AGPL obligations are available via `licensing@zelavis.com`.

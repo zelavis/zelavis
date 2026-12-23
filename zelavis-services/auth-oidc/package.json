@@ -1,6 +1,6 @@
 {
   "name": "@zelavis/app-auth-oidc",
-  "version": "2.0.0-alpha.4",
+  "version": "2.0.0-alpha.5",
   "private": false,
   "description": "OIDC/JWKS bearer authentication plugin for Zelavis.",
   "license": "MIT",
@@ -10,12 +10,12 @@
   "zelavis": {
     "kind": "plugin",
     "capabilities": [
-      "zelavis/identity:credentials"
+      "zelavis/auth:authenticator"
     ],
     "namespace": "oidc",
     "marketplace": {
-      "title": "OpenID Connect Sign-in",
-      "summary": "Let people sign in with any OpenID Connect provider, or verify bearer tokens from one.",
+      "title": "OpenID Connect Bearer Tokens",
+      "summary": "Accept bearer tokens issued by any OpenID Connect provider.",
       "categories": [
         "auth",
         "identity",
@@ -55,7 +55,7 @@
     "url": "https://github.com/zelavis/zelavis/issues"
   },
   "peerDependencies": {
-    "zelavis": ">=2.0.0-alpha.44"
+    "zelavis": ">=2.0.0-alpha.47"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

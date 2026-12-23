@@ -184,7 +184,7 @@ async function main() {
   await chmod(join(options.output, "bin", "zelavis"), 0o755);
   await chmod(join(options.output, "share", "uninstall.sh"), 0o755);
 
-  const { sealNodeRuntimeArtifact } = await import(pathToFileURL(join(options.output, "platform", "dist", "adapters", "_node-runtime-artifact.js")));
+  const { sealNodeRuntimeArtifact } = await import(pathToFileURL(join(options.output, "platform", "dist", "adapters", "runtime", "_node-runtime-artifact.js")));
   const { Effect } = await import(pathToFileURL(createRequire(join(options.output, "platform", "package.json")).resolve("effect")).href);
   await Effect.runPromise(sealNodeRuntimeArtifact(options.output));
 

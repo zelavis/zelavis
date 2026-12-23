@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 import { createWriterLeaseRoutes } from "../dist/platform/writer-lease-routes.js";
 import { systemStoreLeaseAudit, systemStoreLeaseStore } from "../dist/platform/writer-lease-store.js";
 

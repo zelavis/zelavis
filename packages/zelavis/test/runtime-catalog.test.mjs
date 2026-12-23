@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import test from "node:test";
 import { chmod, mkdtemp, mkdir, readFile, writeFile, symlink, unlink, rm, realpath, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { Effect } from "effect";
-import { createNodeRuntimeCatalog } from "../dist/adapters/_node-runtime-catalog.js";
-import { sealNodeRuntimeArtifact, verifyNodeRuntimeArtifact } from "../dist/adapters/_node-runtime-artifact.js";
+import { createNodeRuntimeCatalog } from "../dist/adapters/runtime/_node-runtime-catalog.js";
+import { sealNodeRuntimeArtifact, verifyNodeRuntimeArtifact } from "../dist/adapters/runtime/_node-runtime-artifact.js";
 
 // Integrity/selection fixture, not a executable release qualification. Real
 // process handovers and staged installed distributions have separate tests.
@@ -62,6 +65,26 @@ test("dependency-link changes and byte changes invalidate an engine lock", async
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("the Project verifier exits with only execution paths and checks the next selection again", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "zelavis-engine-verifier-"));
+  const verifier = fileURLToPath(new URL("../dist/adapters/runtime/_node-project-engine-verifier.js", import.meta.url));
+  const exec = promisify(execFile);
+  const verify = (...args) => exec(process.execPath, [verifier, directory, "false", ...args], { timeout: 30_000 });
+  try {
+    const { root, selected } = await release(directory, "1.0.0");
+    const expected = { executable: join(root, "runtime/node/bin/node"),
+      worker: join(root, "platform/dist/adapters/_node-runtime-worker.js"),
+      module: join(root, "platform/dist/adapters/_node-project-engine.js"), cwd: root };
+    assert.deepEqual(JSON.parse((await verify(selected.version)).stdout), expected);
+    assert.deepEqual(JSON.parse((await verify(selected.version, selected.digest)).stdout), expected);
+    await assert.rejects(verify(selected.version, `sha256:${"0".repeat(64)}`), /differs from its exact engine lock/);
+    await writeFile(expected.module, "modified engine");
+    await assert.rejects(verify(selected.version, selected.digest), /file digest mismatch/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("unqualified protocols, redirected release directories and escaping dependency links are refused", async () => {
   const directory = await mkdtemp(join(tmpdir(), "zelavis-engine-protocol-"));
   try {
@@ -96,12 +119,18 @@ test("an exact engine selects its own verified App recipe and refuses altered re
 test("a release declares the data format it writes, and one that declares none is read as the format every earlier release wrote", async () => {
   const directory = await mkdtemp(join(tmpdir(), "zelavis-engine-format-"));
   try {
-    const { CURRENT_FORMAT } = await import("../dist/db/kv-store.js");
+    const { CURRENT_FORMAT } = await import("../dist/db/format.js");
     const { root } = await release(directory, "3.0.0");
     const catalog = createNodeRuntimeCatalog({ directory, rootOwned: false });
     assert.equal(await Effect.runPromise(catalog.dataFormat("3.0.0")), CURRENT_FORMAT, "a newly sealed artifact declares this build's format");
     const file = join(root, "runtime-artifact.json");
     const artifact = JSON.parse(await readFile(file, "utf8"));
+    const before = await stat(file);
+    artifact.metadata.dataFormat = 9;
+    await writeFile(file, `${JSON.stringify(artifact)}\n`);
+    await utimes(file, before.atime, before.mtime);
+    assert.equal((await stat(file)).size, before.size);
+    assert.equal(await Effect.runPromise(catalog.dataFormat("3.0.0")), 9, "a same-size rewrite with restored mtime refreshes the advertisement");
     delete artifact.metadata.dataFormat;
     await writeFile(file, `${JSON.stringify(artifact)}\n`);
     assert.equal(await Effect.runPromise(catalog.dataFormat("3.0.0")), 2, "alpha.5 to alpha.42 declared nothing and wrote format 2");
@@ -112,7 +141,7 @@ test("a release declares the data format it writes, and one that declares none i
 test("a bound App starts on the engine that wrote its data across a layout change, and follows the Platform otherwise", async () => {
   const directory = await mkdtemp(join(tmpdir(), "zelavis-bound-engine-"));
   try {
-    const { chooseBoundEngine } = await import("../dist/adapters/_node-bound-engine.js");
+    const { chooseBoundEngine } = await import("../dist/adapters/runtime/_node-bound-engine.js");
     const { ZELAVIS_VERSION } = await import("../dist/version.js");
     const older = await release(directory, "1.0.0");
     await release(directory, ZELAVIS_VERSION);
@@ -139,7 +168,7 @@ test("a bound App starts on the engine that wrote its data across a layout chang
     assert.equal(held.version, "1.0.0", "format 2 data stays on the engine that wrote it, not the Platform's");
     assert.match(held.heldReason, /format 2.*older.*recipe is upgraded/);
 
-    const { CURRENT_FORMAT } = await import("../dist/db/kv-store.js");
+    const { CURRENT_FORMAT } = await import("../dist/db/format.js");
     await declare("1.0.0", CURRENT_FORMAT);
     assert.deepEqual(await select(), { version: ZELAVIS_VERSION }, "equal formats keep following the Platform");
 
@@ -216,4 +245,33 @@ test("a file larger than one whole read is streamed, and its digest is held to t
     await writeFile(big, bytes);
     await assert.rejects(Effect.runPromise(verifyNodeRuntimeArtifact(value.root, selected)), /file digest mismatch: platform\/dist\/large\.bin/);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("verifying a release runs its inventory walk and hashing off a busy main event loop", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "zelavis-engine-busy-loop-"));
+  let busy = true;
+  const spin = () => {
+    if (!busy) return;
+    const until = Date.now() + 12;
+    while (Date.now() < until) { /* hold the main event loop */ }
+    setTimeout(spin, 1);
+  };
+  try {
+    const value = await release(directory, "1.0.0");
+    await mkdir(join(value.root, "platform/dist/many"), { recursive: true });
+    await Promise.all(Array.from({ length: 250 }, (_, index) =>
+      writeFile(join(value.root, `platform/dist/many/file-${index}.js`), `export const n = ${index};\n`)));
+    const artifact = await Effect.runPromise(sealNodeRuntimeArtifact(value.root));
+    const selected = { version: "1.0.0", digest: artifact.digest };
+    // Warm the verifier worker first so startup overhead is excluded from the busy-loop budget.
+    await Effect.runPromise(verifyNodeRuntimeArtifact(value.root, selected));
+    const started = Date.now();
+    spin();
+    await Effect.runPromise(verifyNodeRuntimeArtifact(value.root, selected));
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 1500, `expected off-loop verification to finish under 1500ms while main loop is busy, took ${elapsed}ms`);
+  } finally {
+    busy = false;
+    await rm(directory, { recursive: true, force: true });
+  }
 });

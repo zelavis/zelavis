@@ -8,7 +8,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { annotateAgentUpdate } from "./_agent-update.js";
+import { annotateAgentUpdate } from "./agent/_agent-update.js";
 
 import {
   compareVersions,

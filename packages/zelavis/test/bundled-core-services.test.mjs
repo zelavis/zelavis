@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   resolveBundledServiceDirectory,
   resolveLocalPackageManifest,
-} from "../dist/adapters/_local-runtime.js";
+} from "../dist/adapters/services/local-services.js";
 
 const distributionRoot = fileURLToPath(new URL("..", import.meta.url));
 

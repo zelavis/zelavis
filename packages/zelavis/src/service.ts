@@ -1,6 +1,8 @@
+import type { ZelavisServerPlugin } from "./core/runtime/lifecycle.js";
+import type { ZelavisServiceSecrets } from "./platform/service-secrets.js";
 import { parseRecipeManifest, type RecipeManifest } from "./core/recipe/index.js";
 import { Effect } from "effect";
-import { IntegrationFailure, present, integrationValue } from "./core/runtime/effect-boundary.js";
+import { IntegrationFailure, integration, integrationValue, present, unwrapFailure } from "./core/runtime/effect-boundary.js";
 import { normalizeProjectHostPackages } from "./project-host-packages.js";
 import type { ZelavisServiceStore } from "./platform/service-store.js";
 import type { ZelavisHostOperationRecord, ZelavisHostOperationSubmitInput } from "./platform/host-operations.js";
@@ -18,12 +20,25 @@ import {
   validatePluginPackageManifest,
   resolvePackageExportsEntry,
   validatePluginNamespace,
+  readPluginEntrySource,
   type ZelavisPackageManifest,
 } from "./core/service/manifest.js";
+import {
+  extractModuleJsDocs,
+  MAX_DOCSTRING_SOURCE_CHARS,
+} from "./core/runtime/docstring.js";
 import {
   createPluginExecutionContext,
   activePluginStorage,
 } from "./core/service/context.js";
+import {
+  getPluginIsolateEvaluator,
+  PluginIsolateCrashError,
+  PluginIsolateOverloadError,
+  PluginIsolateRevokedError,
+  PluginIsolateTimeoutError,
+  PluginIsolateValidationError,
+} from "./core/service/isolate.js";
 import type {
   ZelavisAnyRuntimeServiceInput,
   ZelavisEndpointGroupInput,
@@ -128,6 +143,7 @@ export interface ZelavisServiceRegistryEntry<TContext = unknown> {
     marketplace?: ZelavisServiceMarketplaceMetadata;
     project?: ZelavisProjectRecipeDefinition;
     capabilities?: readonly ZelavisServiceCapability[];
+    principal?: { readonly permissions: readonly string[] };
     setup?: (
       context: TContext,
     ) =>
@@ -217,7 +233,7 @@ export interface ZelavisServiceSetupPlatformContext {
 export interface ZelavisServiceSetupCoreContext {
   database?: unknown;
   /** Native Project APIs. Using them is reflected in the existing dashboard. */
-  auth?: import("./app/identity/index.js").IdentityApi;
+  auth?: import("./auth/subsystem.js").AuthServiceApi;
   storage?: import("./index.js").ZelavisFileStorage;
   workloads?: import("./app/workloads/workloads-service.js").WorkloadsApi;
   /**
@@ -227,6 +243,9 @@ export interface ZelavisServiceSetupCoreContext {
    * service that received it, so a plugin cannot reach another one's records.
    */
   store?: ZelavisServiceStore;
+  secrets?: ZelavisServiceSecrets;
+  /** Platform API requests as this service's approved account, or anonymously. */
+  fetch?: (input: Request) => Promise<Response>;
   /**
    * Present when the manifest names host operations (`zelavis.hostOperations`) and the host has an operation
    * Agent. A plugin asks for the operations it was allowed to name, on behalf of the caller whose request it is
@@ -250,6 +269,8 @@ export interface ZelavisServiceSetupContext {
   platform: ZelavisServiceSetupPlatformContext;
   core: ZelavisServiceSetupCoreContext;
   endpointGroups: readonly ZelavisEndpointGroupInput<any>[];
+  /** Contributes a worker through the existing runtime lifecycle; start and cleanup belong to that runtime. */
+  addRuntimePlugin: (plugin: ZelavisServerPlugin) => void;
   addEndpointGroup: (endpointGroup: ZelavisEndpointGroupInput<any>) => void;
   addEndpointGroups: (endpointGroups: readonly ZelavisEndpointGroupInput<any>[]) => void;
 }
@@ -369,6 +390,7 @@ export function resolveServiceModule<TContext = unknown>(
       marketplace: (manifest.zelavis as any)?.marketplace,
       project: manifestProjectRecipe(manifest),
       capabilities: (manifest.zelavis?.capabilities as any) ?? [],
+      principal: manifest.zelavis?.principal,
       setup: module as any,
       ...frontendServiceFields(manifest),
     }) as any;
@@ -411,6 +433,7 @@ export function resolveServiceModule<TContext = unknown>(
       marketplace: (raw.marketplace as any) ?? (manifest?.zelavis as any)?.marketplace,
       project: (raw.project as any) ?? (manifest ? manifestProjectRecipe(manifest) : undefined),
       capabilities: ((raw.capabilities ?? manifest?.zelavis?.capabilities) as any) ?? [],
+      principal: manifest?.zelavis?.principal,
       app: raw.app as any,
       setup: setupFn,
       ...(manifest ? frontendServiceFields(manifest) : {}),
@@ -482,6 +505,8 @@ export function loadPluginPackage(options: {
   specifier?: string;
   importer?: (entry: string) => Promise<unknown>;
   packageDir?: string;
+  /** Optional raw JavaScript/TypeScript entry source used to extract JSDoc metadata. */
+  entrySource?: string;
   /** Host configuration passed to the package's per-load SDK registration hook. */
   configuration?: unknown;
   /** Trust is granted by the host, never by a package export. */
@@ -491,11 +516,45 @@ export function loadPluginPackage(options: {
    * Enforced only with async-propagating context storage.
    */
   admissionTimeoutMs?: number;
+  /**
+   * When true, requires preflight evaluation in a bounded worker isolate before
+   * importing into the host runtime. Defaults to automatic preflight for
+   * runtime-installed `"extension"` packages when an isolate evaluator is
+   * installed and no custom `importer` is provided.
+   */
+  isolate?: boolean;
+  /** Host-approved grants intersected with the package's requested permissions during isolated preflight. */
+  allowedGrants?: readonly string[];
+  /** Live revocation check evaluated before and during isolated admission. */
+  isRevoked?: () => boolean;
 }): Promise<Readonly<ZelavisServiceRegistryEntry<any>["service"]>> {
   return present(Effect.gen(function* (): Effect.fn.Return<Readonly<ZelavisServiceRegistryEntry<any>["service"]>, IntegrationFailure | ZelavisPluginAdmissionError> {
   const manifest = validatePluginPackageManifest(options.manifest);
   const rawEntrypoint = resolvePackageExportsEntry(manifest.exports);
-  const context = createPluginExecutionContext(manifest);
+  const inlineSource = (() => {
+    if (typeof options.entrySource === "string") return options.entrySource;
+    const attached = readPluginEntrySource(manifest);
+    if (typeof attached === "string") return attached;
+    if (rawEntrypoint.startsWith("data:text/javascript")) {
+      const commaIndex = rawEntrypoint.indexOf(",");
+      if (commaIndex > 0) {
+        const header = rawEntrypoint.slice(0, commaIndex);
+        const payload = rawEntrypoint.slice(commaIndex + 1);
+        if (payload.length <= MAX_DOCSTRING_SOURCE_CHARS) {
+          try {
+            return header.includes(";base64") ? atob(payload) : decodeURIComponent(payload);
+          } catch {
+            return undefined;
+          }
+        }
+      }
+    }
+    return undefined;
+  })();
+  const context = createPluginExecutionContext(
+    manifest,
+    inlineSource ? extractModuleJsDocs(inlineSource) : undefined,
+  );
 
   const initialPackageDir =
     options.packageDir ??
@@ -512,6 +571,54 @@ export function loadPluginPackage(options: {
     options.importer ??
     ((specifier: string) => import(specifier));
 
+  const timeoutMs = options.admissionTimeoutMs ?? DEFAULT_PLUGIN_ADMISSION_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
+    return yield* new IntegrationFailure(new TypeError("admissionTimeoutMs must be a positive integer."));
+  }
+
+  const evaluator = getPluginIsolateEvaluator();
+  const shouldPreflightInIsolate =
+    options.isolate === true ||
+    (options.isolate !== false &&
+      options.scope === "extension" &&
+      !options.importer &&
+      evaluator !== undefined);
+
+  if (shouldPreflightInIsolate) {
+    if (!evaluator) {
+      return yield* new IntegrationFailure(
+        new ZelavisPluginAdmissionError(
+          `Package "${manifest.name}" requires an isolated worker evaluator, but none is installed in this host runtime.`,
+        ),
+      );
+    }
+    const preflightResult = yield* Effect.result(
+      integration(() =>
+        evaluator.preflight({
+          manifest,
+          entrypoint,
+          configuration: options.configuration,
+          timeoutMs,
+          allowedGrants: options.allowedGrants,
+          isRevoked: options.isRevoked,
+        }),
+      ),
+    );
+    if (preflightResult._tag === "Failure") {
+      const cause = unwrapFailure(preflightResult.failure);
+      if (
+        cause instanceof PluginIsolateTimeoutError ||
+        cause instanceof PluginIsolateOverloadError ||
+        cause instanceof PluginIsolateRevokedError ||
+        cause instanceof PluginIsolateValidationError ||
+        cause instanceof PluginIsolateCrashError
+      ) {
+        return yield* new IntegrationFailure(new ZelavisPluginAdmissionError(cause.message));
+      }
+      return yield* Effect.fail(preflightResult.failure);
+    }
+  }
+
   const asyncContext = activePluginStorage.propagatesAsyncContext === true;
   yield* acquireLoadSlot(asyncContext ? ASYNC_CONTEXT_LOAD_CONCURRENCY : 1);
   const moduleResult: unknown = yield* Effect.gen(function* (): Effect.fn.Return<unknown, IntegrationFailure | ZelavisPluginAdmissionError> {
@@ -526,10 +633,6 @@ export function loadPluginPackage(options: {
       return module;
     })));
     if (!asyncContext) return yield* integrationValue(evaluation);
-    const timeoutMs = options.admissionTimeoutMs ?? DEFAULT_PLUGIN_ADMISSION_TIMEOUT_MS;
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
-      return yield* new IntegrationFailure(new TypeError("admissionTimeoutMs must be a positive integer."));
-    }
     // The abandoned evaluation may still settle later; nothing waits for it
     // once the deadline passes, and its rejection is handled here.
     return yield* Effect.callback<unknown, IntegrationFailure>((resume) => {
@@ -578,7 +681,7 @@ export function loadPluginPackage(options: {
     return yield* new IntegrationFailure(new TypeError(`Package "${manifest.name}" cannot override its manifest namespace.`));
   }
 
-  for (const field of ["name", "namespace", "version", "kind", "basePath", "scope", "capabilities", "hostOperations", "marketplace", "project", "packageDir"]) {
+  for (const field of ["name", "namespace", "version", "kind", "basePath", "scope", "capabilities", "principal", "hostOperations", "marketplace", "project", "packageDir"]) {
     if (exportObj?.[field] !== undefined) {
       return yield* new IntegrationFailure(new TypeError(`Package "${manifest.name}" must declare ${field} through its manifest or host loading options, not a module export.`));
     }
@@ -611,6 +714,7 @@ export function loadPluginPackage(options: {
     kind: manifest.zelavis?.kind ?? "plugin",
     packageDir,
     capabilities,
+    principal: manifest.zelavis?.principal,
     ...(manifest.zelavis?.hostOperations ? { hostOperations: Object.freeze([...manifest.zelavis.hostOperations]) } : {}),
     marketplace,
     basePath: manifest.zelavis?.namespace ? `/plugins/${manifest.zelavis.namespace}` : undefined,
@@ -858,6 +962,8 @@ export interface ActivateServiceRegistryOptions {
   domainBindings?: DomainBindingStore;
   /** Builds the durable store a named service is given. */
   serviceStore?: (serviceName: string) => ZelavisServiceStore;
+  serviceSecrets?: (serviceName: string) => ZelavisServiceSecrets;
+  serviceFetch?: (serviceName: string) => (input: Request) => Promise<Response>;
   /** Builds the host-operation handle a service whose manifest names operations is given. */
   hostOperations?: (serviceName: string, allowed: readonly string[]) => ZelavisServiceHostOperations | undefined;
   /**
@@ -879,18 +985,22 @@ export function activateServiceRegistry<
     | "endpointGroups"
     | "addEndpointGroup"
     | "addEndpointGroups"
+    | "addRuntimePlugin"
   >,
   options: ActivateServiceRegistryOptions = {},
 ): Promise<{
   registry: readonly Readonly<ZelavisServiceRegistryEntry<TContext>>[];
   services: readonly ZelavisAnyRuntimeServiceInput[];
   endpointGroups: readonly ZelavisEndpointGroupInput<any>[];
+  plugins: readonly ZelavisServerPlugin[];
 }> {
   return present(Effect.gen(function* (): Effect.fn.Return<{
     registry: readonly Readonly<ZelavisServiceRegistryEntry<TContext>>[];
     services: readonly ZelavisAnyRuntimeServiceInput[];
     endpointGroups: readonly ZelavisEndpointGroupInput<any>[];
+    plugins: readonly ZelavisServerPlugin[];
   }, IntegrationFailure | ZelavisPluginAdmissionError> {
+  const runtimePlugins: ZelavisServerPlugin[] = [];
   const activatedServices: ZelavisAnyRuntimeServiceInput[] = [];
   const activatedEndpointGroups: ZelavisEndpointGroupInput<any>[] = [];
   const installedServices = [...registry]
@@ -956,6 +1066,8 @@ export function activateServiceRegistry<
       // registry knows, rather than by a plugin naming one for itself.
       core: {
         ...((context as unknown as ZelavisServiceSetupContext).core ?? {}),
+        ...(options.serviceSecrets ? { secrets: options.serviceSecrets(entry.service.name) } : {}),
+        ...(options.serviceFetch ? { fetch: options.serviceFetch(entry.service.name) } : {}),
         ...(options.serviceStore
           ? { store: options.serviceStore(entry.service.name) }
           : {}),
@@ -971,6 +1083,11 @@ export function activateServiceRegistry<
       endpointGroups: activatedEndpointGroups,
       addEndpointGroup,
       addEndpointGroups,
+      addRuntimePlugin: (plugin: ZelavisServerPlugin) => {
+        if (setupAbandoned) throw admissionRefusal(`Service "${entry.service.name}" setup exceeded its deadline.`);
+        if (typeof plugin !== "function" || runtimePlugins.length >= 128) throw admissionRefusal("Invalid or excessive runtime plugin contribution.");
+        runtimePlugins.push(plugin);
+      },
     } as TContext));
     // An abandoned setup may still settle later; its rejection is handled here
     // and nothing waits for it once the deadline passes.
@@ -996,6 +1113,7 @@ export function activateServiceRegistry<
 
   return {
     registry,
+    plugins: Object.freeze([...runtimePlugins]),
     services: Object.freeze([...activatedServices]),
     endpointGroups: Object.freeze([...activatedEndpointGroups]),
   };

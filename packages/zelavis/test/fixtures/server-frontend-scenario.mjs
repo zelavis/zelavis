@@ -21,6 +21,7 @@ const dist = join(
   "..",
   "dist",
   "adapters",
+  "projects",
   "_local-project-runtime.js",
 );
 const { createLocalProjectRuntime } = await import(dist);

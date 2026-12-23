@@ -8,12 +8,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
+import { Effect } from "effect";
+import { httpShardChannel } from "../dist/db/shard-authority-http.js";
+import { openNodeDatabase } from "../dist/db/node-host.js";
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
-import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
+import { createFileMasterSecretProvider } from "../dist/adapters/storage/_node-master-secret.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
+import { createRemoteProjectAgent } from "../dist/adapters/agent/_remote-project-agent.js";
 import { mintAppShardCapability } from "../dist/platform/app-shard-capability.js";
-import { loadPlatformMasterSecret } from "../dist/platform/master-secret.js";
+import { attachMasterSecretProvider, loadPlatformMasterSecret } from "../dist/platform/master-secret.js";
 
 const run = promisify(execFile);
 const OWNER = { principal: { id: "owner", type: "user", roles: ["owner"], permissions: ["*"] } };
@@ -32,12 +36,14 @@ const until = async (read, accept, what, deadline = 60_000) => {
 
 test("a Project's shard channel honours only its current writer, reissues after a restart and is cleaned up with the Project", { timeout: 240_000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "zv-shard-routes-"));
+  const masterSecretProvider = createFileMasterSecretProvider(join(root, "config", "master.key"));
   const saved = process.env.ZELAVIS_APP_SHARDS_URL;
   let zv, agent, store;
   t.after(async () => {
     if (saved === undefined) delete process.env.ZELAVIS_APP_SHARDS_URL; else process.env.ZELAVIS_APP_SHARDS_URL = saved;
     await zv?.close();
     await agent?.close();
+    await store?.close?.();
     await rm(root, { recursive: true, force: true });
   });
   const keyFile = join(root, "tls.key"), certFile = join(root, "tls.crt");
@@ -50,6 +56,7 @@ test("a Project's shard channel honours only its current writer, reissues after 
   process.env.ZELAVIS_APP_SHARDS_URL = "http://127.0.0.1:3000/zelavis/api/v1";
   zv = new Zelavis({ adapter: nodeAdapter({
     dataDirectory: join(root, "platform"),
+    masterSecretProvider,
     projects: { remoteDispatch: { localNodeId: "node-a", nodes: { "node-b": { url: agent.address, agentId: "agent-b", caFile: certFile } } } },
   }) });
   const asOwner = async (method, path, body) => {
@@ -58,6 +65,7 @@ test("a Project's shard channel honours only its current writer, reissues after 
   };
   assert.equal((await asOwner("GET", "/config")).status, 200);
   store = createLocalSqliteSystemStore({ filename: join(root, "platform", "system", "zelavis.sqlite") });
+  attachMasterSecretProvider(store, masterSecretProvider);
   trust = (await store.get("fabric.agent-trust.v1", "platform")).value;
   const secret = await loadPlatformMasterSecret(store);
 
@@ -80,6 +88,27 @@ test("a Project's shard channel honours only its current writer, reissues after 
 
   // Nothing is allowed until the operator allows it.
   const token = await capability();
+  const appShards = { apiRoot: "http://127.0.0.1/zelavis/api/v1", token, projectId: "shardp",
+    fetch: (url, init) => zv.fetch(new Request(url, init)) };
+  const discover = token => httpShardChannel({ ...appShards, token }).discoverCache;
+  await assert.rejects(Effect.runPromise(discover("invalid")));
+  const discovery = discover(token);
+  const roster = await Effect.runPromise(discovery);
+  assert.deepEqual(roster.peers.map(peer => peer.nodeId), ["node-b"]);
+  assert.equal((await channel("GET", "shardp", token)).body.directory, undefined);
+  const app = { directory: join(root, "cache-db"), backups: false, crossTenantRefresh: false, appShards };
+  for (const warm of [false, true]) {
+    const db = await openNodeDatabase(app);
+    try {
+      const docs = db.api.forTenant("t").documents;
+      if (!warm) {
+        await docs.createCollection({ name: "items" });
+        await docs.insert({ collection: "items", id: "1", data: { body: "project" } });
+      }
+      assert.equal((await docs.findMany({ collection: "items" }))[0].data.body, "project");
+      assert.equal(db.cacheStats().sharedHits, Number(warm));
+    } finally { await db.close(); }
+  }
   const reserve = (shardId, operationId, ranges, revision) => ({
     protocolVersion: 1, intent: "allocate", operationId, projectId: "shardp", shardId, virtualRanges: ranges, mapVersion: 1, expectedRevision: revision,
     resources: { cpuCores: 1, memoryBytes: 1_000_000, diskBytes: 1_000_000 }, durability: "crash",

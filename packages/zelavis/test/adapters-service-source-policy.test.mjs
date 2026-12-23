@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { createLocalRuntimeServiceImporter } from "../dist/adapters/_local-runtime.js";
+import { createLocalRuntimeServiceImporter } from "../dist/adapters/services/local-services.js";
 
 test("managed source policy checks physical targets while allowing internal links and explicit filesystem sources", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "zelavis-physical-source-"));

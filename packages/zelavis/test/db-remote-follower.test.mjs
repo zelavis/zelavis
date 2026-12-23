@@ -15,6 +15,7 @@ import { makeMemoryStore, memoryKvEngine } from "../dist/db/engines/memory-kv.js
 import { openShardOverKv } from "../dist/db/kv-store.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { openTemporaryDatabase, temporaryDatabaseDirectory } from "./_database.mjs";
+import { engineAvailable } from "./_engine-available.mjs";
 import { leaderFetch } from "./fixtures/leader-routes.mjs";
 
 const run = (effect) => Effect.runPromise(Effect.scoped(effect));
@@ -87,6 +88,32 @@ test("a follower on another host seeds, carries on and acknowledges through the 
   await assert.rejects(transport.records("acme", { limit: 0 }), (error) => error.status === 400);
   await assert.rejects(transport.acknowledge("acme", { follower: "", position: 1 }), (error) => error.status === 400);
 });
+
+for (const [source, target] of [["sqlite", "rocksdb"], ["rocksdb", "sqlite"]]) {
+  test(`a ${target} follower tracks a ${source} leader over the follower transport`,
+    { skip: engineAvailable("@harperfast/rocksdb-js") ? false : "rocksdb is not installed" }, async (t) => {
+      const leader = await openTemporaryDatabase(t, { engine: { name: source }, crossTenantRefresh: false });
+      const follower = await openTemporaryDatabase(t, { engine: { name: target }, crossTenantRefresh: false });
+      await posts(leader.api, "acme", 1, 10);
+      const transport = transportOf(leaderFetch(leader.api));
+      const loop = Effect.runFork(follower.database.followers.follow(remoteLeader(transport, "acme"), {
+        partition: "acme", interval: "20 millis",
+      }));
+      try {
+        await until("the initial cross-engine copy", async () => (await idsOf(follower.api, "acme")).length === 10);
+        const docs = leader.api.forTenant("acme").documents;
+        await docs.update({ collection: "posts", id: "p1", data: { rank: 100 } });
+        await docs.delete({ collection: "posts", id: "p2" });
+        await until("the cross-engine update and deletion", async () =>
+          JSON.stringify(await idsOf(follower.api, "acme")) === JSON.stringify(await idsOf(leader.api, "acme")));
+        const copy = follower.api.forTenant("acme").documents;
+        assert.equal((await copy.findById({ collection: "posts", id: "p1" })).data.rank, 100);
+        assert.equal(await copy.findById({ collection: "posts", id: "p2" }), undefined);
+      } finally {
+        await Effect.runPromise(Fiber.interrupt(loop));
+      }
+    });
+}
 
 test("a follower the leader compacted past gets the compacted cursor back over the transport, and is copied again", async (t) => {
   const leader = await openTemporaryDatabase(t, { crossTenantRefresh: false });

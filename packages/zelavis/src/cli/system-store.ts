@@ -3,8 +3,8 @@ import { integration, present } from "../core/runtime/effect-boundary.js";
 import { createZelavisClient } from "../sdk/fetch.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { acquireLocalDataOwnership } from "../adapters/_local-ownership.js";
-import { createLocalSqliteSystemStore } from "../adapters/_sqlite-system-store.js";
+import { acquireLocalDataOwnership } from "../adapters/runtime/_local-ownership.js";
+import { createLocalSqliteSystemStore } from "../adapters/storage/_sqlite-system-store.js";
 import { isString, objectFields, parseJson } from "../core/json-validation.js";
 import { resolveCliDataDirectory } from "./data-directory.js";
 

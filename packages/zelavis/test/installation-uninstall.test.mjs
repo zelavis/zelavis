@@ -117,7 +117,7 @@ for (const kind of ["npm", "source"]) test(`a ${kind} identity with a current pa
 
 test("complete uninstall refuses live data ownership and does not delete operator state", async (t) => {
   const options = await fixture(t);
-  const { acquireLocalDataOwnership } = await import("../dist/adapters/_local-ownership.js");
+  const { acquireLocalDataOwnership } = await import("../dist/adapters/runtime/_local-ownership.js");
   const lease = await acquireLocalDataOwnership(options.paths.dataDirectory);
   t.after(() => lease.release());
   await assert.rejects(createNodeInstallationUninstaller(options).uninstall({ confirmation: ZELAVIS_COMPLETE_UNINSTALL_CONFIRMATION }), /owned by running PID/);
@@ -128,7 +128,7 @@ test("complete uninstall refuses live data ownership and does not delete operato
 
 for (const first of ["default", "preview"]) test(`isolated destructive inventory removes ${first} first and preserves the other instance`, async (t) => {
   const options = await fixture(t);
-  const { claimLocalEdgeOwner } = await import("../dist/adapters/_local-ownership.js");
+  const { claimLocalEdgeOwner } = await import("../dist/adapters/runtime/_local-ownership.js");
   const named = { ...options.paths, instance: "preview", dataDirectory: `${options.paths.dataDirectory}-preview`, configDirectory: `${options.paths.configDirectory}-preview` };
   const scope = `${options.paths.prefix}/instances/preview`;
   await mkdir(scope, {recursive: true});
@@ -166,7 +166,7 @@ for (const first of ["default", "preview"]) test(`isolated destructive inventory
 
 test("a live Edge reservation refuses destructive removal before deleting configuration or data", async (t) => {
   const options = await fixture(t);
-  const { claimLocalEdgeOwner, acquireLocalEdgeOwnership } = await import("../dist/adapters/_local-ownership.js");
+  const { claimLocalEdgeOwner, acquireLocalEdgeOwnership } = await import("../dist/adapters/runtime/_local-ownership.js");
   const selection = {prefix: options.paths.prefix, instance: "default", dataDirectory: options.paths.dataDirectory};
   await claimLocalEdgeOwner(selection);
   const lease = await acquireLocalEdgeOwnership(selection);

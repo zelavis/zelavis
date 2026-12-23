@@ -9,6 +9,7 @@
  * tenant's store: the shared core (`document-core.ts`), the reads
  * (`document-reads.ts`) and the writes (`document-writes.ts`).
  */
+import { cachedReads, type QueryCache } from "./query-cache.js";
 import { Effect } from "effect";
 import { dieUnlessMoving } from "./errors.js";
 import type { DocumentsApi } from "./document-model.js";
@@ -22,7 +23,7 @@ import type { TenantId } from "./topology.js";
 export type { Json, JsonObject } from "./json.js";
 export { collectionModalities } from "./document-model.js";
 export type { CovarianceInput, MeasureHistogramInput, MeasureHistogram, MeasureQueryError, OutboxEmit, HybridSearch, SearchStatistics } from "./document-model.js";
-export type { CollectionSurface, Collection, CollectionModalities, SpatialIndex, EmbeddingIndex, EdgeDefinition, MeasureDefinition, Analyzer, ReferenceConstraint, CheckConstraint, HighlightOptions, Document, FilterOperator, DocumentFilter, NullPlacement, DocumentSort, IndexField, IndexDefinition, CollectionIndex, SimilarFilter, LinkFilter, TraverseInput, TraverseStep, TraverseResult, MeasureOperation, SummarizeInput, Summary, GroupedSummary, FindDocumentsInput, SpatialFilter, RelatedFilter, DocumentWrite, DocumentWritten, RelatedDocuments, DocumentCursor, FindPageInput, DocumentPage, DocumentsApi } from "./document-model.js";
+export type { CollectionSurface, Collection, CollectionModalities, SpatialIndex, EmbeddingIndex, EdgeDefinition, MeasureDefinition, Analyzer, ReferenceConstraint, CheckConstraint, HighlightOptions, Document, FilterOperator, DocumentFilter, NullPlacement, DocumentSort, IndexField, IndexDefinition, CollectionIndex, SimilarFilter, LinkFilter, TraverseInput, TraverseStep, TraverseResult, MeasureOperation, SummarizeInput, Summary, GroupedSummary, FindDocumentsInput, SpatialFilter, RelatedFilter, DocumentWrite, DocumentWritten, WriteFailure, DocumentTransaction, DocumentTransactionOptions, RelatedDocuments, DocumentCursor, FindPageInput, DocumentPage, DocumentsApi } from "./document-model.js";
 export { compareDocuments } from "./document-planner.js";
 export { documentRecord, collectionRecord } from "./document-records.js";
 
@@ -36,11 +37,15 @@ export const documentsFor = (
   store: ObjectStoreApi,
   tenant: TenantId,
   schemas?: SchemaRecords,
+  cache?: QueryCache,
 ): DocumentsApi => {
   const core = documentCore(store, tenant, schemas);
   const reads = documentReads(core);
   const writes = documentWrites(core, reads);
-  return { ...consistently(store, reads.operations), ...writes.operations } satisfies DocumentsApi;
+  // Keep the cache inside the pinned snapshot. Transaction reads and write checks always
+  // use the original operations, including their uncommitted changes.
+  const operations = cache === undefined ? reads.operations : cachedReads(store, cache, reads.operations);
+  return { ...consistently(store, operations), ...writes.operations } satisfies DocumentsApi;
 };
 
 /**

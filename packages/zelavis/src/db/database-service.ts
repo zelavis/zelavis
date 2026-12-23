@@ -8,14 +8,15 @@ import {
   type ZelavisEndpointGroup,
   type ZelavisRuntimeService,
 } from "../core/index.js";
+import { STORAGE_ENGINES } from "./storage-engine.js";
 import { RESTORE_MODES } from "./backup.js";
 import { followerFailureBody } from "./leader.js";
-import { APP_TENANT_ID, SERVICE_TENANT_PREFIX } from "./naming.js";
+import { APP_TENANT_ID, AUTH_TENANT_ID, LEGACY_AUTH_SETTINGS_TENANT_ID, SERVICE_TENANT_PREFIX } from "./naming.js";
 import type { AggregateDefinition } from "./aggregates.js";
 import type { ImportSource } from "./imports.js";
 import type { MergeResolution } from "./branch-merge.js";
 import type { DatabaseRuntimeApi } from "./runtime-api.js";
-import { partitionKeyFor } from "./topology.js";
+import { partitionKeyFor, tenantOfPartition } from "./topology.js";
 import type {
   CollectionSurface,
   DocumentCursor,
@@ -109,6 +110,18 @@ function mayChooseTenant(principal: ZelavisPrincipal | undefined): boolean {
   return Boolean(principal.grants?.some((grant) => holds(grant.permission)));
 }
 
+function databaseTenantIsVisible(tenantId: string): boolean {
+  const tenant = tenantOfPartition(tenantId);
+  return tenant !== AUTH_TENANT_ID && tenant !== LEGACY_AUTH_SETTINGS_TENANT_ID;
+}
+
+function requireVisibleDatabaseTenant(tenantId: string): string {
+  if (!databaseTenantIsVisible(tenantId)) {
+    throw new TenantNotPermitted("Auth storage is only available through the Auth API.");
+  }
+  return tenantId;
+}
+
 /**
  * Whether the caller may accept data loss in a failover promotion: an owner-level right of its own, not implied by
  * `database.replicate` (which lets a follower read and acknowledge). A wildcard holds it, as for every permission.
@@ -161,7 +174,7 @@ function readTenantId(value: unknown, principal?: ZelavisPrincipal): string {
   }
   const tenantId = requested ?? own;
   if (!tenantId) throw new TypeError("A Tenant ID is required.");
-  return tenantId;
+  return requireVisibleDatabaseTenant(tenantId);
 }
 
 const VALID_COLLECTION_SURFACES = new Set<CollectionSurface>([
@@ -784,7 +797,7 @@ function defineDatabaseRootService(
           id: "database.tenants.list",
           spec: {
             operationId: "listDatabaseTenants",
-            summary: "List every Tenant holding data",
+            summary: "List Database Tenants holding data",
             description:
               "What an operator surface offers as a choice. Tenants are discovered from the shards that hold them, not from who has a credential.",
             tags: ["database"],
@@ -795,7 +808,7 @@ function defineDatabaseRootService(
           path: "/tenants",
           handler: ({ service }) => present(Effect.gen(function* () {
     return {
-            body: { tenants: (yield* integrationValue(service.tenants())) },
+            body: { tenants: (yield* integrationValue(service.tenants())).filter(databaseTenantIsVisible) },
           };
   })),
         },
@@ -803,7 +816,7 @@ function defineDatabaseRootService(
           id: "database.tenants.overview",
           spec: {
             operationId: "overviewDatabaseTenants",
-            summary: "List every Tenant with what it holds",
+            summary: "List Database Tenants with what they hold",
             description:
               "Each Tenant's shard, number of tables, documents, stored records and the bytes of their bodies. A divided Tenant is one entry with no shard of its own: its `parts` list each part's shard, tables, documents, records and bytes, and the Tenant's counts are their sums (a part holding nothing is not listed). Documents are counted from each collection's identifiers in the index (linear in the collection, no document is read). Stored records are what the partition keeps, so a table's own definition counts beside its documents; they and the bytes are kept by the database as it writes. A Tenant whose tables were all dropped is still listed: it keeps its history.",
             tags: ["database"],
@@ -824,7 +837,7 @@ function defineDatabaseRootService(
               return { shard: held?.shard ?? service.shardOf(partition), tables: collections.length, documents: documentCount, records: held?.records ?? 0, bytes: held?.bytes ?? 0 };
             });
             const tenants = [];
-            for (const tenantId of names) {
+            for (const tenantId of names.filter(databaseTenantIsVisible)) {
               const parts = service.partsOf(tenantId);
               // A branch says where it came from, so it can be merged back.
               const origin = yield* integrationValue(service.branchedFrom(tenantId));
@@ -1013,7 +1026,8 @@ function defineDatabaseRootService(
           access: { permissions: ["database.restore"] },
           path: "/tenants/:tenantId/recovery",
           handler: ({ service, params }) => present(Effect.gen(function* () {
-            return { body: yield* integration(() => service.recoveryWindow(params.tenantId)) };
+            const tenantId = requireVisibleDatabaseTenant(params.tenantId);
+            return { body: yield* integration(() => service.recoveryWindow(tenantId)) };
           }).pipe(Effect.catchCause((cause) => Effect.succeed(databaseErrorResponse(unwrapFailure(Cause.squash(cause)), 400))))),
         },
         {
@@ -1485,7 +1499,7 @@ function defineDatabaseRootService(
             operationId: "createDatabaseImage",
             summary: "Make a physical backup of the whole database",
             description:
-              "Copies every shard, byte for byte through the ordered key-value interface and from one snapshot per shard, into a new image `name` on the host: an ordinary shard directory of a local engine (`sqlite`, `lmdb`, `rocksdb`; the database's own when `engine` is omitted, so any engine images into any other). It is quick because nothing is decoded and holds a read snapshot only for the copy; writers carry on, and each partition in the image is as of one moment. The image is opened by pointing a database at its directory with the engine it was written in; restoring one replaces the live database, which the operator does with the Project stopped, so there is no route for it. For a Tenant as of one log position without any snapshot, or for a portable backup, use the export stream.",
+              "Copies every shard, byte for byte through the ordered key-value interface and from one snapshot per shard, into a new image `name` on the host: an ordinary shard directory of a local engine (`sqlite` or `rocksdb`). Omitting `engine` uses the database's own engine. It is quick because nothing is decoded and holds a read snapshot only for the copy; writers carry on, and each partition in the image is as of one moment. The image is opened by pointing a database at its directory with the engine it was written in; restoring one replaces the live database, which the operator does with the Project stopped, so there is no route for it. For a Tenant as of one log position without any snapshot, or for a portable backup, use the export stream.",
             tags: ["database"],
             requestBody: {
               required: true,
@@ -1494,7 +1508,7 @@ function defineDatabaseRootService(
                 required: ["name"],
                 properties: {
                   name: { type: "string", description: "The image's name: 1 to 64 letters, digits, dots, dashes or underscores" },
-                  engine: { type: "string", enum: ["sqlite", "lmdb", "rocksdb"], description: "The engine to write it in" },
+                  engine: { type: "string", enum: [...STORAGE_ENGINES], description: "The engine to write it in" },
                 },
               },
             },
@@ -1709,7 +1723,7 @@ function defineDatabaseRootService(
         },
         {
           id: "database.storage.set",
-          spec: { operationId: "setDatabaseStorage", summary: "Choose the database's storage durability", description: "Records `durability` (crash or power) for the database's next start: a Project uses it from its next start. Refused for an engine that cannot keep it (rocksdb and power).", tags: ["database"], requestBody: { required: true, schema: { type: "object", required: ["durability"], properties: { durability: { type: "string", enum: ["crash", "power"] } } } }, responses: { 200: { description: "{ engine, durability, pending? }" }, 400: { description: "Refused, with the reason" } } },
+          spec: { operationId: "setDatabaseStorage", summary: "Choose the database's storage durability", description: "Records `durability` (crash or power) for the database's next start: a Project uses it from its next start. An engine that cannot keep the selected durability refuses to open.", tags: ["database"], requestBody: { required: true, schema: { type: "object", required: ["durability"], properties: { durability: { type: "string", enum: ["crash", "power"] } } } }, responses: { 200: { description: "{ engine, durability, pending? }" }, 400: { description: "Refused, with the reason" } } },
           method: "PUT",
           access: { permissions: ["database.define"] },
           path: "/maintenance/storage",
@@ -1960,13 +1974,11 @@ function defineDatabaseRootService(
           access: { permissions: ["database.inspect"] },
           path: "/menu/tables",
           handler: ({ service, query, principal }) => present(Effect.gen(function* () {
-            // Named, this is one Tenant's tables. Unnamed, it is every Tenant
-            // holding data: a menu that silently showed one Tenant's tables is
-            // how an App's own records became invisible in the dashboard.
+            // Include every visible Tenant when no Tenant was requested.
             const requested = query.get("tenantId");
             const tenantIds = requested
               ? [yield* evaluate(() => readTenantId(requested, principal))]
-              : yield* integration(() => service.partitions());
+              : (yield* integration(() => service.partitions())).filter(databaseTenantIsVisible);
             const several = tenantIds.length > 1;
 
             const items = [];
@@ -1985,7 +1997,8 @@ function defineDatabaseRootService(
                 });
               }
             }
-            const viewTenant = tenantIds[0] ?? readString(principal?.metadata?.tenantId);
+            const own = readString(principal?.metadata?.tenantId);
+            const viewTenant = tenantIds[0] ?? (own !== undefined && databaseTenantIsVisible(own) ? own : undefined);
             if (!viewTenant) return { body: { items } };
             for (const view of service.forTenant(viewTenant).systemViews.list()) {
               items.push({
@@ -3040,6 +3053,53 @@ export function defineDatabaseDocumentsService(
           })),
         },
         {
+          id: "database.documents.getMany",
+          method: "POST",
+          access: { permissions: ["database.read"] },
+          path: "/:collection/by-ids",
+          spec: {
+            operationId: "getDocumentsByIds",
+            summary: "Get multiple documents by ID",
+            tags: ["documents"],
+            pathParams: {
+              collection: { type: "string", required: true, description: "Collection name" },
+            },
+            requestBody: {
+              required: true,
+              schema: {
+                type: "object",
+                required: ["ids"],
+                properties: {
+                  tenantId: { type: "string", description: "Tenant ID" },
+                  ids: { type: "array", description: "Document IDs to retrieve" },
+                  select: { type: "array", description: "Optional top-level data field paths to project" },
+                },
+              },
+            },
+            responses: {
+              200: { description: "Documents retrieved successfully" },
+              400: { description: "Validation error" },
+            },
+          },
+          handler: ({ service, params, body, principal }) => present(Effect.gen(function* () {
+            const input = readBodyObject(body);
+            const ids = readStrings(input.ids, "ids");
+            if (ids.length > 1000) {
+              throw new TypeError("ids must contain at most 1000 document IDs.");
+            }
+            const select = input.select === undefined ? undefined : readStrings(input.select, "select");
+            return {
+              body: {
+                documents: yield* integration(() => tenantOf(service, input, principal).documents.findByIds({
+                  collection: params.collection,
+                  ids,
+                  ...(select !== undefined ? { select } : {}),
+                })),
+              },
+            };
+          }).pipe(Effect.catchCause((cause) => Effect.succeed(databaseErrorResponse(unwrapFailure(Cause.squash(cause)), 400))))),
+        },
+        {
           id: "database.documents.searchStatistics",
           method: "POST",
           access: { permissions: ["database.read"] },
@@ -3092,9 +3152,11 @@ export function defineDatabaseDocumentsService(
                 throw new TypeError(`${name} must be an integer from 1 to 1000.`);
               }
             }
+            const visible = tenants?.map(requireVisibleDatabaseTenant)
+              ?? (yield* integration(() => service.partitions())).filter(databaseTenantIsVisible);
             return { body: yield* integration(() => service.scatter({
               collection: params.collection,
-              ...(tenants === undefined ? {} : { tenants }),
+              tenants: visible,
               where: readFilters(input.where), orderBy: readSort(input.orderBy),
               ...(Array.isArray(input.related) ? { related: input.related as ReadonlyArray<RelatedFilter> } : {}),
               ...(typeof input.search === "string" ? { search: input.search } : {}),
@@ -4307,6 +4369,10 @@ export function defineDatabaseSchemasService(
                   collection: params.collection,
                   version: readRequiredNumber(input.version, "Schema version"),
                   activate: input.activate === true,
+                  ...(typeof input.description === "string" ? { description: input.description } : {}),
+                  ...(input.interfaces && typeof input.interfaces === "object" && !Array.isArray(input.interfaces)
+                    ? { interfaces: input.interfaces as never }
+                    : {}),
                   fields: fields as never,
                 })),
               };

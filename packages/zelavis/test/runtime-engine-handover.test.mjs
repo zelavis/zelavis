@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect } from "effect";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { createNodeProcessProjectRuntime } from "../dist/adapters/_node-project-runtime.js";
-import { createNodeRuntimeSupervisor } from "../dist/adapters/_node-runtime-supervisor.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { createNodeProcessProjectRuntime } from "../dist/adapters/projects/_node-project-runtime.js";
+import { createNodeRuntimeSupervisor } from "../dist/adapters/runtime/_node-runtime-supervisor.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { createGatewayAuthorityNonce, createGatewayAuthoritySecret, signGatewayAuthority, ZELAVIS_GATEWAY_AUTHORITY_HEADER } from "../dist/platform/gateway-authority.js";
 import { NODE_RUNTIME_READY_PATH } from "../dist/adapters/_node-runtime-protocol.js";
-import { createNodeRuntimeGateway } from "../dist/adapters/_node-runtime-gateway.js";
-import { freezeNodeProjectRelease, verifyNodeProjectRelease } from "../dist/adapters/_node-project-release.js";
+import { createNodeRuntimeGateway } from "../dist/adapters/runtime/_node-runtime-gateway.js";
+import { freezeNodeProjectRelease, verifyNodeProjectRelease } from "../dist/adapters/projects/_node-project-release.js";
 
 const worker = fileURLToPath(new URL("../dist/adapters/_node-runtime-worker.js", import.meta.url));
 const token = "runtime-handover-first-owner-test-token";
@@ -48,12 +48,11 @@ for (const role of ["platform", "project"]) test(`the actual ${role} Zelavis com
     if (role === "platform") {
       const anonymous = createZelavisClient({ baseUrl: url });
       const bootstrap = await anonymous.json("/auth/bootstrap", { method: "POST", body: {
-        bootstrapToken: token, provider: "password", account: { email: "owner@example.com" },
-        credential: { identifier: "owner@example.com", password: "correct horse battery staple" },
+        bootstrapToken: token, username: "owner", password: "correct horse battery staple",
       } });
-      const signedIn = await anonymous.auth.signInWithPassword({ identifier: "owner@example.com", password: "correct horse battery staple" });
-      assert.equal(bootstrap.account.id, signedIn.account.id);
-      owner = createZelavisClient({ baseUrl: url, headers: { authorization: `Bearer ${signedIn.session.token}` } });
+      const signedIn = await anonymous.auth.usernamePassword.signIn({ username: "owner", password: "correct horse battery staple" });
+      assert.equal(bootstrap.userId, signedIn.userId);
+      owner = createZelavisClient({ baseUrl: url, headers: { authorization: `Bearer ${signedIn.tokens.accessToken}` } });
     }
     const headers = async (projectId = "one") => ({ [ZELAVIS_GATEWAY_AUTHORITY_HEADER]: await signGatewayAuthority(gatewaySecret, {
       projectId, subject: "project-user", subjectType: "user", tenantId: "tenant", permissions: [], scopeId: "platform", generation: 1,

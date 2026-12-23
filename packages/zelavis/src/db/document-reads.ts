@@ -1,5 +1,6 @@
 /** The documents API's reads for one tenant: queries planned, answered in order, and summarized. */
 import { Effect, Stream } from "effect";
+import { projectDataFields } from "../core/capabilities/lens-kernel.js";
 import { covarianceOf, histogramOf } from "./measure-statistics.js";
 import type { Json } from "./json.js";
 import {
@@ -1141,10 +1142,45 @@ export const documentReads = (core: DocumentCore) => {
     findById: (input) =>
       Effect.gen(function* () {
         const seq = yield* lookup(documentNs(input.collection), input.id);
-        return seq === undefined ? undefined : yield* readDocument(seq);
+        if (seq === undefined) return undefined;
+        const doc = yield* readDocument(seq);
+        if (!doc || !input.select || input.select.length === 0) return doc;
+        return {
+          ...doc,
+          data: projectDataFields(doc.data, input.select) as Document["data"],
+        };
       }),
 
-    findMany: (input) => findDocuments(input),
+    findByIds: (input) =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        const out: Document[] = [];
+        const ns = documentNs(input.collection);
+        const hasSelect = Boolean(input.select && input.select.length > 0);
+        for (const id of input.ids) {
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          const seq = yield* lookup(ns, id);
+          if (seq === undefined) continue;
+          const doc = yield* readDocument(seq);
+          if (!doc) continue;
+          out.push(
+            hasSelect
+              ? { ...doc, data: projectDataFields(doc.data, input.select) as Document["data"] }
+              : doc,
+          );
+        }
+        return out;
+      }),
+
+    findMany: (input) =>
+      Effect.map(findDocuments(input), (docs) => {
+        if (!input.select || input.select.length === 0) return docs;
+        return docs.map((doc) => ({
+          ...doc,
+          data: projectDataFields(doc.data, input.select) as Document["data"],
+        }));
+      }),
 
     searchStatistics: (input) =>
       Effect.gen(function* () {
@@ -1252,8 +1288,14 @@ export const documentReads = (core: DocumentCore) => {
           return Object.keys(hl).length > 0 ? { ...doc, highlights: hl } : doc;
         };
         const page = found.slice(0, limit);
+        const hasSelect = Boolean(input.select && input.select.length > 0);
         return {
-          documents: page.map((entry) => attachHighlights(attachDistance(entry.document))),
+          documents: page.map((entry) => {
+            const enriched = attachHighlights(attachDistance(entry.document));
+            return hasSelect
+              ? { ...enriched, data: projectDataFields(enriched.data, input.select) as Document["data"] }
+              : enriched;
+          }),
           ...(found.length > limit ? { next: encodeDocumentCursor(shape, page.at(-1)!.position) } : {}),
           ...(input.cursors === true
             ? { cursors: page.map((entry) => encodeDocumentCursor(shape, entry.position)) }
@@ -1505,7 +1547,7 @@ export const documentReads = (core: DocumentCore) => {
       }),
 
   // A new DocumentsApi operation is also named in the list below, or this half of the API is not checked against it.
-  } satisfies Pick<DocumentsApi, "count" | "modalities" | "listCollections" | "collectionExists" | "findById" | "findMany" | "searchStatistics" | "findPage" | "withRelated" | "traverse" | "summarize" | "summarizeBy" | "covariance" | "histogram" | "getVectorIndex">;
+  } satisfies Pick<DocumentsApi, "count" | "modalities" | "listCollections" | "collectionExists" | "findById" | "findByIds" | "findMany" | "searchStatistics" | "findPage" | "withRelated" | "traverse" | "summarize" | "summarizeBy" | "covariance" | "histogram" | "getVectorIndex">;
   return {
     operations, orderedPage, rebuildIndex, findDocuments,
   };

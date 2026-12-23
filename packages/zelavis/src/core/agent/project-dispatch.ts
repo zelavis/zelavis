@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { normalizeClientAddress } from "../runtime/client-address.js";
 import { present, integrationValue, type IntegrationFailure } from "../runtime/effect-boundary.js";
 import {
   resolveTrustedEd25519Key,
@@ -11,7 +12,7 @@ const CONTEXT = "zelavis-project-dispatch-v1\n";
 export interface ProjectDispatchClaims {
   readonly keyId: string;
   readonly agentId: string;
-  readonly action: "prepare" | "start" | "stop" | "standby" | "route";
+  readonly action: "prepare" | "start" | "stop" | "standby" | "route" | "replica";
   readonly projectId: string;
   readonly nodeId: string;
   readonly ownerSession: string;
@@ -55,6 +56,7 @@ export interface ProjectRouteClaims {
     readonly tenantId: string;
     readonly permissions: readonly string[];
     readonly accountAccessDigest?: string;
+    readonly clientAddress?: string;
   };
 }
 
@@ -70,7 +72,9 @@ const validRoute = (value: unknown): value is ProjectRouteClaims => {
     typeof gateway.generation === "number" && Number.isSafeInteger(gateway.generation) &&
     Array.isArray(gateway.permissions) && gateway.permissions.length <= 64 && gateway.permissions.every((permission) => validId(permission)) &&
     (gateway.accountAccessDigest === undefined ||
-      (typeof gateway.accountAccessDigest === "string" && /^[a-f0-9]{64}$/u.test(gateway.accountAccessDigest)));
+      (typeof gateway.accountAccessDigest === "string" && /^[a-f0-9]{64}$/u.test(gateway.accountAccessDigest))) &&
+    (gateway.clientAddress === undefined ||
+      (typeof gateway.clientAddress === "string" && normalizeClientAddress(gateway.clientAddress) === gateway.clientAddress));
 };
 
 const LEASE_KEY = /^ZELAVIS_LEASE_[A-Z_]+$/;
@@ -181,7 +185,7 @@ export function signProjectDispatchAuthority(
   if (!validId(claims.keyId) || !validId(claims.agentId) ||
       !validId(claims.projectId) || !validId(claims.nodeId) ||
       !validId(claims.ownerSession) || !validId(claims.nonce) ||
-      (claims.action !== "prepare" && claims.action !== "start" && claims.action !== "stop" && claims.action !== "standby" && claims.action !== "route") ||
+      (claims.action !== "prepare" && claims.action !== "start" && claims.action !== "stop" && claims.action !== "standby" && claims.action !== "route" && claims.action !== "replica") ||
       (claims.lease !== undefined && !validLease(claims.lease)) ||
       (claims.appShards !== undefined && !validAppShards(claims.appShards)) ||
       (claims.route !== undefined && !validRoute(claims.route)) || ((claims.action === "route") !== (claims.route !== undefined)) ||
@@ -207,7 +211,7 @@ export function verifyProjectDispatchAuthority(
   token: string,
   options: {
     readonly agentId: string;
-    readonly action: "prepare" | "start" | "stop" | "standby" | "route";
+    readonly action: "prepare" | "start" | "stop" | "standby" | "route" | "replica";
     /** The committed placement here. Absent for a standby, which holds none: the lease, not a placement, fences its writes. */
     readonly placement?: ProjectDispatchPlacement;
     /** The Node this Agent is, checked in place of a placement. */
@@ -246,7 +250,7 @@ export function verifyProjectDispatchAuthority(
   if (appShards === false || (appShards !== undefined && !validAppShards(appShards))) return undefined;
   if (!validId(keyId) || !validId(agentId) || !validId(projectId) ||
       !validId(nodeId) || !validId(ownerSession) || !validId(nonce) ||
-      (action !== "prepare" && action !== "start" && action !== "stop" && action !== "standby" && action !== "route") ||
+      (action !== "prepare" && action !== "start" && action !== "stop" && action !== "standby" && action !== "route" && action !== "replica") ||
       (artifactDigest !== null &&
         (typeof artifactDigest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(artifactDigest))) ||
       !Number.isSafeInteger(epoch) || epoch < 1 ||

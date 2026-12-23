@@ -2,7 +2,7 @@ name: CI
 
 # Zero paid GitHub usage: standard Ubuntu runners in this public repository,
 # no Actions artifacts, and no dependency caches. See AGENTS.md and
-# .agents/references/github-zero-spend.md before changing that policy.
+# docs/references/github-zero-spend.md before changing that policy.
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -47,6 +47,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @zelavis/ui exec playwright install --with-deps chromium
 
       - name: Run workspace typechecks and Zelavis runtime tests
         run: pnpm ci:runtime

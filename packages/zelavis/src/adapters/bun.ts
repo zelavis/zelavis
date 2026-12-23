@@ -1,21 +1,21 @@
 import { Effect } from "effect";
 import { present, integrationValue, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
-import { acquireLocalDataOwnership, type LocalOwnershipLease } from "./_local-ownership.js";
+import { acquireLocalDataOwnership, type LocalOwnershipLease } from "./runtime/_local-ownership.js";
 import { join, resolve } from "node:path";
-import { installAsyncPluginContextStorage } from "./_async-plugin-context.js";
+import { installAsyncPluginContextStorage } from "./services/_async-plugin-context.js";
 import {
   defineAdapter,
   type ZelavisOptions,
   type ZelavisResolvedPlatformOptions,
 } from "../index.js";
-import { createBunSqliteSystemStore } from "./_bun-sqlite-system-store.js";
+import { createBunSqliteSystemStore } from "./storage/_bun-sqlite-system-store.js";
 import { directoryComponent, sqliteFileComponent } from "../db/node-backups.js";
-import { createLocalFileStorage, createMemoryKeyValueStore } from "./_shared.js";
+import { createLocalFileStorage, createMemoryKeyValueStore } from "./storage/local-storage.js";
 import {
   normalizeDataDirectory,
   createLocalServiceSources,
   type LocalServiceSourceOptions,
-} from "./_local-runtime.js";
+} from "./services/local-services.js";
 
 export interface BunAdapterDatabaseOptions {
   /** Directory holding one SQLite file per shard. */
@@ -115,6 +115,16 @@ export function bunAdapter(options: BunAdapterOptions = {}) {
           ? undefined
           : (yield* integrationValue(createBunSqliteSystemStore({ filename: systemStoreFilename })));
       if (systemStore) stores.add(systemStore);
+
+      // The Platform's identity database (Platform users' Auth data), as on Node: private, no route, not
+      // `core.database`. Bun has no Platform backups host yet, so its default backups directory sits beside it.
+      if (!isProjectRuntime) {
+        nextSubsystems.identityDatabase = {
+          directory: join(dataDirectory, "identity-database", "shards"),
+          nodeId: "local",
+          shards: ["identity-0"],
+        };
+      }
 
       if (databaseOptions !== false) {
         // One store implementation over SQLite. Bun has no `node:sqlite`, so the

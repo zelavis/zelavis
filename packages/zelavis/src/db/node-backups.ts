@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { Cron, Duration, Effect, FiberMap, Result, Scope, Semaphore } from "effect";
-import { createLocalFileStorage } from "../adapters/_shared.js";
+import { createLocalFileStorage } from "../adapters/storage/local-storage.js";
 import { isNonNegativeInteger, isString, objectFields, parseJson } from "../core/json-validation.js";
 import type { ZelavisFileStorage } from "../platform/storage-types.js";
 import { createS3CompatibleFileStorage } from "../storage/s3.js";
@@ -33,6 +33,8 @@ import type { DatabaseApi } from "./database.js";
 import { InvalidBackup } from "./errors.js";
 import { loadSqliteOpener } from "./engines/node-sqlite.js";
 import { destinationEngine } from "./node-images.js";
+import { isStorageEngine, type EngineName } from "./storage-engine.js";
+import { BACKUP_ENGINE, upgradeBackupComponent } from "./node-backup-upgrade.js";
 
 export type BackupTarget =
   | { readonly kind: "directory"; readonly path: string }
@@ -75,6 +77,8 @@ export interface BackupRun {
   readonly verifiedAt?: string;
   readonly verified?: boolean;
   readonly restoredTo?: string;
+  /** For a managed app's run restored into its Project: the recipe and the named directories put back. */
+  readonly restoredApp?: { readonly recipe: string; readonly restored: ReadonlyArray<string> };
   /** The last restore drill of this run: restored into a fresh directory and opened. */
   readonly drill?: BackupDrill;
 }
@@ -207,7 +211,14 @@ export interface DatabaseBackupsHost {
   readonly runs: (name?: string) => Promise<ReadonlyArray<BackupRun>>;
   readonly verify: (name: string, runId: string) => Promise<BackupRun>;
   /** Restore a run into an image directory on this host; `recoveryKey` when the host's copy of the key is gone. */
-  readonly restore: (name: string, runId: string, options?: { readonly recoveryKey?: string }) => Promise<BackupRun>;
+  readonly restore: (
+    name: string,
+    runId: string,
+    options?: {
+      readonly recoveryKey?: string;
+      readonly applyToApp?: (into: string) => Effect.Effect<{ readonly recipe: string; readonly restored: ReadonlyArray<string> }, InvalidBackup>;
+    },
+  ) => Promise<BackupRun>;
   /** Drill the schedule's newest good run (or `runId`): restore into a fresh directory, open it, measure, clean up. */
   readonly drill: (name: string, runId?: string) => Promise<BackupRun>;
   /**
@@ -219,10 +230,13 @@ export interface DatabaseBackupsHost {
 }
 
 /** A database's component: an image of every shard in `engine`, which is what a restore opens. */
-export const databaseComponent = (database: DatabaseApi, engine: string): BackupComponent => ({
-  name: "database",
-  stage: (into) => Effect.asVoid(database.maintenance.image(destinationEngine(
-    (engine === "lmdb" || engine === "rocksdb" ? engine : "sqlite") as "sqlite" | "lmdb" | "rocksdb", into)).pipe(Effect.mapError(failed("backup.image")))),
+export const databaseComponent = (database: DatabaseApi, engine: EngineName, name = "database"): BackupComponent => ({
+  name,
+  stage: (into) => Effect.gen(function* () {
+    yield* database.maintenance.image(destinationEngine(engine, into)).pipe(Effect.mapError(failed("backup.image")));
+    // Seal the engine with the image so a foreign drill needs no live host configuration.
+    yield* io("backup.image", () => writeFile(join(into, BACKUP_ENGINE), engine, { flag: "wx" }));
+  }),
 });
 
 /**
@@ -422,9 +436,19 @@ export const backupsHost = (
       return yield* recordRun({ ...(yield* recordedRun(name, runId)), verifiedAt: new Date().toISOString(), verified: ok });
     });
 
-    const restore = (name: string, runId: string, restoreOptions?: { readonly recoveryKey?: string }) =>
-      Effect.flatMap(unpack(name, runId, join(options.directory, "restored", `${name}-${runId}`), restoreOptions?.recoveryKey), (into) =>
-        Effect.flatMap(recordedRun(name, runId), (run) => recordRun({ ...run, restoredTo: into })));
+    const restore = (
+      name: string,
+      runId: string,
+      restoreOptions?: {
+        readonly recoveryKey?: string;
+        readonly applyToApp?: (into: string) => Effect.Effect<{ readonly recipe: string; readonly restored: ReadonlyArray<string> }, InvalidBackup>;
+      },
+    ) => Effect.gen(function* () {
+      const into = yield* unpack(name, runId, join(options.directory, "restored", `${name}-${runId}`), restoreOptions?.recoveryKey);
+      const restoredApp = restoreOptions?.applyToApp ? yield* restoreOptions.applyToApp(into) : undefined;
+      const run = yield* recordedRun(name, runId);
+      return yield* recordRun({ ...run, restoredTo: into, ...(restoredApp === undefined ? {} : { restoredApp }) });
+    });
 
     /** A run decrypted and unpacked into `into`, one folder per component. */
     const unpack = (name: string, runId: string, into: string, recoveryKey?: string) =>
@@ -473,11 +497,19 @@ export const backupsHost = (
         file = undefined;
         return left === undefined ? Effect.void : Effect.orDie(io("backup.restore", () => left.handle.close()));
       });
-      const result = yield* readRun(stored, runId, recoveryKey ?? stored.key, consume).pipe(Effect.result, Effect.ensuring(closeOpen));
-      if (Result.isFailure(result)) {
-        yield* Effect.orDie(io("backup.restore", () => rm(into, { recursive: true, force: true })));
-        return yield* result.failure;
-      }
+      yield* readRun(stored, runId, recoveryKey ?? stored.key, consume).pipe(
+        Effect.tap(() => file !== undefined || pending.length !== 0 ? refuse("The backup ends inside a file or header.") : Effect.void),
+        Effect.ensuring(closeOpen),
+        Effect.tap(() => Effect.gen(function* () {
+          const components = yield* io("backup.restore", () => readdir(into));
+          for (const name of ["database", "identity"]) {
+            if (!components.includes(name)) continue;
+            const directory = join(into, name);
+            yield* upgradeBackupComponent(directory, yield* filesOf(directory));
+          }
+        })),
+        Effect.onError(() => Effect.orDie(io("backup.restore", () => rm(into, { recursive: true, force: true })))),
+      );
       return into;
     });
 
@@ -505,9 +537,14 @@ export const backupsHost = (
     const inspect = (into: string) => Effect.map(Effect.zip(inspectDatabase(into), inspectApp(into)), ([held, app]) => ({ ...held, ...app }));
     const inspectDatabase = (into: string) => Effect.gen(function* () {
       const database = join(into, "database");
-      if ((yield* filesOf(database).pipe(Effect.orElseSucceed(() => []))).length > 0) {
+      const components = yield* io("backup.drill", () => readdir(into));
+      if (components.includes("database")) {
+        const name = yield* io("backup.drill", () => readFile(join(database, BACKUP_ENGINE), "utf8"));
+        if (!isStorageEngine(name)) return yield* refuse("The restored database names an unknown storage engine.");
         const { openNodeDatabase } = yield* io("backup.drill", () => import("./node-host.js"));
-        const opened = yield* io("backup.drill", () => openNodeDatabase({ directory: database, crossTenantRefresh: false }));
+        const opened = yield* io("backup.drill", () => openNodeDatabase({
+          directory: database, engine: { name }, backups: false, crossTenantRefresh: false,
+        }));
         return yield* io("backup.drill", () => opened.api.tenantUsage()).pipe(
           // Reserved partitions (`zv.`) hold the database's own state, not a Tenant's.
           Effect.map((usage) => usage.filter((row) => !row.tenant.startsWith("zv."))),

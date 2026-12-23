@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { openNodeDatabase, shardFilePath, DEFAULT_LOCAL_SHARDS } from "../dist/db/node-host.js";
-import { engineAvailable } from "./_engine-available.mjs";
 
 const tempDir = (t) => {
   const dir = mkdtempSync(join(tmpdir(), "zv-engine-"));
@@ -28,6 +27,8 @@ test("retired engine names and options fail before creating storage", async (t) 
   const directory = join(dir, "obsolete-options");
   await assert.rejects(openNodeDatabase({ directory, engine: { name: "sqlite", syncUrl: "https://example.invalid" } }), /Unknown storage engine option/);
   assert.equal(existsSync(directory), false);
+  const { STORAGE_ENGINES } = await import("../dist/db/storage-engine.js");
+  assert.deepEqual(STORAGE_ENGINES, ["sqlite", "rocksdb"]);
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   for (const name of ["./db/libsql", "./db/libsql-remote"]) assert.equal(Object.hasOwn(manifest.exports, name), false);
   for (const name of ["libsql", "@libsql/client"]) {
@@ -65,16 +66,8 @@ test("the default engine is sqlite, and needs nothing installed", async (t) => {
   assert.ok(existsSync(shardFilePath(dir, DEFAULT_LOCAL_SHARDS[0])));
 });
 
-// A native engine that is not installed, or installed and not built, is an
-// ordinary state here: the engines are optional peers.
-const specifiers = { rocksdb: "@harperfast/rocksdb-js" };
-const engines = ["sqlite", "rocksdb", "lmdb"].map((name) => [
-  name,
-  name === "sqlite" || engineAvailable(specifiers[name] ?? name),
-]);
-
-for (const [name, installed] of engines) {
-  test(`the host opens on ${name}`, { skip: installed ? false : `${name} is not installed` }, async (t) => {
+for (const name of ["sqlite", "rocksdb"]) {
+  test(`the host opens on ${name}`, async (t) => {
     const { dir, track } = tempDir(t);
     const opened = await openNodeDatabase({ directory: dir, engine: { name } });
     track(opened);
@@ -83,19 +76,44 @@ for (const [name, installed] of engines) {
   });
 }
 
-test("an engine choice survives a close and reopen", async (t) => {
+test("the RocksDB engine choice survives a close and reopen", async (t) => {
   const { dir, track } = tempDir(t);
-  const first = await openNodeDatabase({ directory: dir, engine: { name: "lmdb" } });
+  const first = await openNodeDatabase({ directory: dir, engine: { name: "rocksdb" } });
   track(first);
   const home = first.api.shardOf("acme");
   await exercise(first);
   await first.close();
 
-  const again = await openNodeDatabase({ directory: dir, engine: { name: "lmdb" } });
+  const again = await openNodeDatabase({ directory: dir, engine: { name: "rocksdb" } });
   track(again);
+  assert.equal(again.engine, "rocksdb");
   assert.equal(again.api.shardOf("acme"), home, "the stored map still places the tenant");
   const found = await again.api.forTenant("acme").documents.findById({
     collection: "posts", id: "p1",
   });
   assert.equal(found.data.title, "Atlas", "data written under this engine is still there");
 });
+
+for (const name of ["sqlite", "rocksdb"]) {
+  test(`${name}: large indexed text survives reopen, exact lookup, ordering and replacement`, async (t) => {
+    const { dir, track } = tempDir(t);
+    const options = { directory: join(dir, "shards"), engine: { name }, crossTenantRefresh: false };
+    const first = await openNodeDatabase(options);
+    track(first);
+    const docs = first.api.forTenant("acme").documents;
+    const collection = "articles";
+    const prefix = "ë".repeat(7500);
+    await docs.createCollection({ name: collection });
+    for (const id of ["b", "a"]) await docs.insert({ collection, id, data: { title: id, body: prefix + id } });
+    await first.close();
+    const again = await openNodeDatabase(options);
+    track(again);
+    const articles = again.api.forTenant("acme").documents;
+    const matches = () => articles.findMany({ collection, where: [{ path: "body", value: prefix + "b" }], select: ["title"] });
+    assert.deepEqual((await matches()).map((row) => row.data), [{ title: "b" }]);
+    assert.deepEqual((await articles.findMany({ collection, orderBy: [{ path: "body" }] })).map((row) => row.id), ["a", "b"]);
+    await articles.update({ collection, id: "b", data: { body: "short" }, mode: "merge" });
+    assert.deepEqual(await matches(), []);
+    assert.equal((await articles.findById({ collection, id: "a" })).data.body, prefix + "a");
+  });
+}

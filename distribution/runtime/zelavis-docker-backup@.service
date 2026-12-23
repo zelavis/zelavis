@@ -1,0 +1,17 @@
+[Unit]
+Description=Save encrypted Docker Project data for %i
+After=network-online.target zelavis.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+StateDirectory=zelavis-docker-backups
+StateDirectoryMode=0700
+EnvironmentFile=/etc/zelavis/docker-backup/%i.env
+LoadCredential=platform-token:/etc/zelavis/docker-backup/%i.token
+ExecStart=/opt/zelavis/current/runtime/node/bin/node /opt/zelavis/current/platform/dist/installation-assets/docker-backup.mjs %i
+TimeoutStartSec=2h

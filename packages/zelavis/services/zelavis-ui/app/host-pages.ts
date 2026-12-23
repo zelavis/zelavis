@@ -1,42 +1,148 @@
+import { VOCABULARY } from "./permission-vocabulary.ts";
 import { Effect } from "effect";
-import { accountAccessEditor, canEditAccountAccess } from "./account-access-editor.ts";
-import { array, label, object, request } from "./api.ts";
-import { button, empty, field, link, node } from "./dom.ts";
+import { array, label, object, request, type Config, type Project } from "./api.ts";
+import { apiExplorerScreen } from "./api-explorer-page.ts";
+import { authUsersScreen } from "./auth-management-pages.ts";
+import { button, empty, link, node } from "./dom.ts";
 import { badge, card, columns, dataRow, facts, flashNotice, page, resourceNotice, rowsCard, setFlash, statCard } from "./page-kit.ts";
-import { API_KEY_PRESETS } from "./api-key-presets.ts";
 import type { ScreenContext } from "./screens.ts";
 import { backupSchedulesPanel } from "./backup-schedules-panel.ts";
-import { dropdown } from "./dropdown.ts";
+import { rolesScreen } from "./roles-page.ts";
+import { registrarCards } from "./registrar-panel.ts";
+import { canAccess } from "./navigation-menu.ts";
+import { dnsAutomationCards } from "./dns-automation.ts";
+import { formatBytes } from "./storage-pages.ts";
 
-type HostPath = "/server" | "/server/resources" | "/server/backups" | "/server/runtimes" | "/server/domains" | "/server/database" | "/server/security" | "/server/access" | "/server/access/users" | "/server/access/permissions";
+type HostPath = "/server" | "/server/resources" | "/server/backups" | "/server/isolation" | "/server/domains" | "/server/database" | "/server/database/api" | "/server/storage" | "/server/workloads" | "/server/security" | "/server/access" | "/server/access/users" | "/server/access/roles" | "/server/access/permissions";
 
-/** Server pages about the host itself: the overview, backends, domains, the System Store, security and access. */
+/** Server pages about the host itself: the overview, isolation, domains, the System Store, security and access. */
 
-const sections = [
-  ["Platform Database", "/server/database", "Read-only Platform backend tables and records."],
-  ["Deployment backends", "/server/runtimes", "Native, Docker, and future isolation backend detection and default policy."],
-  ["Resources", "/server/resources", "Processes, host CPU and memory usage, storage, and limits."],
-  ["Security", "/server/security", "Host security posture, checklist, and platform hardening."],
-  ["Fabric", "/server/fabric", "Nodes, placement, routing, balancing, data distribution, and infrastructure providers."],
-  ["Domains", "/server/domains", "Hostnames, TLS, and project bindings."],
-  ["Access", "/server/access", "Principals, grants, users, and permissions."],
-  ["Backups", "/server/backups", "Snapshots, retention, and restore points."],
-  ["Logs", "/server/logs", "The Platform's recent log and the cause behind an error reference."],
-  ["Terminal", "/server/terminal", "A shell on this server, inside tmux."]
-] as const;
-
-export const serverHomeScreen = Effect.fn("ui.serverHomeScreen")(function*(_context: ScreenContext) {
+/** Unified Server overview shared by Platform (`/server`) and every Zelavis App (`/projects/:projectId/backend`). */
+export const serverOverviewScreen = Effect.fn("ui.serverOverviewScreen")(function*(
+  _context: ScreenContext,
+  options?: { readonly base: string; readonly scoped: Config; readonly hosted?: boolean },
+) {
+  const isProject = options !== undefined;
+  const base = options?.base ?? "/server";
+  const hasCap = (name: string) => {
+    const caps = object((options?.scoped ?? _context.config).capabilities);
+    const entry = object(caps[name]);
+    return entry.available === true && (!options?.hosted || entry.used === true);
+  };
+  const items = [
+    {
+      title: "Database",
+      path: `${base}/database`,
+      status: isProject ? (hasCap("database") ? "ready" : "planned") : "ready",
+      detail: isProject
+        ? "Tables, document collections, tenants, shards, images, and queries."
+        : "Read-only Platform System Store tables and records.",
+    },
+    {
+      title: "Storage",
+      path: `${base}/storage`,
+      status: isProject ? (hasCap("storage") ? "ready" : "planned") : (hasCap("storage") ? "ready" : "project-scoped"),
+      detail: isProject
+        ? "Buckets, media assets, uploads, and isolated file storage."
+        : "Project-scoped file storage overview and host disk capacity.",
+    },
+    {
+      title: "Workloads",
+      path: `${base}/workloads`,
+      status: isProject ? (hasCap("workloads") ? "ready" : "planned") : (hasCap("workloads") ? "ready" : "project-scoped"),
+      detail: isProject
+        ? "Functions, jobs, schedules, webhooks, and durable entities."
+        : "Project-scoped workloads overview and host process supervision.",
+    },
+    {
+      title: "Domains",
+      path: `${base}/domains`,
+      status: "ready",
+      detail: isProject
+        ? "Custom hostnames, DNS verification, TLS, and preview links."
+        : "Platform and verified Project hostnames, DNS automation, and registrar.",
+    },
+    {
+      title: "Resources",
+      path: `${base}/resources`,
+      status: isProject ? "ready" : "monitoring",
+      detail: isProject
+        ? "Runtime engine, database footprint, shards, and storage usage."
+        : "Processes, host CPU and memory usage, storage, and limits.",
+    },
+    {
+      title: "Fabric",
+      path: `${base}/fabric`,
+      status: isProject ? "Managed by Platform" : "single-node",
+      detail: isProject
+        ? "Cluster nodes, placement, and cloud capacity inherited from the host Platform."
+        : "Nodes, placement, routing, balancing, data distribution, and infrastructure providers.",
+    },
+    {
+      title: "Isolation",
+      path: `${base}/isolation`,
+      status: isProject ? "Managed by Platform" : "Host policy",
+      detail: isProject
+        ? "Runtime isolation drivers managed by the host Platform."
+        : "Host capabilities, minimum isolation and optional Docker images.",
+    },
+    {
+      title: "Security",
+      path: `${base}/security`,
+      status: isProject ? "Managed by Platform" : "checklist",
+      detail: isProject
+        ? "Host hardening and TLS managed by the host Platform; configure App auth under Auth."
+        : "Host security posture, checklist, and platform hardening.",
+    },
+    {
+      title: "Backups",
+      path: `${base}/backups`,
+      status: "ready",
+      detail: isProject
+        ? "Database images, encrypted off-site schedules, and pre-upgrade backups."
+        : "Scheduled, encrypted off-site System Store backups and restore points.",
+    },
+    {
+      title: "Logs",
+      path: `${base}/logs`,
+      status: "ready",
+      detail: isProject
+        ? "Filterable Project runtime logs and workload execution history."
+        : "The Platform's recent log and the cause behind an error reference.",
+    },
+    {
+      title: "Terminal",
+      path: `${base}/terminal`,
+      status: isProject ? "Managed by Platform" : "ready",
+      detail: isProject
+        ? "Interactive host shell managed by the host Platform."
+        : "A shell on this server, inside tmux.",
+    },
+  ];
+  const stats = [
+    statCard("Database", items[0]!.status, items[0]!.detail),
+    statCard("Storage", items[1]!.status, items[1]!.detail),
+    statCard("Workloads", items[2]!.status, items[2]!.detail),
+    statCard("Domains", items[3]!.status, items[3]!.detail),
+    statCard("Resources", items[4]!.status, items[4]!.detail),
+    statCard("Fabric", items[5]!.status, items[5]!.detail),
+  ];
   return page(
-    columns(3,
-      statCard("Deployment", "native default", "Backend policy is explicit and existing Projects keep their assignment."),
-      statCard("Resources", "monitoring", "Host CPU, memory, storage, and processes."),
-      statCard("Security", "checklist", "Host security posture and guidance."),
-      statCard("Fabric", "single-node", "The control plane is mounted and ready to grow into a cluster."),
-      statCard("Domains", "Edge", "Inspect Platform and verified Project hostnames."),
-      statCard("Access", "draft", "Manage system principals, grants, and permission scopes.")),
-    rowsCard("Host management", ...sections.map(([title, path, detail]) => dataRow(title, detail, link("Open", path)))),
-    resourceNotice("Server settings", "These controls apply to the Platform installation and its host."));
+    columns(3, ...stats),
+    rowsCard(
+      isProject ? "Project Server" : "Host management",
+      ...items.map(item => dataRow(item.title, item.detail, node("div", { class: "actions" }, badge(item.status), link("Open", item.path)))),
+    ),
+    resourceNotice(
+      isProject ? "Project Server" : "Server settings",
+      isProject
+        ? "Database, Storage, Workloads, Domains, Resources, Backups, and Logs belong to this Project. Host-level controls show Managed by Platform until this instance attaches its own nodes."
+        : "These controls apply to the Platform installation and its host.",
+    ),
+  );
 });
+
+export const serverHomeScreen = (context: ScreenContext) => serverOverviewScreen(context);
 
 /**
  * The Platform's own scheduled, encrypted, off-site backups of its System Store (`runtime/backups`). Restoring
@@ -52,52 +158,52 @@ export const backupsScreen = Effect.fn("ui.backupsScreen")(function*(context: Sc
     ...panel);
 });
 
-type BackendAction = "detect" | "enable" | "disable" | "default";
-
-export const runtimesScreen = Effect.fn("ui.runtimesScreen")(function*(context: ScreenContext) {
-  const api = `${context.config.api.basePath}/runtime/deployment-backends`;
+export const isolationScreen = Effect.fn("ui.isolationScreen")(function*(context: ScreenContext) {
+  const api = `${context.config.api.basePath}/runtime/isolation`;
   const data = object(yield* request(api));
-  const defaultBackend = label(object(data.policy).defaultBackend);
-  const act = (id: string, action: BackendAction) => context.run(
-    action === "detect" ? request(`${api}/detect`, "POST", { id }) : request(`${api}/${encodeURIComponent(id)}/${action}`, "POST", {}),
-    () => context.refresh());
-  const cards = array(data.backends).map(object).map(backend => {
-    const id = label(backend.id, "");
-    const detection = object(backend.detection);
-    const capabilities = object(backend.capabilities);
-    const enabled = backend.enabled === true;
-    const isDefault = backend.isDefault === true;
-    const executable = backend.executable === true;
-    const state = label(detection.state, "unknown");
-    const actions = [button("Detect", () => act(id, "detect"))];
-    if (!enabled && executable && state === "ready") actions.push(button("Enable", () => act(id, "enable"), { class: "primary" }));
-    if (enabled && !isDefault) actions.push(button("Make default", () => act(id, "default")));
-    if (enabled && !isDefault && id !== "native") actions.push(button("Disable", () => act(id, "disable"), { class: "danger" }));
-    return card(undefined,
-      node("div", { class: "toolbar" }, node("div", {}, node("h2", {}, label(backend.title)), node("p", {}, label(capabilities.description, ""))), badge(state)),
-      facts([
-        ["Policy", isDefault ? "Enabled · Default" : enabled ? "Enabled" : "Disabled"],
-        ["Project driver", executable ? "Registered" : "Not registered"],
-        ["Isolation boundary", label(capabilities.isolationBoundary, "").replace("-", " ")],
-        ...(typeof detection.version === "string" ? [["Version", detection.version] as const] : [])]),
-      ...(typeof detection.error === "string" ? [node("p", { class: "danger" }, detection.error)] : []),
-      node("div", { class: "actions" }, ...actions));
+  const policy = object(data.policy);
+  const docker = object(data.docker);
+  const manage = canAccess(context.config.access, { permissions: ["server.isolation.manage"] });
+  const update = (patch: Record<string, unknown>) => context.run(request(`${api}/policy`, "POST", patch), () => context.refresh());
+  const choices = [
+    ["auto", "Automatic", "Use Firecracker first, then Hardened Linux. A trusted process is the last option."],
+    ["hardened-os", "Require OS isolation", "Refuse a standard process. Allow a qualified sandbox, guest or Docker image."],
+    ["microvm", "Require a microVM", "Only a qualified Firecracker guest can run. Host Docker images are excluded."],
+  ] as const;
+  const modes = array(object(data.host).isolationModes).map(object).map(mode => {
+    const ready = mode.executable === true && mode.available === true && mode.state === "ready";
+    return dataRow(label(mode.title), label(mode.error, label(mode.description)),
+      badge(ready ? "ready" : mode.state === "degraded" ? "degraded" : "unavailable"));
   });
+  const enabled = policy.docker === true;
+  const qualified = docker.executable === true && docker.state === "ready";
   return page(
-    rowsCard("Deployment policy", dataRow("Default for new Projects", "Changing this policy never migrates an existing Project. Every Project keeps its stored backend assignment.", defaultBackend)),
-    columns(2, ...cards),
-    resourceNotice("Detection is read-only", "This phase does not install Docker, access its control socket, migrate Projects, or claim that the current native process driver provides a hardened Linux jail. Those require the privileged Agent and native-isolation implementation described in the architecture plan."));
+    resourceNotice("New Projects", "Zelavis selects the strongest compatible mode that meets the recipe requirements. Policy changes leave existing assignments in place."),
+    rowsCard("Minimum isolation", ...choices.map(([minimum, title, detail]) =>
+      dataRow(title, detail, policy.minimum === minimum ? badge("Selected") :
+        manage ? button("Select", () => update({ minimum })) : ""))),
+    rowsCard("Host capabilities", ...modes,
+      ...(manage ? [dataRow("Check this host", "Refresh isolation and Docker availability.",
+        button("Check again", () => context.run(request(`${api}/detect`, "POST", {}), () => context.refresh())))] : [])),
+    rowsCard("Docker images",
+      dataRow(enabled ? "Enabled" : "Disabled", "Run pinned HTTP images. Outbound connections are blocked by default. Recipes can request a bridge with outbound access. Fabric controls placement.",
+        manage && (enabled || qualified) ? button(enabled ? "Disable Docker" : "Enable Docker", () => update({ docker: !enabled })) : badge(enabled ? "Enabled" : "Disabled")),
+      dataRow("Local Agent", qualified ? "Docker Engine passed the host checks." : label(docker.error, "A qualified local Agent is required."),
+        badge(qualified ? "ready" : "unavailable"))));
 });
 
 export const domainsScreen = Effect.fn("ui.domainsScreen")(function*(context: ScreenContext) {
-  const result = object(yield* request(`${context.config.api.basePath}/runtime/edge/routes`));
+  const edgeView = canAccess(context.config.access, { permissions: ["server.edge.view"] });
+  const result = edgeView ? object(yield* request(`${context.config.api.basePath}/runtime/edge/routes`)) : {};
   const rows = array(result.hostnames).map(object).map(row => {
     const project = typeof row.projectId === "string" ? row.projectId : undefined;
     const proof = object(row.projectDomain);
     return dataRow(label(row.host), [project ? `Project ${project}` : "Platform", label(row.tlsMode), label(proof.routing, "")].filter(Boolean).join(" · "),
       project ? link("Project domains", `/projects/${encodeURIComponent(project)}/domains`) : undefined);
   });
-  return page(rowsCard("Domain inventory", ...(rows.length ? rows : [dataRow("No hostnames configured", "Verified Project hostnames appear here.")])));
+  return page(rowsCard("Domain inventory", ...(rows.length ? rows : [dataRow("No hostnames configured", "Verified Project hostnames appear here.")])),
+    ...(edgeView ? yield* dnsAutomationCards(context) : []),
+    ...(yield* registrarCards(context)));
 });
 
 export const systemStoreScreen = Effect.fn("ui.systemStoreScreen")(function*(context: ScreenContext) {
@@ -114,21 +220,43 @@ export const systemStoreScreen = Effect.fn("ui.systemStoreScreen")(function*(con
         node("thead", {}, node("tr", {}, node("th", { scope: "col" }, "Table"), node("th", { scope: "col" }, "Records"))),
         node("tbody", {}, ...namespaces.map(entry => node("tr", {}, node("td", {}, link(label(entry.namespace), tableLink(label(entry.namespace, "")))), node("td", {}, label(entry.recordCount)))))))
       : empty("No backend tables", "Nothing is stored yet.");
-    return page(notice, card(undefined, body));
+    return page(notice, node("div", { class: "actions" }, link("API Explorer", "/server/database/api")), card(undefined, body));
   }
 
   const query = new URLSearchParams({ limit: "50", ...(after === undefined ? {} : { after }) });
   const result = object(yield* request(`${api}/${encodeURIComponent(namespace)}/records?${query}`));
   const records = array(result.records).map(object);
   const next = typeof result.next === "string" ? result.next : undefined;
-  const body = records.length
-    ? node("div", { class: "table-wrap" }, node("table", {},
-      node("thead", {}, node("tr", {}, ...["Key", "Value", "Updated"].map(title => node("th", { scope: "col" }, title)))),
-      node("tbody", {}, ...records.map(record => node("tr", {}, node("td", { class: "k-secret" }, label(record.key)), node("td", {}, node("pre", {}, JSON.stringify(record.value, null, 2))), node("td", {}, label(record.updatedAt)))))))
-    : empty("No records on this page", "This table has nothing here.");
+  const gridRecords = records.map((record, index) => {
+    const rawValue = record.value;
+    const isPlainObj = rawValue !== null && typeof rawValue === "object" && !Array.isArray(rawValue);
+    const updatedAt = label(record.updatedAt, "");
+    const data: Record<string, unknown> = isPlainObj
+      ? { ...(rawValue as Record<string, unknown>), ...(updatedAt ? { updatedAt } : {}) }
+      : { value: rawValue ?? null, ...(updatedAt ? { updatedAt } : {}) };
+    return {
+      id: label(record.key, `row-${index}`),
+      data,
+    };
+  });
+  let body: HTMLElement;
+  if (gridRecords.length > 0) {
+    const island = document.createElement("fz-island");
+    island.setAttribute("src", "database-grid");
+    island.setAttribute("props", JSON.stringify({
+      readonly: true,
+      collection: namespace,
+      recordsJson: JSON.stringify(gridRecords),
+    }));
+    body = node("div", { class: "persistent-grid" }, island);
+  } else {
+    body = empty("No records on this page", "This table has nothing here.");
+  }
   return page(notice,
-    node("div", { class: "toolbar" }, node("strong", {}, namespace), link("All tables", "/server/database")),
-    card(undefined, body),
+    node("div", { class: "database-head" },
+      node("div", { class: "database-title" }, node("strong", {}, namespace), node("span", { class: "muted" }, "in Platform System Store")),
+      node("div", { class: "actions" }, link("API Explorer", "/server/database/api"), link("All tables", "/server/database"))),
+    body,
     node("div", { class: "actions" },
       ...(after === undefined ? [] : [link("First page", tableLink(namespace))]),
       ...(next === undefined ? [] : [link("Next page", tableLink(namespace, next))])));
@@ -154,36 +282,170 @@ export const securityScreen = Effect.fn("ui.securityScreen")(function*(_context:
       dataRow("Application secrets", "Secret presence, file permissions, and accidental public exposure checks.", badge("planned"))));
 });
 
-const PROCESSES = [
-  ["zelavis-runtime", "Main dashboard and service runtime."],
-  ["site-host", "Local website hosting worker for project domains."],
-  ["database-writer", "Serialized local SQL writes and event-log append flow."],
-  ["backup-scheduler", "Snapshot queue and backup windows."]
-] as const;
-const LIMITS = [
-  ["Sustained CPU", "Warn above 70% for 10 minutes, mark critical above 90%."],
-  ["Memory pressure", "Watch used RAM, cache pressure, and swap activity together."],
-  ["Disk capacity", "Warn before local media, database files, and backups fill the volume."],
-  ["Outbound traffic", "Track project traffic so small VPS plans do not surprise the user."]
+const FALLBACK_LIMITS = [
+  ["Sustained CPU", "Warn above 70%, mark critical above 90%."],
+  ["Memory pressure", "Warn above 80% used RAM, mark critical above 95%."],
+  ["Disk capacity", "Warn above 80% volume usage, mark critical above 92%."],
+  ["Request error rate", "Warn above 5% 5xx errors, mark critical above 15%."],
 ] as const;
 
-/** Fuzor owns this URL-backed view and keeps its controls and panels mounted. */
-export const resourcesScreen = Effect.fn("ui.resourcesScreen")(function*(context: ScreenContext) {
+const numOrNull = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+
+const fmtPercentOrUnavailable = (value: unknown): string => {
+  const n = numOrNull(value);
+  return n === null ? "unavailable" : `${n}%`;
+};
+
+const fmtBytesOrUnavailable = (value: unknown): string => {
+  const n = numOrNull(value);
+  return n === null ? "unavailable" : formatBytes(n);
+};
+
+const fmtMsOrUnavailable = (value: unknown): string => {
+  const n = numOrNull(value);
+  return n === null ? "unavailable" : `${n} ms`;
+};
+
+/** Fuzor owns this URL-backed 4-tab view (Overview, Processes, Storage, Limits) for both Platform and Project. */
+export const resourcesScreen = Effect.fn("ui.resourcesScreen")(function*(
+  context: ScreenContext,
+  projectScope?: { readonly project: Project; readonly scoped: Config; readonly base: string },
+) {
   const requested = context.url.searchParams.get("resourceView");
   const view = requested === "processes" || requested === "storage" || requested === "limits" ? requested : "overview";
-  const tab = (name: string, title: string) => node("button", { type: "button", "data-fuzor-view-value": name, class: view === name ? "primary" : "", "aria-pressed": String(view === name) }, title);
-  const panel = (views: readonly string[], content: HTMLElement) => { content.setAttribute("data-fuzor-view-values", views.join(" ")); content.hidden = !views.includes(view); return content; };
+  const tab = (name: string, title: string) => node("button", { type: "button", "data-fz-view-value": name, class: view === name ? "primary" : "", "aria-pressed": String(view === name) }, title);
+  const panel = (views: readonly string[], content: HTMLElement) => { content.setAttribute("data-fz-view-values", views.join(" ")); content.hidden = !views.includes(view); return content; };
+  const soft = <A>(effect: Effect.Effect<A, unknown>, fallback: A) => effect.pipe(Effect.catch(() => Effect.succeed(fallback)));
+
+  if (projectScope) {
+    const { project, scoped, base } = projectScope;
+    const api = scoped.api.basePath;
+    const platformApi = context.config.api.basePath;
+    const capabilities = object(scoped.capabilities);
+    const hasDb = object(capabilities.database).available === true;
+    const hasStorage = object(capabilities.storage).available === true;
+    const [health, tenantsRes, shardsRes, filesRes, metricsRes] = yield* Effect.all([
+      hasDb ? soft(request(`${api}/database/health`), undefined) : Effect.succeed(undefined),
+      hasDb ? soft(request(`${api}/database/tenants`), undefined) : Effect.succeed(undefined),
+      hasDb ? soft(request(`${api}/database/shards`), undefined) : Effect.succeed(undefined),
+      hasStorage ? soft(request(`${api}/storage/files`), undefined) : Effect.succeed(undefined),
+      soft(request(`${platformApi}/runtime/projects/${encodeURIComponent(project.id)}/metrics`), undefined),
+    ], { concurrency: 5 });
+    const healthObj = object(health);
+    const tenants = array(object(tenantsRes).tenants);
+    const shards = array(object(shardsRes).shards);
+    const files = array(object(filesRes).files).map(object);
+    const storageBytes = files.reduce((sum, entry) => sum + Number(entry.size || 0), 0);
+    const metricsObj = object(metricsRes);
+    const latest = object(metricsObj.latest);
+    const latestCpu = object(latest.cpu);
+    const latestMem = object(latest.memory);
+    const latestDisk = object(latest.disk);
+    const latestNet = object(latest.network);
+    const latestReq = object(latest.requests);
+    const projectAlerts = array(metricsObj.alerts).map(object);
+    const runtimeStatus = label(project.runtime.status, "unknown");
+    const runtimeEngine = label(object(object(scoped).runtime).engine, "node");
+    const layout = project.dataLayout ? object(project.dataLayout) : undefined;
+    const canOpenHost = canAccess(context.config.access, { permissions: ["server.manage"], scope: { type: "system" } });
+    const reqTotal = numOrNull(latestReq.total);
+
+    const workspace = page(
+      node("div", { class: "actions", "aria-label": "Resource views" }, tab("overview", "Overview"), tab("processes", "Processes"), tab("storage", "Storage"), tab("limits", "Limits")),
+      panel(["overview"], columns(3,
+        statCard("Runtime", runtimeStatus, `Engine: ${runtimeEngine} · CPU ${fmtPercentOrUnavailable(latestCpu.utilizationPercent)} · RSS ${fmtBytesOrUnavailable(latestMem.rssBytes)}`),
+        statCard("Requests", reqTotal === null ? "unavailable" : `${reqTotal} req`, `p95 ${fmtMsOrUnavailable(latestReq.p95LatencyMs)} · errors ${fmtPercentOrUnavailable(latestReq.errorRatePercent)}`),
+        statCard("Storage", hasStorage ? formatBytes(storageBytes) : fmtBytesOrUnavailable(latestDisk.bytes), hasStorage ? `${files.length} stored file(s) · disk ${fmtBytesOrUnavailable(latestDisk.bytes)}` : `Database: ${hasDb ? label(healthObj.status, "ready") : "unavailable"}`))),
+      panel(["overview", "processes"], rowsCard("Processes",
+        dataRow("App runtime", `${runtimeStatus} (${runtimeEngine}) · CPU ${fmtPercentOrUnavailable(latestCpu.utilizationPercent)} · RSS ${fmtBytesOrUnavailable(latestMem.rssBytes)}`, badge(runtimeStatus === "running" ? "ready" : runtimeStatus)),
+        dataRow("Network & traffic", `rx ${fmtBytesOrUnavailable(latestNet.rxBytes)} · tx ${fmtBytesOrUnavailable(latestNet.txBytes)}`, badge(reqTotal === null ? "unavailable" : `${reqTotal} req`)),
+        ...(layout?.current !== undefined ? [dataRow("Data layout", `Format ${label(layout.current)}${layout.target !== undefined && layout.target !== layout.current ? ` → target ${label(layout.target)}` : ""}`, badge("active"))] : []),
+        dataRow("Runtime logs", "Inspect live execution logs and workload traces.", link("Open Logs", `${base}/logs`)))),
+      panel(["storage"], rowsCard("Storage",
+        dataRow("Project disk usage", "Bounded local directory usage for this Project.", badge(fmtBytesOrUnavailable(latestDisk.bytes))),
+        ...(hasDb ? [
+          dataRow("Database tenants", `${tenants.length} active tenant(s)`, link("Open Tenants", `${base}/database/tenants`)),
+          dataRow("Database shards", `${shards.length} shard(s)`, link("Open Shards", `${base}/database/shards`)),
+        ] : []),
+        ...(hasStorage ? [dataRow("Stored files", `${files.length} file(s) · ${formatBytes(storageBytes)}`, link("Open Storage", `${base}/storage`))] : [dataRow("Stored files", "Storage subsystem not enabled", badge("unavailable"))]))),
+      panel(["overview", "limits"], rowsCard("Limits",
+        ...(projectAlerts.length > 0
+          ? projectAlerts.map(alert => dataRow(label(alert.title), label(alert.detail, label(alert.description, "")), badge(label(alert.status, "unavailable"))))
+          : []),
+        dataRow("Host resource limits", "CPU, memory, disk, and outbound limits are enforced by the host Platform.", canOpenHost ? link("Open Platform Resources", "/server/resources?resourceView=limits") : badge("Managed by Platform")))),
+    );
+    workspace.setAttribute("data-fz-view-query", "resourceView");
+    workspace.setAttribute("data-fz-view-default", "overview");
+    workspace.setAttribute("data-fz-view-active-class", "primary");
+    return workspace;
+  }
+
+  const apiBase = context.config.api.basePath;
+  const canReadDebug = canAccess(context.config.access, { permissions: ["server.debug.read"], scope: { type: "system" } });
+  const [metricsRes, processesRes] = yield* Effect.all([
+    soft(request(`${apiBase}/runtime/metrics`), undefined),
+    canReadDebug ? soft(request(`${apiBase}/runtime/debug/processes`), undefined) : Effect.succeed(undefined),
+  ], { concurrency: 2 });
+
+  const metricsObj = object(metricsRes);
+  const hasTelemetry = metricsRes !== undefined && Object.keys(object(metricsObj.latest)).length > 0;
+  const latest = object(metricsObj.latest);
+  const cpu = object(latest.cpu);
+  const mem = object(latest.memory);
+  const disk = object(latest.disk);
+  const net = object(latest.network);
+  const req = object(latest.requests);
+  const retention = object(metricsObj.retention);
+  const alerts = array(metricsObj.alerts).map(object);
+  const projectMetrics = array(metricsObj.projects).map(object);
+  const liveProcesses = array(object(processesRes).processes).map(object);
+  const reqTotal = numOrNull(req.total);
+
+  const processRows = liveProcesses.length > 0
+    ? liveProcesses.slice(0, 12).map(proc =>
+      dataRow(
+        `PID ${label(proc.pid)}${typeof proc.projectId === "string" ? ` · ${proc.projectId}` : ""}`,
+        label(proc.command, ""),
+        badge(label(proc.elapsed, "running"))))
+    : projectMetrics.length > 0
+      ? projectMetrics.map(entry => {
+        const pCpu = object(entry.cpu);
+        const pMem = object(entry.memory);
+        const pReq = object(entry.requests);
+        return dataRow(
+          label(entry.projectId),
+          `CPU ${fmtPercentOrUnavailable(pCpu.utilizationPercent)} · RSS ${fmtBytesOrUnavailable(pMem.rssBytes)} · ${numOrNull(pReq.total) ?? 0} req (p95 ${fmtMsOrUnavailable(pReq.p95LatencyMs)})`,
+          badge(fmtPercentOrUnavailable(pCpu.utilizationPercent)));
+      })
+      : [dataRow("Platform runtime", hasTelemetry ? `Process RSS ${fmtBytesOrUnavailable(mem.rssBytes)} · heap ${fmtBytesOrUnavailable(mem.heapUsedBytes)}` : "Process listing is unavailable on this runtime.", badge(hasTelemetry ? "active" : "unavailable"))];
+
+  const storageRows = [
+    dataRow("Host volume", hasTelemetry ? `${fmtBytesOrUnavailable(disk.usedBytes)} used of ${fmtBytesOrUnavailable(disk.totalBytes)} (${fmtBytesOrUnavailable(disk.availableBytes)} free)` : "Host filesystem metrics unavailable.", badge(fmtPercentOrUnavailable(disk.utilizationPercent))),
+    dataRow("Zelavis data directory", "Local databases, Project files, and retained snapshots.", badge(fmtBytesOrUnavailable(disk.dataDirectoryBytes))),
+    ...projectMetrics.map(entry => dataRow(`Project ${label(entry.projectId)}`, "Bounded per-Project directory footprint.", badge(fmtBytesOrUnavailable(object(entry.disk).bytes)))),
+  ];
+
+  const limitRows = alerts.length > 0
+    ? alerts.map(alert => dataRow(label(alert.title), label(alert.detail, label(alert.description, "")), badge(label(alert.status, "unavailable"))))
+    : FALLBACK_LIMITS.map(([title, detail]) => dataRow(title, detail, badge("unavailable")));
+
   const workspace = page(
     node("div", { class: "actions", "aria-label": "Resource views" }, tab("overview", "Overview"), tab("processes", "Processes"), tab("storage", "Storage"), tab("limits", "Limits")),
-    resourceNotice("Host metrics are not collected yet", "This Platform does not report CPU, memory, disk or network usage, so nothing is charted here rather than showing numbers that are not real. The rows below are what this page will cover."),
-    panel(["overview"], columns(3, statCard("CPU and memory", "planned", "Host pressure over time."), statCard("Disk", "planned", "What is consuming local storage."), statCard("Network", "planned", "Traffic per project."))),
-    panel(["overview", "processes"], rowsCard("Processes", ...PROCESSES.map(([title, detail]) => dataRow(title, detail, badge("planned"))))),
-    panel(["storage"], rowsCard("Storage", dataRow("Projects", "Project files and runtime state.", badge("planned")), dataRow("Databases", "Project databases and the System Store.", badge("planned")), dataRow("Backups and logs", "Retained snapshots and log files.", badge("planned")))),
-    panel(["overview", "limits"], rowsCard("Limits", ...LIMITS.map(([title, detail]) => dataRow(title, detail, badge("planned")))))
+    ...(hasTelemetry
+      ? []
+      : [resourceNotice("Host telemetry unavailable", "This runtime did not return operational metrics. Unavailable samples are reported explicitly rather than shown as zero.")]),
+    panel(["overview"], columns(3,
+      statCard("CPU and memory", hasTelemetry ? `${fmtPercentOrUnavailable(cpu.utilizationPercent)} · ${fmtPercentOrUnavailable(mem.utilizationPercent)}` : "unavailable", hasTelemetry ? `Load 1m: ${cpu.loadAverage1m ?? "unavailable"} · RSS ${fmtBytesOrUnavailable(mem.rssBytes)}` : "Host CPU and memory pressure."),
+      statCard("Disk", fmtPercentOrUnavailable(disk.utilizationPercent), hasTelemetry ? `Data dir: ${fmtBytesOrUnavailable(disk.dataDirectoryBytes)} · Free: ${fmtBytesOrUnavailable(disk.availableBytes)}` : "Local storage capacity."),
+      statCard("Network and requests", reqTotal === null ? "unavailable" : `${reqTotal} req`, hasTelemetry ? `p95 ${fmtMsOrUnavailable(req.p95LatencyMs)} · rx ${fmtBytesOrUnavailable(net.rxBytes)} · tx ${fmtBytesOrUnavailable(net.txBytes)} · ${label(retention.sampleCount, "0")} samples` : "Request latency, errors, and traffic."))),
+    panel(["overview", "processes"], rowsCard("Processes", ...processRows)),
+    panel(["storage"], rowsCard("Storage", ...storageRows)),
+    panel(["overview", "limits"], rowsCard("Limits", ...limitRows)),
   );
-  workspace.setAttribute("data-fuzor-view-query", "resourceView");
-  workspace.setAttribute("data-fuzor-view-default", "overview");
-  workspace.setAttribute("data-fuzor-view-active-class", "primary");
+  workspace.setAttribute("data-fz-view-query", "resourceView");
+  workspace.setAttribute("data-fz-view-default", "overview");
+  workspace.setAttribute("data-fz-view-active-class", "primary");
   return workspace;
 });
 
@@ -224,12 +486,7 @@ export const accessScreen = Effect.fn("ui.accessScreen")(function*(context: Scre
     resourceNotice("One access model", "Platform users have roles and explicit scoped grants. Edit human account access in Users. Reseller organizations and Hosting Provider billing remain planned."));
 });
 
-const VOCABULARY = [
-  ["System", "server.manage", "Server, domains, resources, security, backups, and logs."],
-  ["Projects", "projects.list", "List projects visible to the current principal."],
-  ["Project content", "project.content.read", "Read project content surfaces for a scoped project."],
-  ["Project website", "project.website.manage", "Manage the website surface for a scoped project."]
-] as const;
+
 
 export const permissionsScreen = Effect.fn("ui.permissionsScreen")(function*(_context: ScreenContext) {
   return page(
@@ -241,69 +498,43 @@ export const permissionsScreen = Effect.fn("ui.permissionsScreen")(function*(_co
     resourceNotice("Permission names are still early", "The important part is the core shape: explicit permissions, system/project/service scopes, and endpoint enforcement before dashboard controls."));
 });
 
-export const accessUsersScreen = Effect.fn("ui.accessUsersScreen")(function*(context: ScreenContext) {
-  const api = `${context.config.api.basePath}/auth`;
-  const accounts = array(yield* request(`${api}/accounts`)).map(object);
-  const serviceAccounts = array(object(yield* request(`${api}/service-accounts`)).serviceAccounts).map(object);
-  const people = accounts.filter(account => object(account.metadata).principalType !== "service");
-  const editor = yield* accountAccessEditor(context, accounts);
-  const owners = people.filter(account => array(account.roles).includes("owner")).length;
-  const status = node("p", { class: "muted", role: "status" });
-  const token = node("div", { class: "k-notice", hidden: "" });
+export const accessUsersScreen = (context: ScreenContext) => authUsersScreen(context);
 
-  const nameField = field("name", "Key name", "text", "", true);
-  const projectField = field("projectId", "Project ID for a Project client's scoped grants (optional)", "text", "", false);
-  const presetField = node("label", {}, node("span", {}, "What it can do"), dropdown({ name: "preset", label: "What it can do" }, API_KEY_PRESETS.map(preset => ({ value: preset.id, label: `${preset.title}: ${preset.detail}` }))));
-  const daysField = field("days", "Valid for (days)", "number", "90", true);
-  const form = node("form", { class: "k-inline" }, nameField, presetField, daysField, projectField, node("button", { type: "submit", class: "primary" }, "Create API key"));
-  const showToken = (issued: Record<string, unknown>) => {
-    token.hidden = false;
-    token.replaceChildren(node("p", { class: "k-row-label" }, "One-time API key"), node("input", { readonly: "", value: label(issued.token, ""), "aria-label": "Issued API key" }),
-      node("p", { class: "k-row-detail" }, `Use it as a bearer token: zelavis debug processes --url ${location.origin}${context.config.api.basePath.replace(/\/api\/v1$/, "")} --token <key>`));
-    status.textContent = "Key issued. Copy it now; Zelavis will not show it again.";
-  };
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const name = String(data.get("name") ?? "").trim();
-    const projectId = String(data.get("projectId") ?? "").trim();
-    const preset = API_KEY_PRESETS.find(candidate => candidate.id === data.get("preset")) ?? API_KEY_PRESETS[0];
-    const days = Math.max(1, Math.min(3650, Number(data.get("days")) || 90));
-    const grants = preset.id === "client" && projectId ? ["project.view", "project.runtime.manage", "project.settings.manage", "project.users.manage"].map(permission => ({ permission, scope: { type: "project", projectId } })) : [];
-    context.run(request(`${api}/service-accounts`, "POST", { name, permissions: [...preset.permissions], grants, expiresInDays: days }), result => showToken(object(result)));
-  });
-
+const platformStorageScreen = Effect.fn("ui.platformStorageScreen")(function*(context: ScreenContext) {
+  const storageAvailable = object(object(context.config.capabilities).storage).available === true;
   return page(
-    editor ?? flashNotice("Account access"),
-    columns(3,
-      statCard("People", String(people.length), `${owners} owner account${owners === 1 ? "" : "s"}.`),
-      statCard("Service accounts", String(serviceAccounts.length), "Scoped machine identities for SDKs, CI, and agents."),
-      statCard("Authority", "core", "Users and clients share the same grants and endpoint enforcement.")),
-    rowsCard("Platform users", ...people.map(account => dataRow(
-      label(account.displayName ?? account.email ?? account.username ?? account.id), label(account.email ?? account.username ?? account.id),
-      node("div", { class: "actions" },
-        badge(label(array(account.roles)[0], account.verified === true ? "verified" : "unverified")),
-        canEditAccountAccess(context, account)
-          ? button("Edit access", () => context.setSearch({ accountAccess: label(account.id, "") }), { "aria-label": `Edit access for ${label(account.displayName ?? account.email ?? account.username ?? account.id)}` })
-          : undefined)))),
-    card("API keys", form, token, status),
-    rowsCard("Keys", ...serviceAccounts.map(account => dataRow(
-      label(account.displayName ?? account.id), `${label(account.id)} · ${array(account.permissions).length} permissions · ${array(account.grants).length} scoped grants`,
-      node("span", {},
-        button("Rotate", () => context.run(request(`${api}/service-accounts/${encodeURIComponent(label(account.id, ""))}/token`, "POST", { expiresInDays: 90 }), result => showToken(object(result)))),
-        button("Revoke", () => context.run(request(`${api}/service-accounts/${encodeURIComponent(label(account.id, ""))}`, "DELETE"), () => context.refresh()), { class: "danger" }))))),
-    resourceNotice("Use API keys for software", "Scripts, CI, agents and debugging sessions should use a revocable key with only what they need. They should never reuse an owner's browser session or an app user's credentials. Rotating a key revokes the old token at once."));
+    columns(2,
+      statCard("Platform Storage", storageAvailable ? "ready" : "project-scoped", storageAvailable ? "File storage is mounted on this Platform runtime." : "Each Zelavis App manages its own isolated file storage inside its Project workspace."),
+      statCard("Disk & quotas", "Resources", "Inspect host disk usage and storage limits under Server → Resources.")),
+    rowsCard("Storage scope",
+      dataRow("Project storage", "Open any Project's Server → Storage to browse buckets, uploads, and media assets.", link("Open Projects", "/projects")),
+      dataRow("Host disk usage", "View storage capacity and limits for this Platform installation.", link("Open Resources", "/server/resources?resourceView=storage"))));
+});
+
+const platformWorkloadsScreen = Effect.fn("ui.platformWorkloadsScreen")(function*(context: ScreenContext) {
+  const workloadsAvailable = object(object(context.config.capabilities).workloads).available === true;
+  return page(
+    columns(2,
+      statCard("Platform Workloads", workloadsAvailable ? "ready" : "project-scoped", workloadsAvailable ? "Workloads are mounted on this Platform runtime." : "Functions, jobs, schedules, webhooks, and durable entities run inside each Project's isolated runtime."),
+      statCard("Host processes", "Resources", "Inspect live Platform and Project processes under Server → Resources.")),
+    rowsCard("Workloads scope",
+      dataRow("Project workloads", "Open any Zelavis App's Server → Workloads to manage functions, jobs, schedules, webhooks, and entities.", link("Open Projects", "/projects")),
+      dataRow("Running processes", "Monitor active host and Project processes.", link("Open Resources", "/server/resources?resourceView=processes"))));
 });
 
 export const hostScreens = {
   "/server": serverHomeScreen,
   "/server/resources": resourcesScreen,
   "/server/backups": backupsScreen,
-  "/server/runtimes": runtimesScreen,
+  "/server/isolation": isolationScreen,
   "/server/domains": domainsScreen,
   "/server/database": systemStoreScreen,
+  "/server/database/api": (context) => apiExplorerScreen(context),
+  "/server/storage": platformStorageScreen,
+  "/server/workloads": platformWorkloadsScreen,
   "/server/security": securityScreen,
   "/server/access": accessScreen,
   "/server/access/users": accessUsersScreen,
+  "/server/access/roles": (context: ScreenContext) => rolesScreen(context),
   "/server/access/permissions": permissionsScreen
 } as const satisfies Record<HostPath, (context: ScreenContext) => Effect.Effect<HTMLElement, unknown>>;

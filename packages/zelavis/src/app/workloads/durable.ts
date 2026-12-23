@@ -193,6 +193,7 @@ export function serveDurableWorkloads(
   const webhooks = dispatcher("webhook");
   const schedules: Handler = (message, context) => present(Effect.gen(function* () {
     const step = (yield* integration(() => dispatcher("schedule")(message, context))) ?? {};
+    if (message.tag === "manual") return step;
     // The fire time the next wake counts from: a wake that waited out downtime still counts from when it ran, so
     // however many fires were missed, one runs.
     const fired = typeof message.payload.fireAt === "string" ? Date.parse(message.payload.fireAt) : 0;
@@ -229,7 +230,7 @@ export function serveDurableWorkloads(
       // definition are withdrawn, so the schedule fires only on the times it has now.
       const pending = yield* integration(() => entities.mailbox({ type: SCHEDULE_ENTITY, id: workload.name, limit: SCHEDULE_LEAD_WAKES }));
       for (const message of pending.messages) {
-        if (message.messageKey !== key) yield* integration(() => entities.cancel({ type: SCHEDULE_ENTITY, id: workload.name, messageKey: message.messageKey }));
+        if (message.tag === "fire" && message.messageKey !== key) yield* integration(() => entities.cancel({ type: SCHEDULE_ENTITY, id: workload.name, messageKey: message.messageKey }));
       }
     }
     yield* integration(() => entities.send({

@@ -13,9 +13,9 @@ const context = (container) => ({
   account: { user: "u", group: "g", uid: 1001, gid: 1002, switchUser: false },
 });
 
-function fakeHost(answers = {}) {
+function fakeHost(answers = {}, existing = []) {
   const calls = { runs: [], writes: new Map(), dirs: [], removed: [], secrets: [] };
-  const files = new Set();
+  const files = new Set(existing);
   const host = {
     files: {
       read: () => Effect.succeed(""), exists: (path) => Effect.succeed(files.has(path)),
@@ -75,6 +75,16 @@ test("initializing pulls the image and prepares the data directory for the conta
   await assert.rejects(direct(initializeMariaDb(failing.host, context(true), spec)), /image could not be fetched/);
 });
 
+test("initialization preserves a restored or interrupted MariaDB directory without its marker", async () => {
+  for (const entry of ["mysql", "app", "ibdata1", "aria_log_control"]) {
+    const fake = fakeHost({}, [`${spec.data.absolute}/${entry}`]);
+    await assert.rejects(direct(initializeMariaDb(fake.host, context(false), spec)), /contains data but is missing its initialization marker/);
+    assert.deepEqual(fake.calls.runs, []);
+    assert.deepEqual(fake.calls.removed, []);
+    assert.equal(fake.calls.writes.size, 0);
+  }
+});
+
 test("the container method refuses a stopped engine; the native method refuses an old server", async () => {
   await assert.rejects(direct(requireMariaDb(fakeHost({ docker: { code: 1, stdout: "", stderr: "" } }).host, context(true), {})), /not running/);
   await direct(requireMariaDb(fakeHost({ docker: { code: 0, stdout: "29.1.3", stderr: "" } }).host, context(true), {}));
@@ -97,7 +107,7 @@ test("the database waits for the server's greeting, not only an open port", () =
 
 test("a greeting probe tells a proxy that merely accepts from a server that speaks", async (t) => {
   const { createServer } = await import("node:net");
-  const { loopbackPortAccepts } = await import("../dist/adapters/_loopback-probe.js");
+  const { loopbackPortAccepts } = await import("../dist/adapters/network/_loopback-probe.js");
   const listen = (handler) => new Promise((resolve) => { const server = createServer(handler); server.listen(0, "127.0.0.1", () => resolve(server)); });
   const proxy = await listen((socket) => socket.end());
   const mysql = await listen((socket) => { socket.write("\x4a\x00\x00\x00\x0a"); socket.end(); });

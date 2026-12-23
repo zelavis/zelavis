@@ -147,12 +147,12 @@ test("the default services ship their manifest and built output, not their sourc
   // `files: ["services"]` once published whole folders: the dashboard's React
   // source, its tests and test results, generated types and a node_modules.
   const expected = ["zelavis-app", "zelavis-auth", "zelavis-marketplace", "zelavis-ui"];
-  // The cloud service is not a default service: only its self-contained bundle ships.
-  assert.deepEqual((await readdir(join(unpacked, "services"))).sort(), [...expected, "zelavis-cloud"].sort());
-  assert.equal(await shipped("services/zelavis-cloud/bundle/index.js"), true, "the cloud bundle");
-  for (const leftover of ["src", "dist", "test", "scripts", "node_modules", "package.json"]) {
-    assert.equal(await shipped(`services/zelavis-cloud/${leftover}`), false, `services/zelavis-cloud/${leftover} must not be published`);
+  assert.deepEqual((await readdir(join(unpacked, "services"))).sort(), expected.sort());
+  assert.equal(await shipped("dist/adapters/capacity/bundle.js"), true, "the capacity adapter bundle");
+  for (const file of ["db/node-backup-upgrade.js", "adapters/storage/_node-data-migration.js", "adapters/storage/_data-export-worker.js"]) {
+    assert.equal(await shipped(`dist/${file}`), true, `missing packaged upgrade program ${file}`);
   }
+  assert.equal(await shipped(".zelavis/build/capacity"), false, "intermediate capacity output must not ship");
   for (const service of expected) {
     assert.equal(await shipped(`services/${service}/package.json`), true, `${service} has no manifest`);
     assert.equal(await shipped(`services/${service}/dist`), true, `${service} has no built output`);
@@ -179,10 +179,7 @@ test("the package loads from the tarball in a bare consumer", async () => {
 });
 
 test("runtime-neutral subpaths load without the optional engines", async () => {
-  // These must not drag in a peer dependency. The DB engine subpaths
-  // deliberately are not listed: `lmdb`, `rocksdb` and friends are
-  // peer dependencies, so a consumer that has not installed them should fail
-  // to import those, and that is correct behaviour rather than a defect.
+  // Runtime-neutral imports must work without the optional RocksDB binding.
   for (const subpath of ["zelavis/core", "zelavis/sdk", "zelavis/sdk/browser", "zelavis/service"]) {
     await execFileAsync(
       process.execPath,

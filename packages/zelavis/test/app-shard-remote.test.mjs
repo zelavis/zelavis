@@ -1,6 +1,6 @@
 // An App Project places a shard on another Node, end to end: a real Platform, a real remote Agent behind a TCP proxy that
 // can be cut, and a real `@zelavis/app` Project process. Each scenario names the contract invariant it proves
-// (`.agents/references/two-fabrics-placement-contract.md`, "Invariants").
+// (`docs/references/two-fabrics-placement-contract.md`, "Invariants").
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFile } from "node:child_process";
@@ -14,14 +14,15 @@ import { promisify } from "node:util";
 
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { createLocalSqliteSystemStore } from "../dist/adapters/_sqlite-system-store.js";
-import { createRemoteProjectAgent } from "../dist/adapters/_remote-project-agent.js";
-import { createHttpsProjectDispatcher } from "../dist/adapters/_project-dispatch-https.js";
+import { createFileMasterSecretProvider } from "../dist/adapters/storage/_node-master-secret.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
+import { createRemoteProjectAgent } from "../dist/adapters/agent/_remote-project-agent.js";
+import { createHttpsProjectDispatcher } from "../dist/adapters/agent/_project-dispatch-https.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { runShardsCommand } from "../dist/cli/shards.js";
 import { virtualRangeFor } from "../dist/db/topology.js";
 import { mintAppShardCapability } from "../dist/platform/app-shard-capability.js";
-import { loadPlatformMasterSecret } from "../dist/platform/master-secret.js";
+import { attachMasterSecretProvider, loadPlatformMasterSecret } from "../dist/platform/master-secret.js";
 
 const run = promisify(execFile);
 const OWNER = { principal: { id: "owner", type: "user", roles: ["owner"], permissions: ["*"] } };
@@ -67,7 +68,7 @@ const startProxy = async (target) => {
 };
 
 /** A real Platform, a remote Agent on "node-b" behind a cuttable proxy, and a running App Project `sharded` allowed to use node-b. */
-async function setup(t, { allocate = true, projects = ["sharded"], readLimits, agents = ["node-b"] } = {}) {
+async function setup(t, { allocate = true, projects = ["sharded"], readLimits, agents = ["node-b"], installRocksdb = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "zv-shard-remote-"));
   const saved = process.env.ZELAVIS_APP_SHARDS_URL;
   const self = { root };
@@ -90,7 +91,7 @@ async function setup(t, { allocate = true, projects = ["sharded"], readLimits, a
       if (error.code !== "ENOENT") throw error;
       return [];
     });
-    return entries.filter((entry) => entry.endsWith(".sqlite"));
+    return entries.filter((entry) => entry.endsWith(".sqlite") || entry.endsWith("ZELAVIS-FORMAT.json"));
   };
   const nodes = {};
   for (const nodeId of agents) {
@@ -99,7 +100,7 @@ async function setup(t, { allocate = true, projects = ["sharded"], readLimits, a
     const startAgent = async () => {
       const agent = await createRemoteProjectAgent({
         dataDirectory: join(root, nodeId), host: "localhost", port: target.port, keyPem, certPem, trust: () => trust, agentId, nodeId,
-        ...(readLimits === undefined ? {} : { shards: { readLimits } }),
+        shards: { readLimits, ...(installRocksdb ? {} : { rocksdbModule: new URL(import.meta.resolve("@harperfast/rocksdb-js")) }) },
       });
       target.port = Number(new URL(agent.address).port);
       self.agents[nodeId] = agent;
@@ -138,8 +139,10 @@ async function setup(t, { allocate = true, projects = ["sharded"], readLimits, a
   closers.push(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
   process.env.ZELAVIS_APP_SHARDS_URL = `http://127.0.0.1:${server.address().port}/zelavis/api/v1`;
 
+  const masterSecretProvider = createFileMasterSecretProvider(join(root, "config", "master.key"));
   const platform = () => new Zelavis({ adapter: nodeAdapter({
     dataDirectory: join(root, "platform"),
+    masterSecretProvider,
     projects: { remoteDispatch: { localNodeId: "node-a", nodes } },
   }) });
   self.zv = platform();
@@ -160,6 +163,7 @@ async function setup(t, { allocate = true, projects = ["sharded"], readLimits, a
   self.client = self.clientAs();
   assert.equal((await self.call("GET", "/config")).status, 200);
   self.systemStore = createLocalSqliteSystemStore({ filename: join(root, "platform", "system", "zelavis.sqlite") });
+  attachMasterSecretProvider(self.systemStore, masterSecretProvider);
   closers.push(async () => self.systemStore.close?.());
   trust = (await self.systemStore.get("fabric.agent-trust.v1", "platform")).value;
   self.secret = await loadPlatformMasterSecret(self.systemStore);
@@ -207,25 +211,44 @@ async function prepared(t, { documents = 20, tenants = ["t1", "t2", "t3", "t4", 
 }
 
 test("an App places a shard on another Node, serves its Tenants from it, keeps them across a restart, and releases it", { timeout: 300_000 }, async (t) => {
-  const self = await prepared(t);
+  const installRocksdb = process.env.ZELAVIS_QUALIFY_ROCKSDB_NPM === "1";
+  const self = await prepared(t, { installRocksdb });
   const { client } = self;
+  const cacheDirectory = join(self.root, "node-b", "agent", "storage-engines", "rocksdb");
+  const installed = () => readdir(cacheDirectory).catch(error => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const original = await self.shardOf(self.caller);
+  const shards = client.shards("sharded");
+  await shards.replicate(original, REPLICA_DISK);
+  assert.equal((await self.finished()).phase, "done");
+  assert.equal((await waitForReplica(shards, original)).engine, "sqlite");
+  assert.deepEqual(await installed(), [], "an original shard's replica requires no RocksDB download");
+
   const tenants = ["t1", "t2"];
   const ranges = [...new Set([self.caller, ...tenants].map(self.rangeOf))];
-  const placed = await client.shards("sharded").place({ virtualRanges: ranges, resources: RESOURCES });
+  const placed = await shards.place({ virtualRanges: ranges, resources: RESOURCES });
   assert.equal(placed.kind, "place");
   const done = await self.finished();
   assert.equal(done.phase, "done", JSON.stringify(done));
 
   const remote = await self.remoteShard();
-  assert.deepEqual([remote.location, remote.nodeId, remote.state], ["remote", "node-b", "committed"]);
-  assert.equal((await self.agentShards()).length, 1, "the Agent holds one SQLite file");
+  assert.deepEqual([remote.location, remote.nodeId, remote.state, remote.engine], ["remote", "node-b", "committed", "rocksdb"]);
+  const files = await self.agentShards();
+  assert.equal(files.length, 2);
+  assert.ok(files.some(file => file.endsWith("ZELAVIS-FORMAT.json")));
+  assert.ok(files.some(file => file.endsWith(".sqlite")));
+  if (installRocksdb) assert.equal((await installed()).length, 1, "the first remote primary installed one pinned bundle");
   assert.equal(await self.shardOf(self.caller), remote.shardId);
   await readsBack(client, "sharded", Array.from({ length: 20 }, (_, index) => `d${index}`));
   await notes(client).documents.insert("notes", { id: "after", data: { n: -1 } });
   await readsBack(client, "sharded", ["after"]);
   const entry = (await client.shardPlacement.get("sharded")).placements.find((each) => each.shardId === remote.shardId);
-  assert.deepEqual([entry.state, entry.epoch], ["committed", 1]);
+  assert.deepEqual([entry.state, entry.epoch, entry.engine], ["committed", 1, "rocksdb"]);
 
+  await self.restartAgent();
+  await readsBack(client, "sharded", ["after"]);
   // A restart is a new Project epoch: the shard is reopened and its grant reissued on access.
   assert.ok((await self.call("POST", "/projects/sharded/restart")).status < 300);
   await self.running("sharded");
@@ -234,10 +257,12 @@ test("an App places a shard on another Node, serves its Tenants from it, keeps t
   await notes(client).documents.insert("notes", { id: "afterRestart", data: { n: -2 } });
   assert.equal(await self.shardOf(self.caller), remote.shardId, "routing survived the restart");
 
-  const released = await client.shards("sharded").release(remote.shardId, { into: "shard-0" });
+  const released = await shards.release(remote.shardId, { into: "shard-0" });
   assert.equal(released.kind, "release");
   assert.equal((await self.finished()).phase, "done");
-  assert.equal((await self.agentShards()).length, 0, "the Agent's storage is gone");
+  const remaining = await self.agentShards();
+  assert.equal(remaining.length, 1, "the original shard's SQLite replica remains");
+  assert.match(remaining[0], /\.sqlite$/);
   assert.equal((await client.shardPlacement.get("sharded")).placements.find((each) => each.shardId === remote.shardId).state, "released");
   assert.equal(await self.shardOf(self.caller), "shard-0");
   await readsBack(client, "sharded", [...Array.from({ length: 20 }, (_, index) => `d${index}`), "after", "afterRestart"]);
@@ -538,7 +563,10 @@ test("a local shard's replica converges, survives its Agent's outage and is remo
   assert.equal((await self.finished()).phase, "done");
   const replica = await waitForReplica(shards, id);
   assert.notEqual(replica.nodeId, "node-a");
-  assert.equal((await self.agentShardsOn(replica.nodeId)).length, 1);
+  assert.equal(replica.engine, "sqlite");
+  const files = await self.agentShardsOn(replica.nodeId);
+  assert.equal(files.length, 1);
+  assert.match(files[0], /\.sqlite$/);
   await insertMany(self.client, "sharded", 20, 50);
   await waitForReplica(shards, id, Date.now());
 
@@ -570,6 +598,8 @@ const withRemoteReplica = async (t) => {
 test("a remote shard's replica lives on a different Agent (B1)", { timeout: 300_000 }, async (t) => {
   const { self, primary, replica } = await withRemoteReplica(t);
   assert.notEqual(replica.nodeId, primary.nodeId);
+  assert.equal(primary.engine, "rocksdb");
+  assert.equal(replica.engine, "rocksdb");
   assert.equal((await self.agentShardsOn(primary.nodeId)).length, 1);
   assert.equal((await self.agentShardsOn(replica.nodeId)).length, 1);
   await readsBack(self.client, "sharded", ["d0", "d19"]);

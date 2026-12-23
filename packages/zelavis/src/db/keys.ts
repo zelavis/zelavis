@@ -189,10 +189,8 @@ const writeNumber = (out: number[], value: number): void => {
 };
 
 const readNumber = (bytes: Uint8Array, at: number): number => {
-  // A copy, made explicitly. A key can arrive as a Node Buffer — LMDB hands
-  // them back that way — and `Buffer#slice` is a view, not a copy: flipping
-  // its bits would corrupt the caller's key, and its `.buffer` is a whole pool
-  // rather than these eight bytes.
+  // Copy only these eight bytes. Buffer#slice can share a larger pool,
+  // and flipping bits in a shared view would corrupt the caller's key.
   const raw = Uint8Array.from(bytes.subarray(at, at + 8));
   if (raw[0]! & 0x80) {
     raw[0] = raw[0]! ^ 0x80;

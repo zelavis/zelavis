@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { APP_SHARD_VARIABLES, appShardConfiguration, appShardEnvironment, inheritedAppShardEnvironment } from "../dist/adapters/_app-shard-environment.js";
+import { APP_SHARD_VARIABLES, appShardConfiguration, appShardEnvironment, inheritedAppShardEnvironment } from "../dist/adapters/projects/_app-shard-environment.js";
 import { verifyAppShardCapability } from "../dist/platform/app-shard-capability.js";
 import { loadPlatformMasterSecret } from "../dist/platform/master-secret.js";
 import { createMemorySystemStore } from "../dist/system-store.js";

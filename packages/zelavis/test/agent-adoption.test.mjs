@@ -7,9 +7,9 @@ import { join } from "node:path";
 import {
   createAgentProcessClient,
   createAgentProcessServer,
-} from "../dist/adapters/_agent-ipc.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { createNodeProcessProjectRuntime } from "../dist/adapters/_node-project-runtime.js";
+} from "../dist/adapters/agent/_agent-ipc.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { createNodeProcessProjectRuntime } from "../dist/adapters/projects/_node-project-runtime.js";
 
 const closers = new Set();
 const roots = new Set();

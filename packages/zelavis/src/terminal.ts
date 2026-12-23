@@ -15,7 +15,7 @@
  * output per read, and idle time.
  *
  * This file is runtime-neutral: contract and limits. The tmux binding lives in
- * `adapters/_node-terminal.ts`.
+ * `adapters/runtime/_node-terminal.ts`.
  */
 
 export const TERMINAL_MAX_SESSIONS = 8;

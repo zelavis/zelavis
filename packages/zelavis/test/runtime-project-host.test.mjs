@@ -6,20 +6,20 @@ import { tmpdir } from "node:os";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { effectOperations } from "../dist/core/runtime/effect-boundary.js";
-import { createNodeProcessProjectRuntime } from "../dist/adapters/_node-project-runtime.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
-import { createNodeRuntimeClient } from "../dist/adapters/_node-runtime-client.js";
-import { freezeNodeProjectRelease } from "../dist/adapters/_node-project-release.js";
-import { digestArtifactDirectory } from "../dist/adapters/_recipe-artifact.js";
+import { createNodeProcessProjectRuntime } from "../dist/adapters/projects/_node-project-runtime.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
+import { createNodeRuntimeClient } from "../dist/adapters/runtime/_node-runtime-client.js";
+import { freezeNodeProjectRelease } from "../dist/adapters/projects/_node-project-release.js";
+import { digestArtifactDirectory } from "../dist/adapters/recipes/_recipe-artifact.js";
 import { createGatewayAuthoritySecret, createGatewayAuthorityNonce, signGatewayAuthority, ZELAVIS_GATEWAY_AUTHORITY_HEADER } from "../dist/platform/gateway-authority.js";
-import { acquireNodeRuntimeOwnership, proveNodeRuntimeUnowned } from "../dist/adapters/_node-runtime-ownership.js";
-import { createNodeRuntimeJournal } from "../dist/adapters/_node-runtime-journal.js";
+import { acquireNodeRuntimeOwnership, proveNodeRuntimeUnowned } from "../dist/adapters/runtime/_node-runtime-ownership.js";
+import { createNodeRuntimeJournal } from "../dist/adapters/runtime/_node-runtime-journal.js";
 import { createProjectManager } from "../dist/project.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
-import { createLocalProjectRuntime } from "../dist/adapters/_local-project-runtime.js";
-import { createDeploymentBackendProjectRuntime } from "../dist/backends/registry.js";
+import { createLocalProjectRuntime } from "../dist/adapters/projects/_local-project-runtime.js";
+import { createIsolationRuntime } from "../dist/isolation/registry.js";
 import { forwardProjectSiteRequest } from "../dist/platform/public-domain-forwarder.js";
-import { fetchNodeSite } from "../dist/adapters/_node-site-fetch.js";
+import { fetchNodeSite } from "../dist/adapters/network/_node-site-fetch.js";
 import { toResponse } from "../dist/core/runtime/request-dispatcher.js";
 
 for (const ready of [true, false]) test(`cold Project host ${ready ? 'can become ready after the old 15-second limit' : 'still stops at its bounded startup deadline'}`, { timeout: 10000 }, async () => {
@@ -85,13 +85,13 @@ test("the ordinary App runner keeps its listener and Gateway replay protection t
     const site = async (path, init) => toResponse(await forwardProjectSiteRequest({
       project: { ...project, runtime: started }, projects: { listOwned: async () => [] }, fetchSite: fetchNodeSite,
     }, new Request(`https://site.example${path}`, init)));
-    const signup = await site("/zelavis/api/v1/auth/sign-up/password", {
+    const signup = await site("/zelavis/api/v1/auth/username-password/sign-up", {
       method: "POST", headers: { origin: "https://site.example", "content-type": "application/json" },
-      body: JSON.stringify({ identifier: "after-handover", password: "my long unique App password" }),
+      body: JSON.stringify({ username: "after-handover", password: "my long unique App password" }),
     });
-    assert.equal(signup.status, 201);
-    const accountId = (await signup.json()).account.id;
-    const cookie = signup.headers.get("set-cookie").split(";", 1)[0];
+    assert.equal(signup.status, 200);
+    const accountId = (await signup.json()).userId;
+    const cookie = signup.headers.getSetCookie()[0].split(";", 1)[0];
     const root = join(directory, "one"), file = join(root, "project.json");
     const descriptor = JSON.parse(await readFile(file, "utf8"));
     const packageFile = join(root, ".zelavis", "recipe", "package", "package.json");
@@ -109,7 +109,7 @@ test("the ordinary App runner keeps its listener and Gateway replay protection t
       })]);
     assert.equal((await driver.status("one")).url, started.url);
     assert.equal((await (await site("/zelavis/api/v1/auth/registration")).json()).enabled, true);
-    assert.equal((await (await site("/zelavis/api/v1/auth/session", { headers: { cookie } })).json()).principal.id, accountId);
+    assert.equal((await (await site("/zelavis/api/v1/auth/session", { headers: { cookie } })).json()).account.id, accountId);
     assert.equal((await site("/zelavis/api/v1/auth/accounts", { headers: { cookie } })).status, 404);
     const replay = await fetch(path, { headers: captured });
     assert.equal(replay.status, 401); await replay.text();
@@ -180,7 +180,7 @@ for (const failedCommit of [false, true]) test(`the Platform Project lifecycle $
       return store.set(namespace, id, value);
     } };
     const local = createLocalProjectRuntime({ directory: join(directory, "projects"), recipePackageDirectory: (_name, version) => versions.get(version) });
-    const runtime = createDeploymentBackendProjectRuntime({ store: guardedStore, backends: [{ id: "native", projectRuntime: local }] });
+    const runtime = createIsolationRuntime({ store: guardedStore, drivers: { process: local } });
     const entry = { service: { name: "acme/app", kind: "app", version: "1.0.0", project: { runtimeKinds: ["native"] } },
       specifier: "acme/app", status: "available", source: "community" };
     manager = await createProjectManager({ store: guardedStore, runtime, projectRecipes: [entry] });

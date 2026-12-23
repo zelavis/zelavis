@@ -70,12 +70,38 @@ export function parseHidden(raw: string | null): string[] {
   try { const value: unknown = JSON.parse(raw); return Array.isArray(value) ? [...new Set(value.filter((entry): entry is string => typeof entry === "string"))].slice(0, 200) : []; } catch { return []; }
 }
 export function hiddenParam(hidden: readonly string[]): string | undefined { return hidden.length ? JSON.stringify(hidden) : undefined; }
+/** Pinned columns are field names frozen immediately after Record ID, stored in the URL as a JSON array. */
+export function parsePinned(raw: string | null): string[] {
+  if (!raw) return [];
+  try { const value: unknown = JSON.parse(raw); return Array.isArray(value) ? [...new Set(value.filter((entry): entry is string => typeof entry === "string"))].slice(0, 12) : []; } catch { return []; }
+}
+export function pinnedParam(pinned: readonly string[]): string | undefined { return pinned.length ? JSON.stringify(pinned) : undefined; }
+/** Orders visible columns so Record ID stays first, followed by pinned columns, then unpinned columns. */
+export function orderVisibleColumns(
+  columns: readonly GridColumn[],
+  hidden: ReadonlySet<string>,
+  pinned: readonly string[],
+): { readonly columns: GridColumn[]; readonly freezeColumns: number } {
+  const visible = columns.filter(column => column.key === undefined || !hidden.has(column.key));
+  const idCols = visible.filter(column => column.key === undefined);
+  const pinOrder = new Map(pinned.map((key, index) => [key, index]));
+  const pinnedCols = visible
+    .filter(column => column.key !== undefined && pinOrder.has(column.key))
+    .sort((a, b) => pinOrder.get(a.key!)! - pinOrder.get(b.key!)!);
+  const unpinnedCols = visible.filter(column => column.key !== undefined && !pinOrder.has(column.key));
+  return {
+    columns: [...idCols, ...pinnedCols, ...unpinnedCols],
+    freezeColumns: idCols.length + pinnedCols.length,
+  };
+}
 export function pageNumber(value: string | null, fallback: number, maximum: number): number {
   if (value === null || !/^\d+$/.test(value)) return fallback;
   return Math.min(maximum, Number(value));
 }
 export interface GridAdapterOptions extends Record<string, unknown> {
   data: GridData;
+  freezeColumns?: number;
+  pinned?: ReadonlySet<string>;
   sort?: GridSort;
   onSort(key: string): void;
   readonly: boolean;

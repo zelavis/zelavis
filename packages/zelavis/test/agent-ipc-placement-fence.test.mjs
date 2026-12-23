@@ -7,8 +7,8 @@ import { join } from "node:path";
 import {
   createAgentProcessClient,
   createAgentProcessServer,
-} from "../dist/adapters/_agent-ipc.js";
-import { createLocalAgentProcessRunner } from "../dist/adapters/_agent-process-runner.js";
+} from "../dist/adapters/agent/_agent-ipc.js";
+import { createLocalAgentProcessRunner } from "../dist/adapters/agent/_agent-process-runner.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
 import { createProjectPlacementAuthority } from "../dist/platform/project-placement-authority.js";
 

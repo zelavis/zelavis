@@ -12,6 +12,7 @@ import { asSeq } from "../../dist/db/index.js";
 
 const [, , engine, directory, receiptPath, totalRaw] = process.argv;
 const total = Number(totalRaw ?? 100000);
+const durability = process.env.ZV_DURABILITY ?? "crash";
 const enc = new TextEncoder();
 
 /**
@@ -29,21 +30,19 @@ const engineCheckpoints = async () => {
   const { openShardOverKv } = await import("../../dist/db/kv-store.js");
   mkdirSync(directory, { recursive: true });
   const file = join(directory, "acme.sqlite");
-  const kv = sqliteKvEngineOver(new DatabaseSync(file), { openReader: () => new DatabaseSync(file, { readOnly: true }), checkpoints: "engine" });
+  const kv = sqliteKvEngineOver(new DatabaseSync(file), { openReader: () => new DatabaseSync(file, { readOnly: true }), checkpoints: "engine", durability });
   return openShardOverKv("acme", kv);
 };
 
 const open = async () => {
   if (engine === "sqlite" && process.env.ZV_ENGINE_CHECKPOINTS === "1") return engineCheckpoints();
   switch (engine) {
-    case "lmdb":
-      return (await import("../../dist/db/engines/lmdb.js")).makeLmdbStore("acme", directory);
     case "rocksdb-js":
       return (await import("../../dist/db/engines/rocksdb-js.js"))
-        .makeRocksdbJsStore("acme", directory);
+        .makeRocksdbJsStore("acme", directory, { durability });
     default:
       return (await import("../../dist/db/engines/node-sqlite.js"))
-        .makeNodeSqliteStore("acme", directory);
+        .makeNodeSqliteStore("acme", directory, { durability });
   }
 };
 

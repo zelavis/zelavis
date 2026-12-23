@@ -12,6 +12,43 @@ test("release configuration pins a supported Node runtime", async () => {
   assert.equal(release.operationTrust, undefined, "releases are not signed; there is no trust store");
 });
 
+test("the container builds from the pinned Node and an exact npm release", async () => {
+  const release = JSON.parse(await readFile(new URL("release.json", distribution), "utf8"));
+  const dockerfile = await readFile(new URL("../Dockerfile", distribution), "utf8");
+  assert.match(dockerfile, /^FROM debian:bookworm-slim AS base$/m);
+  assert.ok(dockerfile.includes(`NODE_VERSION=${release.nodeVersion};`));
+  assert.match(dockerfile, /amd64\) node_arch=x64.*arm64\) node_arch=arm64/s);
+  assert.match(dockerfile, /https:\/\/nodejs\.org\/dist\/v.*SHASUMS256\.txt.*sha256sum --check --strict.*tar --no-same-owner/s);
+  assert.match(dockerfile, /--registry=https:\/\/registry\.npmjs\.org --ignore-scripts --omit=dev --omit=optional/);
+  assert.match(dockerfile, /--save-exact.*"zelavis@\$\{ZELAVIS_VERSION\}"/);
+  assert.match(dockerfile, /pkg\.version !== process\.argv\[1\]/);
+  assert.match(dockerfile, /release\.nodeVersion !== process\.versions\.node/);
+  for (const command of dockerfile.replaceAll(/\\\r?\n/g, "").matchAll(/^RUN (.+)$/gm)) {
+    execFileSync("sh", ["-n"], { input: command[1] });
+  }
+  const ignore = await readFile(new URL("../.dockerignore", distribution), "utf8");
+  assert.deepEqual(ignore.trim().split("\n"), ["**", "!Dockerfile", "!.dockerignore"]);
+});
+
+test("the container starts the npm CLI as a fixed non-root user with separate data and key volumes", async () => {
+  const dockerfile = await readFile(new URL("../Dockerfile", distribution), "utf8");
+  const release = JSON.parse(await readFile(new URL("release.json", distribution), "utf8"));
+  assert.match(dockerfile, /groupadd --system --gid 945 zelavis/);
+  assert.match(dockerfile, /useradd --system --uid 945 --gid 945/);
+  assert.ok(dockerfile.includes(`install -d -m 0700 -o zelavis -g zelavis ${release.dataDirectory} /etc/zelavis`));
+  assert.ok(dockerfile.includes(`ZELAVIS_DATA_DIR=${release.dataDirectory}`));
+  assert.match(dockerfile, /^\s*XDG_CONFIG_HOME=\/etc\/zelavis$/m);
+  const volumes = /^VOLUME (.+)$/m.exec(dockerfile);
+  assert.ok(volumes);
+  assert.deepEqual(JSON.parse(volumes[1]), [release.dataDirectory, "/etc/zelavis"]);
+  assert.match(dockerfile, /\/node_modules\/zelavis\/dist\/cli\.js \/usr\/local\/bin\/zelavis/);
+  assert.match(dockerfile, /^EXPOSE 3000$/m);
+  assert.match(dockerfile, /^USER 945:945$/m);
+  assert.match(dockerfile, /^ENTRYPOINT \["\/usr\/bin\/tini", "--", "\/usr\/local\/bin\/zelavis"\]$/m);
+  assert.match(dockerfile, /^CMD \["serve", "--host", "0\.0\.0\.0", "--port", "3000"\]$/m);
+  assert.doesNotMatch(dockerfile, /nginx|caddy|php-fpm|mariadb|systemd|docker\.sock/i);
+});
+
 test("release configuration pins a supported Traefik runtime", async () => {
   const release = JSON.parse(await readFile(new URL("release.json", distribution), "utf8"));
   assert.match(release.traefikVersion, /^3\./);
@@ -89,7 +126,7 @@ test("the Platform service reads installer-generated first-run configuration", a
   const unit = await readFile(new URL("runtime/zelavis.service", distribution), "utf8");
   assert.match(unit, /^EnvironmentFile=-\/etc\/zelavis\/zelavis\.env$/m);
   assert.match(unit, /--host 127\.0\.0\.1/u);
-  const host = await readFile(new URL("../../packages/zelavis/src/adapters/_install-host.ts", import.meta.url), "utf8");
+  const host = await readFile(new URL("../../packages/zelavis/src/adapters/installation/_install-host.ts", import.meta.url), "utf8");
   assert.match(host, /randomBytes\(32\)/u);
   assert.match(host, /First-run bootstrap token/u);
 });
@@ -97,7 +134,7 @@ test("the Platform service reads installer-generated first-run configuration", a
 test("release staging bounds file hashing and includes complete uninstall", async () => {
   const builder = await readFile(new URL("scripts/build-stage.mjs", distribution), "utf8");
   assert.match(builder, /sealNodeRuntimeArtifact\(options\.output\)/u);
-  const artifact = await readFile(new URL("../../packages/zelavis/src/adapters/_node-runtime-artifact.ts", import.meta.url), "utf8");
+  const artifact = await readFile(new URL("../../packages/zelavis/src/adapters/runtime/_node-runtime-artifact.ts", import.meta.url), "utf8");
   assert.match(artifact, /concurrency: 8/u);
   assert.doesNotMatch(artifact, /Promise\.all\(files\.map/u);
   for (const flag of ["--ignore-scripts", "--omit=dev", "--omit=optional"]) assert.ok(builder.includes(flag));
@@ -127,6 +164,23 @@ test("Project supervision stays process-only and root operations retain delegate
   const deb = await readFile(new URL("scripts/build-deb.mjs", distribution), "utf8");
   // Installed but never enabled by the package.
   assert.doesNotMatch(deb, /systemctl enable zelavis-agent/);
+});
+
+test("OOM settings favor killing Projects and keep the Agent running after a child is killed", async () => {
+  const score = async (unit) => {
+    const text = await readFile(new URL(`runtime/${unit}`, distribution), "utf8");
+    const values = [...text.matchAll(/^OOMScoreAdjust=(-?\d+)$/gm)].map(match => Number(match[1]));
+    assert.equal(values.length, 1, `${unit} sets one OOMScoreAdjust`);
+    return values[0];
+  };
+  for (const suffix of [".service", "@.service"]) {
+    const platform = await score(`zelavis${suffix}`), projects = await score(`zelavis-agent${suffix}`), operations = await score(`zelavis-host-agent${suffix}`);
+    assert.ok(projects > operations && operations > platform, `${suffix}: Projects ${projects}, operations ${operations}, Platform ${platform}`);
+    assert.ok(platform > -1000 && projects < 1000, "nothing is made unkillable or a certain victim");
+    const agent = await readFile(new URL(`runtime/zelavis-agent${suffix}`, distribution), "utf8");
+    assert.match(agent, /^OOMPolicy=continue$/m);
+    assert.match(agent, /^Restart=on-failure$/m);
+  }
 });
 
 const builtRuntime = await import("node:fs").then(({ existsSync }) =>

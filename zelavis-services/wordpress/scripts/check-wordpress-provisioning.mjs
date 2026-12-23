@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
 import { Agent, get as httpGet } from "node:http";
 import { pathToFileURL } from "node:url";
+import { claimQualificationOwner, createQualificationFetch } from "/workspace/distribution/scripts/lib/qualification-auth.mjs";
 import { installRecipeIfAvailable } from "/workspace/distribution/scripts/lib/install-recipe.mjs";
 if (process.env.ZELAVIS_PROVISIONING_DISPOSABLE !== "1") throw new Error("Run through wordpress-provisioning-container.sh on a disposable container.");
 await access("/.dockerenv");
@@ -11,31 +12,32 @@ const platform = process.env.ZELAVIS_QUALIFICATION_PLATFORM ?? "/opt/zelavis/cur
 const phase = process.argv[2] ?? "create";
 const baseUrl = "http://127.0.0.1:3000";
 const { createZelavisClient } = await import(pathToFileURL(`${platform}/dist/sdk/fetch.js`).href);
+async function installedAdapter(directory, module) {
+  const grouped = `${platform}/dist/adapters/${directory}/${module}`;
+  const path = await access(grouped).then(() => grouped, (error) => {
+    if (error.code !== "ENOENT") throw error;
+    return `${platform}/dist/adapters/${module}`;
+  });
+  return import(pathToFileURL(path).href);
+}
 if (phase === "claim") {
   assert.equal(process.getuid(), 0);
   const environment = await readFile("/etc/zelavis/zelavis.env", "utf8");
   const bootstrapToken = /^ZELAVIS_BOOTSTRAP_TOKEN=(.+)$/m.exec(environment)?.[1];
-  const response = await fetch(`${baseUrl}/zelavis/api/v1/auth/bootstrap`, {
-    method: "POST", headers: { "content-type": "application/json", origin: baseUrl },
-    body: JSON.stringify({ bootstrapToken, provider: "password", account: { email: "qualification@example.test" }, credential: { identifier: "qualification@example.test", password: "disposable qualification password 2026" } }),
-  });
-  assert.equal(response.status, 201, JSON.stringify(await response.clone().json()));
-  const cookie = response.headers.get("set-cookie").split(";")[0];
-  const { writeFile } = await import("node:fs/promises");
-  await writeFile("/var/lib/zelavis/qualification-session", cookie, { mode: 0o600 });
+  await claimQualificationOwner(baseUrl, bootstrapToken);
   console.log("PASS: installed Platform owner claimed through bootstrap.");
 } else {
   assert.notEqual(process.getuid(), 0, "the qualification client and Project must be unprivileged");
   assert.equal(execFileSync("systemctl", ["show", "zelavis.service", "-p", "User", "--value"], { encoding: "utf8" }).trim(), "zelavis");
   const cookie = await readFile("/var/lib/zelavis/qualification-session", "utf8");
-  const client = createZelavisClient({ baseUrl, headers: { cookie, origin: baseUrl } });
+  const client = createZelavisClient({ baseUrl, headers: { cookie, origin: baseUrl }, fetch: createQualificationFetch(baseUrl, cookie) });
   if (phase === "seed-upgrade" || phase === "seed-live") {
     // Controlled historical-lock fixture on a stopped disposable installation.
     // No live System Store is edited, and this is not a released recipe version.
     assert.notEqual(execFileSync("sh", ["-c", "systemctl is-active zelavis.service 2>/dev/null || true"], { encoding: "utf8" }).trim(), "active");
     const { writeFile } = await import("node:fs/promises");
-    const { createLocalSqliteSystemStore } = await import(pathToFileURL(`${platform}/dist/adapters/_sqlite-system-store.js`).href);
-    const { digestArtifactDirectory } = await import(pathToFileURL(`${platform}/dist/adapters/_recipe-artifact.js`).href);
+    const { createLocalSqliteSystemStore } = await installedAdapter("storage", "_sqlite-system-store.js");
+    const { digestArtifactDirectory } = await installedAdapter("recipes", "_recipe-artifact.js");
     const id = "qualification-wordpress";
     const directory = `/var/lib/zelavis/projects/${id}`;
     const frozen = `${directory}/.zelavis/recipe/package`;
@@ -89,7 +91,7 @@ export function register() {
     assert.equal(normal, original, "cancelled APT must not leave a global deny policy");
     console.log("PASS: cancelled package operation preserves normal host service policy.");
   } else {
-    const { createAgentProcessClient } = await import(pathToFileURL(`${platform}/dist/adapters/_agent-ipc.js`).href);
+    const { createAgentProcessClient } = await installedAdapter("agent", "_agent-ipc.js");
     const rootAgent = await createAgentProcessClient({ directory: "/opt/zelavis/host-agent/agent" });
     await assert.rejects(rootAgent.start({ workloadId: "forbidden", executable: "/bin/touch", args: ["/root/forbidden-project-command"] }), /host operations only/);
     await rootAgent.close();
@@ -124,16 +126,24 @@ export function register() {
       const ask = (url) => new Promise((resolve, reject) => {
         httpGet(url, { agent: oneConnection }, (reply) => { reply.resume(); reply.on("end", () => resolve({ status: reply.statusCode, header: reply.headers["x-recipe"] ?? null })); reply.on("error", reject); }).on("error", reject);
       });
+      // Through the Platform's ingress, the way visitors reach the site: it holds requests while Caddy reloads.
+      let preview;
+      for (let attempt = 0; attempt < 60 && preview === undefined; attempt += 1) {
+        const status = (await client.projects.get(project.id)).preview;
+        if (status?.status === "ready" && status.port) preview = `http://127.0.0.1:${status.port}/`;
+        else await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      assert.ok(preview, "the WordPress preview is ready");
       const before = await pids();
-      assert.equal((await ask(project.runtime.url)).header, "historical");
-      let stop = false, failures = 0, served = 0; const headers = new Set();
+      assert.equal((await ask(preview)).header, "historical");
+      let stop = false, failures = 0, served = 0; const headers = new Set(); const failed = [];
       const traffic = (async () => {
         while (!stop) {
           try {
-            const reply = await ask(project.runtime.url);
-            if (reply.status >= 500) failures += 1; else served += 1;
+            const reply = await ask(preview);
+            if (reply.status >= 500) { failures += 1; failed.push(String(reply.status)); } else served += 1;
             headers.add(reply.header);
-          } catch { failures += 1; }
+          } catch (error) { failures += 1; failed.push(String(error?.code ?? error)); }
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
       })();
@@ -143,11 +153,11 @@ export function register() {
       stop = true; await traffic;
       assert.equal(project.runtime.status, "running", JSON.stringify(project));
       assert.equal(project.recipe.version, recipes.find((recipe) => recipe.name === "@zelavis/wordpress").version);
-      assert.equal(failures, 0, "no request failed during the live recipe upgrade");
+      assert.equal(failures, 0, `no request failed during the live recipe upgrade: ${JSON.stringify(failed.slice(0, 5))}`);
       assert.ok(served > 20, `served ${served}`);
       assert.deepEqual([...headers].sort(), ["historical", null].sort(), `responses switched to the new web configuration: saw ${JSON.stringify([...headers])}`);
       assert.deepEqual(await pids(), before, "Caddy, PHP-FPM and MariaDB are the same processes");
-      assert.equal((await ask(project.runtime.url)).header, null);
+      assert.equal((await ask(preview)).header, null);
       console.log(`PASS: running WordPress upgraded its recipe live: ${served} requests, none failed, same Caddy/PHP-FPM/MariaDB processes.`);
     }
     if (phase === "upgrade") {

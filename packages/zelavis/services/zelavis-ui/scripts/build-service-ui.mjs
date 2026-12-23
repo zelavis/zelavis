@@ -20,8 +20,11 @@ const result = await build({
     write: false,
     target: "es2022",
     minify: true,
-    rollupOptions: { input: resolve(packageRoot, "app/service-ui.ts"), output: {
-      entryFileNames: "service-ui.js",
+    rollupOptions: { input: {
+      "service-ui": resolve(packageRoot, "app/service-ui.ts"),
+      "service-page-layout": resolve(packageRoot, "app/service-page-layout.ts"),
+    }, output: {
+      entryFileNames: entry => entry.name === "service-ui" ? "service-ui.js" : "service-ui/[name]-[hash].js",
       chunkFileNames: chunk => {
         const family = /\/ui\/components\/([^/]+)\/index\.[jt]s$/.exec(chunk.facadeModuleId ?? "")?.[1];
         return `service-ui/${family ?? "[name]"}-[hash].js`;
@@ -30,7 +33,7 @@ const result = await build({
   },
 });
 const outputs = (Array.isArray(result) ? result : [result]).flatMap(entry => entry.output);
-const chunk = outputs.find(entry => entry.type === "chunk" && entry.isEntry);
+const chunk = outputs.find(entry => entry.type === "chunk" && entry.fileName === "service-ui.js");
 if (!chunk) throw new Error("The service page runtime needs its discovery entry.");
 const modules = outputs.filter(entry => entry.type === "chunk");
 if (modules.length > 128 || outputs.some(entry => entry.type !== "chunk")) throw new Error("Unexpected service-page build assets.");

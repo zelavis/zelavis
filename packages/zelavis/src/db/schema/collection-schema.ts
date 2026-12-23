@@ -1,4 +1,5 @@
 import { Schema, SchemaIssue } from "effect";
+import type { ZelavisInterfaceExposurePolicy } from "../../core/capabilities/types.js";
 import type { JsonObject } from "../json.js";
 import { geometryValue } from "../geometry-value.js";
 import {
@@ -17,6 +18,8 @@ export interface CollectionSchema {
   collection: string;
   version: number;
   activate?: boolean;
+  description?: string;
+  interfaces?: ZelavisInterfaceExposurePolicy;
   fields: readonly CollectionFieldEntry[];
 }
 
@@ -24,8 +27,18 @@ export interface StoredCollectionSchema {
   collection: string;
   version: number;
   active: boolean;
+  description?: string;
+  interfaces?: ZelavisInterfaceExposurePolicy;
   fields: readonly CollectionFieldEntry[];
 }
+
+const InterfaceExposurePolicySchema = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  publicRead: Schema.optionalKey(Schema.Boolean),
+  publicInvoke: Schema.optionalKey(Schema.Boolean),
+  permissions: Schema.optionalKey(Schema.Array(Schema.String)),
+  lenses: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+});
 
 export interface CollectionSchemaSummary {
   collection: string;
@@ -50,6 +63,8 @@ export const StoredCollectionSchemaCodec = Schema.Struct({
   collection: Schema.String,
   version: Schema.Finite,
   active: Schema.Boolean,
+  description: Schema.optionalKey(Schema.String),
+  interfaces: Schema.optionalKey(InterfaceExposurePolicySchema),
   fields: Schema.Array(CollectionFieldEntrySchema),
 });
 

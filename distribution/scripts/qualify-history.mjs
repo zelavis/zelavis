@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { refreshQualificationOwner } from './lib/qualification-auth.mjs';
 import { installRecipeIfAvailable } from './lib/install-recipe.mjs';
 
 if (process.env.ZELAVIS_PROVISIONING_DISPOSABLE !== '1') throw Error('Disposable qualification only');
@@ -22,7 +23,7 @@ const saveState = async (state) => writeFile(stateFile, JSON.stringify(state));
 
 async function sdk() {
   const { createZelavisClient } = await import(pathToFileURL('/opt/zelavis/current/platform/dist/sdk/fetch.js').href);
-  const cookie = await readFile('/var/lib/zelavis/qualification-session', 'utf8');
+  const cookie = await refreshQualificationOwner(baseUrl);
   return { cookie, client: createZelavisClient({ baseUrl, headers: { cookie, origin: baseUrl },
     fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(300_000) }) }) };
 }
@@ -150,21 +151,28 @@ if (phase === 'create-wordpress') {
   assert.match(status.run.message, /Projects restarted once/);
   console.log('PASS: historical Agent conversion is explicit and desired Projects recovered.');
 
-} else if (phase === 'held') {
-  // The Platform moved to an engine that writes another data layout, at the candidate or at any release before it. A managed
-  // app's bound App does not follow it: its data stays in the layout it was written in, on the engine that wrote it (the last
-  // layout-2 engine the host ran, which need not be the previous release), and the Project says it can be upgraded.
+} else if (phase === 'auto-migrated' || phase === 'held') {
+  // The Platform moved to an engine that writes another data layout. A managed app's bound App migrates its integration data
+  // automatically in the background without restarting the app itself, cleaning up empty pre-upgrade backups and moving its
+  // bound host to the Platform's engine.
   const { client } = await sdk();
   const targetFormat = await releaseFormat(process.env.ZELAVIS_HISTORY_TO);
   assert.notEqual(targetFormat, 2, 'this fixture must cross a layout change');
   for (const site of sites(await readState())) {
-    const project = await client.projects.get(site.id);
-    assert.deepEqual(project.dataLayout, { state: 'upgradeRequired', from: 2, to: targetFormat }, `${site.id} offers the layout migration`);
-    const held = await bound(site.id);
-    assert.notEqual(held.engine, process.env.ZELAVIS_HISTORY_TO, `${site.id}: its host does not follow the Platform across the layout change`);
-    assert.equal(await releaseFormat(held.engine), 2, `${site.id}: its host still runs an engine that writes the layout its data is in (${held.engine})`);
-    assert.equal(held.layout, undefined, `${site.id}: nothing has been migrated`);
-    console.log(`PASS: ${site.id} stays on ${held.engine} with its format-2 data; the Project offers the migration.`);
+    const deadline = Date.now() + 90_000;
+    let project = await client.projects.get(site.id);
+    while (project.dataLayout !== undefined && Date.now() < deadline) {
+      assert.notEqual(project.dataLayout.autoMigration?.state, 'failed', `${site.id}: automatic bound integration migration failed: ${project.dataLayout.autoMigration?.error}`);
+      await new Promise(resolve => setTimeout(resolve, 500));
+      project = await client.projects.get(site.id);
+    }
+    assert.equal(project.dataLayout, undefined, `${site.id}: bound integration data did not auto-migrate (${JSON.stringify(project.dataLayout)})`);
+    const after = await bound(site.id);
+    assert.equal(after.engine, process.env.ZELAVIS_HISTORY_TO, `${site.id}: its host follows the Platform engine after auto-migration`);
+    assert.deepEqual(after.layout, { format: targetFormat }, `${site.id}: the migrated data layout is recorded`);
+    const kept = after.retained.filter((name) => name.startsWith('data.format-2-'));
+    assert.equal(kept.length, 0, `${site.id}: empty integration store cleaned its pre-upgrade backup automatically (${after.retained})`);
+    console.log(`PASS: ${site.id} auto-migrated its bound integration store to ${after.engine} (format ${targetFormat}) without a manual upgrade.`);
   }
 } else if (phase === 'migrated') {
   const { cookie, client } = await sdk();
@@ -175,11 +183,9 @@ if (phase === 'create-wordpress') {
     assert.equal(after.engine, process.env.ZELAVIS_HISTORY_TO, `${site.id}: its host now follows the Platform's engine`);
     assert.deepEqual(after.layout, { format: await releaseFormat(after.engine) }, `${site.id}: the data layout is recorded`);
     const kept = after.retained.filter((name) => name.startsWith('data.format-2-'));
-    assert.equal(kept.length, 1, `${site.id}: the format-2 data is kept (${after.retained})`);
-    const shards = await readdir(join(after.root, kept[0], 'primary', 'shards'));
-    assert.ok(shards.some((name) => name.endsWith('.sqlite')), `${site.id}: the kept data is the original shards`);
+    assert.equal(kept.length, 0, `${site.id}: empty integration store cleaned its pre-upgrade backup (${after.retained})`);
     await open(cookie, site.id);
-    console.log(`PASS: ${site.id} runs on ${after.engine} with migrated data; the format-2 data is kept in ${kept[0]}.`);
+    console.log(`PASS: ${site.id} runs on ${after.engine} with migrated empty integration store (no leftover backup).`);
   }
 } else if (phase === 'create-native') {
   // A native Zelavis App made by the last release on the way (the last that writes layout 2), with documents in its own database.
@@ -237,23 +243,24 @@ if (phase === 'create-wordpress') {
   assert.ok((await readdir(root)).every((name) => name !== 'data-migration.json'), 'the swap is settled');
   console.log(`PASS: the native App runs on ${project.engineVersion} with its documents; the format-2 data is kept in ${kept[0]}.`);
 } else if (phase === 'retained-cleanup') {
-  // The data each migration kept is listed with its size and removed by exact name; nothing else can be removed and the live data stays.
+  // Non-empty migrated data is listed with its size and removed by exact name; empty migrated integration stores already cleaned up.
   const { cookie, client } = await sdk();
   const state = await readState();
-  const ids = [state.native.id, ...sites(state).map((site) => site.id)];
-  for (const id of ids) {
-    const listed = await client.projects.retainedData(id);
-    assert.equal(listed.length, 1, `${id}: one retained directory (${JSON.stringify(listed)})`);
-    assert.equal(listed[0].kind, 'replaced-by-migration');
-    assert.ok(listed[0].bytes > 0, `${id}: the kept data has a size`);
-    for (const wrong of ['data', '../data', 'data.format-2-nothere']) await assert.rejects(client.projects.removeRetainedData(id, wrong), `${id}: "${wrong}" is refused`);
-    const root = id === state.native.id ? join(projects, id, '.zelavis') : join(projects, id, '.zelavis', 'integration');
-    assert.ok((await readdir(root)).includes(listed[0].name), `${id}: still there after the refused removals`);
-    await client.projects.removeRetainedData(id, listed[0].name);
-    assert.deepEqual(await client.projects.retainedData(id), [], `${id}: nothing retained any more`);
-    assert.ok(!(await readdir(root)).includes(listed[0].name), `${id}: the directory is gone`);
-    console.log(`PASS: ${id}: ${listed[0].name} (${listed[0].bytes} bytes) listed and removed; wrong names refused.`);
+  for (const site of sites(state)) {
+    assert.deepEqual(await client.projects.retainedData(site.id), [], `${site.id}: empty integration store has no leftover backup`);
   }
+  const id = state.native.id;
+  const listed = await client.projects.retainedData(id);
+  assert.equal(listed.length, 1, `${id}: one retained directory (${JSON.stringify(listed)})`);
+  assert.equal(listed[0].kind, 'replaced-by-migration');
+  assert.ok(listed[0].bytes > 0, `${id}: the kept data has a size`);
+  for (const wrong of ['data', '../data', 'data.format-2-nothere']) await assert.rejects(client.projects.removeRetainedData(id, wrong), `${id}: "${wrong}" is refused`);
+  const root = join(projects, id, '.zelavis');
+  assert.ok((await readdir(root)).includes(listed[0].name), `${id}: still there after the refused removals`);
+  await client.projects.removeRetainedData(id, listed[0].name);
+  assert.deepEqual(await client.projects.retainedData(id), [], `${id}: nothing retained any more`);
+  assert.ok(!(await readdir(root)).includes(listed[0].name), `${id}: the directory is gone`);
+  console.log(`PASS: ${id}: ${listed[0].name} (${listed[0].bytes} bytes) listed and removed; wrong names refused.`);
   for (const [docId, body] of Object.entries(state.native.notes)) assert.deepEqual((await client.data(state.native.id).documents.get('notes', docId)).data, body, `document ${docId} still reads`);
   for (const site of sites(state)) await open(cookie, site.id);
   console.log('PASS: removing the retained data left every live database and site working.');
