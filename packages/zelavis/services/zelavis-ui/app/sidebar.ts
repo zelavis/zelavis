@@ -67,7 +67,13 @@ export function createSidebar(host: HTMLElement, sidebar: HTMLElement, workspace
   let stopObservingMotion: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let snapshot: { path: string; projectId?: string; project?: Project; runtime?: Config; menu?: unknown } = { path: "/" };
-  const slides: { element: HTMLElement; scrollport: HTMLElement; dispose: () => void }[] = [];
+  const slides: {
+    element: HTMLElement;
+    scrollport: HTMLElement;
+    back?: { button: HTMLButtonElement; title: HTMLElement; action: () => void };
+    navKey?: string;
+    dispose: () => void;
+  }[] = [];
   const navigate = (path: string, ids: readonly string[], view: "menu" | "content") => {
     const url = new URL(mounted(path), location.href);
     if (ids.length) url.searchParams.set("sidebar", ids.join("/")); else url.searchParams.delete("sidebar");
@@ -114,13 +120,33 @@ export function createSidebar(host: HTMLElement, sidebar: HTMLElement, workspace
     mobileTitle.textContent = handle?.pageLabel ?? "Workspace";
     if (timer) clearTimeout(timer);
     synchronizing = true;
-    // Reuse the container and each depth's slide so route changes animate in one living shell.
+    // Reuse the container, each depth's slide, and its heading control so background syncs never drop focus or keypresses.
     trail.forEach((panel, index) => {
-      const heading = index
-        ? backRow(panel.label, trail[index - 1].label, () => navigate(trail[index - 1].path, trail.slice(1, index).map(panel => panel.id), "menu"))
-        : node("div", { class: "panel-heading" }, node("strong", {}, "Platform"));
       let slide = slides[index];
-      if (!slide) {
+      if (index > 0) {
+        const parentLabel = trail[index - 1].label;
+        const backAction = () => navigate(trail[index - 1].path, trail.slice(1, index).map(panel => panel.id), "menu");
+        if (!slide) {
+          const back = { button: undefined as unknown as HTMLButtonElement, title: undefined as unknown as HTMLElement, action: backAction };
+          const heading = backRow(panel.label, parentLabel, () => back.action());
+          back.button = heading.querySelector<HTMLButtonElement>("button.back-row")!;
+          back.title = heading.querySelector<HTMLElement>(".back-title")!;
+          const scrollport = node("div", { class: "sidebar-scrollport" });
+          const element = document.createElement("swiper-slide");
+          element.className = "navigation-panel";
+          element.append(heading, scrollport);
+          swiper.insertBefore(element, mobileSlide.parentNode === swiper ? mobileSlide : null);
+          slide = { element, scrollport, back, dispose: observeScrollEdges(scrollport) };
+          slides.push(slide);
+        } else if (slide.back) {
+          slide.back.action = backAction;
+          const backLabel = `Back to ${parentLabel}`;
+          if (slide.back.button.title !== backLabel) slide.back.button.title = backLabel;
+          if (slide.back.button.getAttribute("aria-label") !== backLabel) slide.back.button.setAttribute("aria-label", backLabel);
+          if (slide.back.title.textContent !== panel.label) slide.back.title.textContent = panel.label;
+        }
+      } else if (!slide) {
+        const heading = node("div", { class: "panel-heading" }, node("strong", {}, "Platform"));
         const scrollport = node("div", { class: "sidebar-scrollport" });
         const element = document.createElement("swiper-slide");
         element.className = "navigation-panel";
@@ -128,13 +154,9 @@ export function createSidebar(host: HTMLElement, sidebar: HTMLElement, workspace
         swiper.insertBefore(element, mobileSlide.parentNode === swiper ? mobileSlide : null);
         slide = { element, scrollport, dispose: observeScrollEdges(scrollport) };
         slides.push(slide);
-      } else {
-        slide.element.firstElementChild!.replaceWith(heading);
       }
-      const nav = node("nav", { "aria-label": `${panel.label} navigation` });
-      revealOverflow(nav);
       const activeIndex = activeItemIndex(panel.items, { current: path, search: url.searchParams, trail: trail.map(panel => panel.id) });
-      panel.items.forEach((item, position) => {
+      const entries = panel.items.map((item, position) => {
         const destination = new URL(mounted(item.path), location.href);
         const ids = trail.slice(1, index + 1).map(panel => panel.id);
         if (item.branch) ids.push(item.branch);
@@ -146,10 +168,19 @@ export function createSidebar(host: HTMLElement, sidebar: HTMLElement, workspace
         const href = new URL(destination);
         if (dialog !== null && canonicalPath(path) === itemPath) { const kept = new URL(url); for (const key of ["sidebar", "sidebarView"]) { const value = destination.searchParams.get(key); if (value === null) kept.searchParams.delete(key); else kept.searchParams.set(key, value); } kept.searchParams.set("databaseDialog", dialog); href.search = kept.search; }
         const active = position === activeIndex;
-        const anchor = node("a", { href: `${href.pathname}${href.search}`, title: item.label, ...(active ? { class: "active" } : {}), ...(active ? { "aria-current": "page" } : {}) }, iconFor(item.path, item.icon), node("span", { class: "nav-label" }, node("span", { class: "nav-text" }, item.label)), item.branch ? node("span", { "aria-hidden": "true", class: "chevron" }, "›") : undefined);
-        nav.append(anchor);
+        return { item, href: `${href.pathname}${href.search}`, active };
       });
-      slide.scrollport.replaceChildren(nav);
+      const navKey = JSON.stringify([panel.label, entries.map(({ item, href, active }) => [href, item.label, item.path, item.icon ?? "", active, item.branch ?? ""])]);
+      if (slide.navKey !== navKey) {
+        const nav = node("nav", { "aria-label": `${panel.label} navigation` });
+        revealOverflow(nav);
+        for (const { item, href, active } of entries) {
+          const anchor = node("a", { href, title: item.label, ...(active ? { class: "active" } : {}), ...(active ? { "aria-current": "page" } : {}) }, iconFor(item.path, item.icon), node("span", { class: "nav-label" }, node("span", { class: "nav-text" }, item.label)), item.branch ? node("span", { "aria-hidden": "true", class: "chevron" }, "›") : undefined);
+          nav.append(anchor);
+        }
+        slide.scrollport.replaceChildren(nav);
+        slide.navKey = navKey;
+      }
     });
     const trim = () => {
       while (slides.length > trail.length) {
