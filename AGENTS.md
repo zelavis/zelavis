@@ -291,6 +291,18 @@ for the full format.
   refuse ambiguous or unsupported sources without partial activation. Block publication until
   the [release checks](.agents/skills/zelavis-release-maintainer/SKILL.md#api-and-format-upgrades)
   prove the packaged upgrade for every covered shape.
+- **Prove an upgrade on real releases before committing it.** Install the published source release, make
+  Projects with data on it, and update it with its own updater to the packed build. Every Project must start on
+  the engine it is pinned to, with its data readable and writable. Then kill the update midway, roll it back and
+  run it again. Hand-written fixtures only add to this proof. `pnpm run release:qualify:native-upgrade` does it
+  for native Projects; extend it when a release stores a new shape.
+- **Keep the previous release able to take over.** Never convert state while that release still uses it, or
+  before the new one has started and the update is committed. Before removing a package, field or file, check
+  what pinned engines, the updater and the rollback still read from it.
+- **Decide the way back before changing it.** A change to anything an earlier installer, updater or host reads
+  (receipt, journal, System Store) can end the rollback to that release. Test which releases the Platform can
+  still return to, document them, and ask the owner before dropping one. Accepted by the owner on 2026-12-25:
+  no manual return to `2.0.0-alpha.16` through `2.0.0-alpha.25`, whose installers cannot read the current receipt.
 
 ## Code Change Expectations
 
