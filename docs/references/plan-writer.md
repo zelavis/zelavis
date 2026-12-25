@@ -102,8 +102,8 @@ Workspaces: `packages/**`, `zelavis-services/**`, `apps/*`, `examples/*` and `we
 
 - **No runtime compatibility shims.** For a published API or format break, plan the packaged
   automatic upgrader and release tests for the current major and ten preceding published majors
-  under the [upgrade policy](../../AGENTS.md#upgrade-policy) (except the one-time 2026-12-23
-  clean-break waiver for removing `@zelavis/app`). Include the separate ten-layout
+  under the [upgrade policy](../../AGENTS.md#upgrade-policy). An exception is valid only when
+  `AGENTS.md` names that exact break. Include the separate ten-layout
   minimum for Project data. Preserve Project locks until explicit Project upgrade.
 - **No workarounds** around `check:tigerstyle`, `check:effect-usage`, repo rules or the parity
   test. Migrate touched legacy code and add its file to `migratedFiles` (`AGENTS.md § Effect Version`).

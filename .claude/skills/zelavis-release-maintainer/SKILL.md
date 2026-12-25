@@ -152,10 +152,8 @@ Follow the [upgrade policy](../../../AGENTS.md#upgrade-policy). Inventory publis
 and formats affected by the candidate, including prereleases. Cover earlier releases of the
 target major plus the last ten preceding published Zelavis majors (all if fewer). Retain
 converters while their sources remain covered. Never carry old shapes into normal runtime paths.
-(One-time owner exception, 2026-12-23: removing `@zelavis/app` and switching native Projects to a
-direct `engineVersion` pin is a deliberate clean break; automatic upgraders are waived only for
-that removal and its directly affected contracts. Existing database layout checks and rollback
-between current-format releases remain required.)
+A clean break exception is valid only if `AGENTS.md` names that exact break and no broader waiver
+is inferred. Existing database layout checks and rollback between current-format releases remain required.
 
 For each distinct affected source shape, record its published versions and a representative
 fixture from a published package. Check that the packed candidate contains the executable

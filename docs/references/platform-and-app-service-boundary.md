@@ -655,7 +655,10 @@ qualification runners (`distribution/scripts/failover/lab.mjs`, `qualify-platfor
 `qualify-public-ingress.mjs`) are verified offline; live multi-host hardware partition, power-loss STONITH, and external
 public HTTPS sustained-load drills remain blocked until run against an authorized disposable multi-host lab (`ZELAVIS_LAB_FILE`).
 
-Removing the `@zelavis/app` recipe package (2026-12-23) is a deliberate clean break covered by the one-time waiver in `AGENTS.md` ("Upgrade Policy"); do not reintroduce aliases, legacy native recipe readers or synthetic locks. `zelavis/app` remains only the public subpath of the built-in App stack. For published changes outside that waiver, follow the upgrade policy.
+The native Project state upgrader converts pre-`b08b786d44` `@zelavis/app` records in the isolated
+System Store upgrade program. It is not a runtime compatibility reader or fallback. `zelavis/app`
+remains only the public subpath of the built-in App stack. Future published changes follow the
+upgrade policy and keep old shapes out of normal runtime paths.
 
 The public logical database boundary is `db.forTenant(tenantId)`. Documents,
 events, and time-series reads live on that Tenant handle; schema, projection,

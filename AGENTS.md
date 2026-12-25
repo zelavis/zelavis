@@ -270,13 +270,11 @@ for the full format.
   current format. Remove retired aliases, fallback parsers, dual reads or writes and legacy
   branches. Keep knowledge of past shapes in isolated upgrade programs and their tests.
   Replace unreleased shapes outright and recreate development Projects from unreleased layouts.
-- **One-time clean-break exception (2026-12-23):** The removal of the `@zelavis/app` recipe package
-  and switch to direct native Zelavis Projects (`kind: "zelavis"`, `runtimeKind: "native"`, exact
-  `engineVersion`, no `recipe` fields) is a deliberate clean break. Automatic upgraders are waived
-  **only** for this removal and directly affected contracts (client code, Hosting plans/provisions,
-  native snapshots and guest profiles). Recreate affected development state from fresh layouts;
-  never add aliases, legacy readers or converters. Existing database layout tools, unrelated upgrade
-  coverage and rollback between current-format releases remain required.
+- **Published one-time exceptions require an owner decision.** A clean break may waive a converter
+  only when the owner records the exception in this file. The waiver is not a reusable rule and
+  must name the exact API, format, source shapes, and affected contracts. Never reinterpret a
+  waiver as permission to add runtime compatibility aliases or legacy readers. Existing database
+  layout tools, unrelated upgrade coverage and rollback between current-format releases remain required.
 - **Every release that breaks a published API or format must ship an executable automatic
   upgrader.** Cover all earlier published revisions in the target major and the ten most recent
   preceding published Zelavis major versions, or all if fewer. Include prereleases and every
