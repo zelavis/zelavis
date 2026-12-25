@@ -79,12 +79,17 @@ export const undoDataSwap = Effect.fn("DataLayout.undo")(function* (paths: DataS
   if (source === undefined) return false;
   const journal = yield* evaluate(() => parseJson(source, journalRecord, "Data migration journal"));
   const data = path(paths, names.data), retained = path(paths, journal.retained);
-  if (!(yield* exists(retained))) return yield* new DataSwapFailure({ message: `The data this migration set aside (${journal.retained}) is missing; it cannot be undone.` });
-  if (yield* exists(data)) {
-    const discarded = `${names.data}.discarded-${stamp}`;
-    yield* integration(() => rename(data, path(paths, discarded)));
+  if (yield* exists(retained)) {
+    // From here on, data without anything set aside is the old data: an undo cut short is finished by the next one.
+    if (journal.state === "swapped") yield* write(path(paths, names.journal), { ...journal, state: "swapping" });
+    if (yield* exists(data)) {
+      const discarded = `${names.data}.discarded-${stamp}`;
+      yield* integration(() => rename(data, path(paths, discarded)));
+    }
+    yield* integration(() => rename(retained, data));
+  } else if (journal.state === "swapped" || !(yield* exists(data))) {
+    return yield* new DataSwapFailure({ message: `The data this migration set aside (${journal.retained}) is missing; it cannot be undone.` });
   }
-  yield* integration(() => rename(retained, data));
   yield* write(path(paths, names.layout), { format: journal.from, ...(journal.engine === undefined ? {} : { engine: journal.engine }) });
   yield* integration(() => rm(path(paths, names.journal), { force: true }));
   return true;

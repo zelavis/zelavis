@@ -61,6 +61,8 @@ export { createHttpProjectRuntime } from "./projects/_http-project-runtime.js";
 export { createReplicaTransport } from "./agent/_project-dispatch-https.js";
 export { createRemoteProjectAgent } from "./agent/_remote-project-agent.js";
 import { createLocalSqliteSystemStore } from "./storage/_sqlite-system-store.js";
+import { describeInstallation } from "../cli/installation.js";
+import { openCurrentProjectState } from "./runtime/_project-state-upgrade.js";
 import {
   createLocalProjectRuntime,
   type LocalProjectRuntimeOptions,
@@ -268,6 +270,11 @@ export interface NodeAdapterOptions {
    * integration runtime adds the app's own data (`app`, see `stageRecipeBackup`).
    */
   backupComponents?: ReadonlyArray<BackupComponent>;
+  /**
+   * Whether this release has started and its persistent host has committed it. Until then, Project records of an earlier
+   * release keep the shape that release reads, so it can take over again. Defaults to committed.
+   */
+  releaseCommitted?: () => Promise<boolean>;
 }
 
 export const createNodeServicePackageInstaller = createLocalRuntimeServicePackageInstaller;
@@ -344,10 +351,21 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             isProjectRuntime ? "runtime" : "system",
             "zelavis.sqlite",
           );
-      const systemStore =
+      const storedState =
         options.systemStore === false
           ? undefined
           : createLocalSqliteSystemStore({ filename: systemStoreFilename });
+      if (storedState) stores.add(storedState);
+      const systemStore = storedState && !isProjectRuntime
+        ? yield* openCurrentProjectState({
+            store: storedState,
+            projectsDirectory: options.projects !== false && options.projects?.directory ? resolve(options.projects.directory) : join(dataDirectory, "projects"),
+            engineLocks: describeInstallation(fileURLToPath(new URL("../cli.js", import.meta.url))).kind === "packaged",
+            backupFile: `${systemStoreFilename}.before-project-upgrade`,
+            selected: integration(() => options.releaseCommitted?.() ?? true),
+          })
+        : storedState;
+      if (storedState) stores.delete(storedState);
       if (systemStore) {
         stores.add(systemStore);
         attachMasterSecretProvider(

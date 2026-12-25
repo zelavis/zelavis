@@ -174,7 +174,7 @@ with `pnpm allowlist update` (before qualifying and publishing) and `pnpm allowl
 
 ### Release gates in disposable guests
 
-The native, update, conversion, history, backups, failover and shards gates run in disposable Docker guests (Debian/systemd for
+The native, native-upgrade, update, conversion, history, backups, failover and shards gates run in disposable Docker guests (Debian/systemd for
 the installed ones) limited to 2 CPUs and 4 GiB. Run one gate at a time, never beside another gate or a build.
 `ZELAVIS_HARNESS_KEEP=1` keeps a failed guest for inspection.
 
@@ -189,13 +189,23 @@ the installed ones) limited to 2 CPUs and 4 GiB. Run one gate at a time, never b
   classify the installed source release from its immutable `runtime-artifact.json` inventory (`metadata.projectRole` and
   `platform/dist/adapters/_node-project-role.js`), never from a package name. Known pre-cut historical sources emit
   `nativeEvidence: "separate-current-install"`, keep all managed-app/WordPress/Agent/ingress assertions, and prove fresh
-  native Project creation on the candidate instead of feeding a pre-cut native record across the clean break. Two
+  native Project creation on the candidate; `release:qualify:native-upgrade` covers those releases' own Projects. Two
   current-format releases run full cross-version native continuity and emit `nativeEvidence: "current-pair"`. In
   `release:qualify:history`, a separate installation creates the layout-2 native Project on `2.0.0-alpha.42`,
   verifies the held engine, migrates on `2.0.0-alpha.46`, checks writes across restart, cleans up retained data
   and removes the Project through that release’s SDK. Only its removal receipt passes to the managed installation.
   WordPress and DokuWiki follow the original published hops with their original Agent until the candidate update.
 
+- **Native Projects of published releases (`pnpm run release:qualify:native-upgrade`).** Installs published releases
+  from npm, each in its own guest with its data on a volume, and lets each make a running and a stopped native Project
+  with documents. One source per shape a release stored: `alpha.8` and `alpha.15` (no engine lock, updated by the
+  installer), `alpha.17` (the lock is only in the Project's files), `alpha.18` (also in its record), `alpha.42`,
+  `alpha.44` and `alpha.47` (data formats 2, 4 and 5). The release's own updater takes them to the packed candidate: with
+  the candidate killed while it takes over, with the whole Platform killed, and undisturbed. Then come a restart, the
+  updater's rollback (its refusal for `alpha.16` to `alpha.25`), another update, a refused offline downgrade, both
+  Projects' upgrades and a refused rollback. Every document and one new write are checked after each step. The candidate
+  must have a version of its own; before `release:version` set `ZELAVIS_QUALIFY_CANDIDATE_VERSION`.
+  `ZELAVIS_NATIVE_SOURCES` picks other releases and `ZELAVIS_NATIVE_JOBS` (3) how many run at once.
 - **The shard drill across machines.** `ZELAVIS_QUALIFY_SHARDS_AGENT_SSH=<user>@<host>` (with
   `ZELAVIS_QUALIFY_SHARDS_SSH_KEY=<key file>`) runs `pnpm release:qualify:shards` with its Agent on that machine. The packed
   candidate goes into a directory of its own under `/var/tmp` there and runs as `nobody` in a transient systemd unit capped

@@ -18,6 +18,7 @@ import { projectProcessEnvironment } from "./projects/_project-process-environme
 import { inheritedAppShardEnvironment } from "./projects/_app-shard-environment.js";
 import { inheritedProjectLeaseEnvironment } from "./projects/_project-lease-environment.js";
 import { isNativeProjectDescriptor } from "./_node-project-role.js";
+import { isPreRoleProjectDescriptor } from "./_pre-role-engine.js";
 import { raiseProjectOomScore } from "./projects/_project-oom-score.js";
 import type { RuntimeRelease } from "../core/runtime/handover.js";
 import type { NodeRuntimeExecution } from "./runtime/_node-runtime-supervisor.js";
@@ -66,7 +67,8 @@ const run = Scope.use(Effect.gen(function* () {
           return { target: "native" as const, digest: engine.runtime.digest };
         }
         const recipe = record.recipe as { name?: unknown; version?: unknown; artifact?: { digest?: unknown } } | undefined;
-        if (record.kind === "zelavis" || !recipe || typeof recipe.name !== "string" || typeof recipe.version !== "string" || typeof recipe.artifact?.digest !== "string") {
+        // An engine from before the direct Project role runs a native Project from its own recipe lock.
+        if ((record.kind === "zelavis" && !isPreRoleProjectDescriptor(record)) || !recipe || typeof recipe.name !== "string" || typeof recipe.version !== "string" || typeof recipe.artifact?.digest !== "string") {
           throw new Error("Installed Project descriptor has an ambiguous or missing identity.");
         }
         return { target: "recipe" as const, digest: engine.runtime.digest };

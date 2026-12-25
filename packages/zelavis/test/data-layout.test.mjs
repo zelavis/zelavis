@@ -83,6 +83,29 @@ test("a crash is settled from the files alone", async () => {
   } finally { await rm(c.root, { recursive: true, force: true }); }
 });
 
+test("a swap or an undo cut short at any point still leaves the old data in place", async () => {
+  // Interrupted, or refused by the filesystem, before the old data was moved: it never left.
+  const before = await project();
+  try {
+    await writeFile(join(before.paths.zelavis, "data-migration.json"), JSON.stringify({ state: "swapping", from: 2, to: 4, engine: "2.0.0-alpha.42", retained: "data.format-2-s1", discarded: [] }));
+    assert.equal(await run(settleDataSwap(before.paths, 2, "c1")), "undone");
+    assert.equal(await shard(join(before.paths.zelavis, "data", "primary", "shards"), "old.sqlite"), "format two");
+    assert.deepEqual(await names(before.paths), ["data", "data-layout.json"]);
+  } finally { await rm(before.root, { recursive: true, force: true }); }
+
+  // An undo killed after the old data returned, before its journal was removed.
+  const after = await project();
+  try {
+    await run(swapInMigratedData(after.paths, { migratedShards: after.migrated, from: 2, to: 4, stamp: "s1" }));
+    const swapped = JSON.parse(await readFile(join(after.paths.zelavis, "data-migration.json"), "utf8"));
+    await run(undoDataSwap(after.paths, "u1"));
+    await writeFile(join(after.paths.zelavis, "data-migration.json"), JSON.stringify({ ...swapped, state: "swapping" }));
+    assert.equal(await run(settleDataSwap(after.paths, 4, "c2")), "undone");
+    assert.equal(await shard(join(after.paths.zelavis, "data", "primary", "shards"), "old.sqlite"), "format two");
+    assert.equal(await run(dataFormatOnDisk(after.paths, 4)), 2);
+  } finally { await rm(after.root, { recursive: true, force: true }); }
+});
+
 test("an undo that cannot find the data it set aside refuses instead of guessing", async () => {
   const { root, paths, migrated } = await project();
   try {

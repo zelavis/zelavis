@@ -13,6 +13,7 @@ import { runInstallationDoctor } from "./cli/install/doctor.js";
 import { runMasterSecretCommand } from "./cli/master-secret.js";
 import { runRecoverOwnerCommand } from "./cli/recover-owner.js";
 import { runHaCommand } from "./cli/ha.js";
+import { runMigrateSourceCommand } from "./cli/migrate-source.js";
 import { runReleaseInstall } from "./cli/install/index.js";
 import { createNodeInstallationUninstaller } from "./adapters/node.js";
 import { shutdownOnSignals } from "./runtimes/node.js";
@@ -134,6 +135,7 @@ const main = Effect.gen(function* () {
       masterSecret: runMasterSecretCommand,
       recoverOwner: (args) => runRecoverOwnerCommand(args),
       ha: runHaCommand,
+      migrateSource: runMigrateSourceCommand,
       createInstallationUninstaller({ dataDirectory, instance }) {
         if (!installationPath) {
           throw new Error("The running Zelavis installation path could not be resolved.");

@@ -1,8 +1,10 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import * as Effect from "effect/Effect";
-import { evaluate, integration, IntegrationFailure } from "../../core/runtime/effect-boundary.js";
+import { evaluate, integration, IntegrationFailure, unwrapFailure } from "../../core/runtime/effect-boundary.js";
+import { isRecord } from "../../core/json-validation.js";
 import { compareVersions, isExactVersion } from "../../updates.js";
+import { ZelavisProjectValidationError } from "../../project.js";
 import type { RuntimeRelease } from "../../core/runtime/handover.js";
 import type { NodeRuntimeExecution } from "./_node-runtime-supervisor.js";
 import { NODE_RUNTIME_PROTOCOL } from "../_node-runtime-protocol.js";
@@ -14,8 +16,14 @@ import { fingerprintOf } from "../storage/_node-file-digest.js";
  * alpha.42), so an artifact without the field is read as that, not as unknown. A later release always declares its own.
  */
 const FORMAT_OF_RELEASES_WITHOUT_A_DECLARATION = 2;
+/** The layout of a Project that recorded no engine lock and whose data names none: installed releases that left the lock out wrote this. */
+export const FORMAT_OF_UNLOCKED_PROJECTS = FORMAT_OF_RELEASES_WITHOUT_A_DECLARATION;
+/** The last published release of each earlier layout. */
+const LAST_RELEASE_OF_FORMAT: ReadonlyMap<number, string> = new Map([[2, "2.0.0-alpha.42"], [4, "2.0.0-alpha.44"]]);
 const declaredDataFormat = (value: unknown): number => value === undefined ? FORMAT_OF_RELEASES_WITHOUT_A_DECLARATION : value as number;
 const MAX_CATALOG_ENTRIES = 4096;
+/** The first release with the handover protocol. An earlier one has no artifact to verify and runs no Project on its own. */
+const FIRST_HANDOVER_RELEASE = "2.0.0-alpha.16";
 
 type RuntimeAdvertisement = RuntimeRelease & { readonly nodeVersion: string; readonly dataFormat: number; readonly projectRole: boolean };
 // Status requests can name the same multi-megabyte manifest for every managed Project.
@@ -72,6 +80,13 @@ export function createNodeRuntimeCatalog(options: { readonly directory: string; 
     advertisements.set(file, { fingerprint, value });
     return value;
   });
+  /** Whether this is an installed release from before the handover protocol, which has no artifact to read. */
+  const predatesHandover = Effect.fn("RuntimeCatalog.predatesHandover")(function* (version: string) {
+    if (!isExactVersion(version) || compareVersions(version, FIRST_HANDOVER_RELEASE) >= 0) return false;
+    const tree = yield* exactDirectory(version);
+    return yield* integration(() => lstat(join(tree, "runtime-artifact.json"))).pipe(Effect.as(false),
+      Effect.catchIf(error => { const cause = unwrapFailure(error); return isRecord(cause) && cause.code === "ENOENT"; }, () => Effect.succeed(true)));
+  });
   const catalog = {
     /** Advertised selections; nothing here is verified. `select` and `resolve` verify the release before it is used:
      * its whole inventory and links, and each file's digest, re-reading only files whose status changed since this
@@ -98,6 +113,39 @@ export function createNodeRuntimeCatalog(options: { readonly directory: string; 
     /** The data layout the installed release writes and opens; see `engineConvergence`. */
     dataFormat: Effect.fn("RuntimeCatalog.dataFormat")(function* (version: string) {
       return (yield* entry(version)).dataFormat;
+    }),
+    /** Whether the installed release runs direct native Projects, as its manifest declares it. Nothing is verified. */
+    projectRole: Effect.fn("RuntimeCatalog.projectRole")(function* (version: string) {
+      return !(yield* predatesHandover(version)) && (yield* entry(version)).projectRole;
+    }),
+    /**
+     * What exports data in `format` of a Project that never recorded an engine lock. Releases before the handover
+     * protocol, and package-manager copies of any release, ran every Project on the Platform's own engine, so the data
+     * may be newer than `createdWith`: the newest installed release that wrote the same layout reads it. A release with an artifact is verified. An earlier one has none; its
+     * tree is the installer's own, which ran this data until the update.
+     */
+    exporterForUnlocked: Effect.fn("RuntimeCatalog.exporterForUnlocked")(function* (createdWith: string, dataFormat: number): Effect.fn.Return<{ readonly version: string; readonly executable: string; readonly platform: string }, IntegrationFailure | ZelavisProjectValidationError> {
+      const directories = yield* integration(() => readdir(directory, { withFileTypes: true }));
+      const versions = directories.filter(value => value.isDirectory() && isExactVersion(value.name) && compareVersions(value.name, createdWith) >= 0)
+        .map(value => value.name).sort((a, b) => compareVersions(b, a)).slice(0, MAX_CATALOG_ENTRIES);
+      for (const version of versions) {
+        if (!(yield* predatesHandover(version))) {
+          const format = yield* Effect.result(catalog.dataFormat(version));
+          if (format._tag === "Failure" || format.success !== dataFormat) continue;
+          const execution = yield* catalog.resolve(yield* catalog.select(version), "project", {}, {});
+          return { version, executable: execution.executable, platform: join(execution.cwd, "platform") };
+        }
+        if (dataFormat !== FORMAT_OF_UNLOCKED_PROJECTS) continue;
+        const tree = yield* exactDirectory(version);
+        const executable = join(tree, "runtime", "node", "bin", "node");
+        for (const path of [tree, executable, join(tree, "platform", "dist", "db", "node-host.js")]) {
+          const stats = yield* integration(() => lstat(path));
+          if (stats.isSymbolicLink() || options.rootOwned && (stats.uid !== 0 || (stats.mode & 0o022) !== 0)) return yield* new IntegrationFailure(new Error(`Installed Zelavis ${version} is not an installer-owned release tree.`));
+        }
+        return { version, executable, platform: join(tree, "platform") };
+      }
+      const lastRelease = LAST_RELEASE_OF_FORMAT.get(dataFormat);
+      return yield* Effect.fail(new ZelavisProjectValidationError(`No installed release from ${createdWith} on can read this Project's data.${lastRelease === undefined ? "" : ` Stage one, such as ${lastRelease}, with the installer and retry.`}`));
     }),
     select: Effect.fn("RuntimeCatalog.select")(function* (version: string) {
       const advertised = yield* entry(version);

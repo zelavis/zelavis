@@ -89,6 +89,7 @@ export interface ZelavisCliRuntime {
   masterSecret?(args: readonly string[]): Promise<void>;
   recoverOwner?(args: readonly string[]): Promise<void>;
   ha?(args: readonly string[]): Promise<void>;
+  migrateSource?(args: readonly string[]): Promise<void>;
   createInstallationUninstaller?(options: {
     instance?: string;
     dataDirectory?: string;
@@ -165,6 +166,7 @@ Usage:
   zelavis serve [--instance <name>] [--host <host>] [--port <port>] [--data-dir <path>] [--services-dir <path>] [--enrollment-port <port> [--enrollment-address <ip-or-host>]...]
   zelavis install --from-release <path> | --from-npm <path> [--instance <name> --port <port>] [--user] [--dry-run]
   zelavis ha cutover --target <absolute-path> [--installation-id <id>] [--instance <name>] [--prefix <path>] [--user] [--dry-run] [--json]
+  zelavis migrate-source <directory> [--write] [--json]
   zelavis doctor [--instance <name>] [--user | --system] [--json]
   zelavis uninstall --all --dry-run [--data-dir <path>] [--json]
   sudo zelavis uninstall --all --confirm ${ZELAVIS_COMPLETE_UNINSTALL_CONFIRMATION} [--data-dir <path>] [--json]
@@ -221,6 +223,7 @@ Commands:
   serve                     Run the long-lived Zelavis Platform OS.
   install                   Install a release on this host (no HTTP route).
   ha                        Host-local HA storage cutover (no HTTP route).
+  migrate-source            Rewrite your own code from an earlier published contract (no HTTP route).
   doctor                    Inspect local installation health without changes.
   uninstall                 Completely remove a packaged installation and all
                             Zelavis-owned data from this host. Local-only.
@@ -821,6 +824,11 @@ const runCliProgram = Effect.fn("CLI.dispatch")(function* (
     if (args[0] === "ha") {
       if (!options.runtime?.ha) return yield* new IntegrationFailure(new Error("HA cutover commands require the local host adapter."));
       (yield* integration(() => options.runtime!.ha!(args.slice(1))));
+      return;
+    }
+    if (args[0] === "migrate-source") {
+      if (!options.runtime?.migrateSource) return yield* new IntegrationFailure(new Error("Source migration requires the local host adapter."));
+      (yield* integration(() => options.runtime!.migrateSource!(args.slice(1))));
       return;
     }
     if (args[0] === "install") {

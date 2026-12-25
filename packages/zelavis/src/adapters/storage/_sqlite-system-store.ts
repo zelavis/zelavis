@@ -90,9 +90,17 @@ export const snapshotSqliteSystemStoreFile = Effect.fn("SqliteSystemStore.snapsh
   );
 });
 
+type Synchronous<T> = { readonly [K in keyof T]: T[K] extends (...input: infer Input) => infer Output ? (...input: Input) => Awaited<Output> : T[K] };
+
+/** The local store answers synchronously, so one caller's read and write are never interleaved with another's here. */
+export interface LocalSqliteSystemStore extends Synchronous<Required<ZelavisSystemStore>> {
+  /** Runs `change` in one immediate transaction: all of it is stored, or none of it. */
+  transaction<A>(change: (database: DatabaseSync) => A): A;
+}
+
 export function createLocalSqliteSystemStore(
   options: LocalSqliteSystemStoreOptions,
-): ZelavisSystemStore {
+): LocalSqliteSystemStore {
   const filename = resolve(options.filename);
   // Platform, Auth, and Project state live here. On a host with a permissive
   // umask, or a shared service account, process defaults would let other local
@@ -244,6 +252,17 @@ export function createLocalSqliteSystemStore(
     },
     exportSnapshot(destinationPath) {
       return exportVerifiedSqliteSnapshot(database, destinationPath);
+    },
+    transaction(change) {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const result = change(database);
+        database.exec("COMMIT");
+        return result;
+      } catch (cause) {
+        if (database.isTransaction) database.exec("ROLLBACK");
+        throw cause;
+      }
     },
     close() {
       // Idempotent: shutdown paths may call this more than once.

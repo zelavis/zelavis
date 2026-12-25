@@ -198,3 +198,15 @@ Read the governing AGENTS.md and linked sections, this overview and the assigned
   - Final Section 7 verification suite (`verify`, `ci:ui`, `docs:check`, `distribution:test`, `scripts/test/*.test.mjs`, `git diff --check`) exited 0 sequentially with `TMPDIR=/private/tmp` after final edits.
 - **Unrun optional external gates:** `release:qualify:hosting` (`STRIPE_TEST_SECRET_KEY` unset) and live public `release:qualify:domains` (`ZELAVIS_QUALIFY_DOMAINS_SSH` unset).
 - No commits, pushes, publishes, unpublishes, or deployments performed.
+
+### Session: 2026-12-25 (the waiver is withdrawn; published state is upgraded)
+- The one-time waiver above no longer stands: `ae6ca96695` removed it from `AGENTS.md`, so the published native Project
+  state needs an automatic upgrader. The upgrader in that commit, and `_isolation-state-upgrade.ts` from part 2, converted
+  the store while the previous release still served it, and no pinned engine up to `2.0.0-alpha.47` could start afterwards.
+  Both are replaced.
+- What stands now: `packages/zelavis/src/adapters/runtime/_project-state-upgrade.ts` (Platform records, both directions),
+  `packages/zelavis/src/adapters/_pre-role-engine.ts` (running a pinned earlier engine),
+  `zelavis-services/hosting/src/state-upgrade.ts` (Hosting plans and provisions) and `zelavis migrate-source` (client code).
+  `release:qualify:native-upgrade` proves them on published releases. "Incompatible historical native state never enters
+  the candidate" in part 2 is superseded: that gate brings exactly that state to the candidate.
+- Supported paths and limits: `website/pages/architecture/updates/index.md`, "Updating from a release up to 2.0.0-alpha.47".

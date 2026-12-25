@@ -120,10 +120,14 @@ const journalRecord = objectFields<RuntimeJournalState>({ format: literal("zelav
     previous: runtimeReleaseRecord, target: runtimeReleaseRecord })) });
 
 /**
- * The release a persistent host last selected, read without taking its journal: the host holds the kernel guard, and a
- * Platform deciding which engine to start a bound App on must not wait for it. Nothing is written or recovered here.
+ * What a persistent host last recorded, read without taking its journal: the host holds the kernel guard, and a reader
+ * (a Platform choosing a bound App's engine, or an engine asking whether it is committed) must not wait for it. Nothing
+ * is written or recovered here.
  */
-export const readNodeRuntimeJournalSelection = Effect.fn("RuntimeJournal.readSelection")(function* (file: string) {
+export const readNodeRuntimeJournal = Effect.fn("RuntimeJournal.read")(function* (file: string) {
   const source = yield* integration(() => readFile(file, "utf8")).pipe(Effect.catchIf(error => (error.cause as { code?: string })?.code === "ENOENT", () => Effect.void));
-  return source === undefined ? undefined : (yield* evaluate(() => parse(source))).selected;
+  return source === undefined ? undefined : yield* evaluate(() => parse(source));
+});
+export const readNodeRuntimeJournalSelection = Effect.fn("RuntimeJournal.readSelection")(function* (file: string) {
+  return (yield* readNodeRuntimeJournal(file))?.selected;
 });

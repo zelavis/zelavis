@@ -16,6 +16,12 @@ import type { NodeRuntimeEngine } from "./_node-runtime-worker.js";
 import { ensureProductionEdge } from "../edge/production.js";
 import { classifyProjectPublicAuthIngress, hasCanonicalSitePath } from "../platform/project-public-auth.js";
 import { isolationDriver } from "../isolation/registry.js";
+import { describeInstallation } from "../cli/installation.js";
+import { ZELAVIS_VERSION } from "../version.js";
+import { readNodeRuntimeJournal } from "./runtime/_node-runtime-journal.js";
+import { createNodeRuntimeCatalog } from "./runtime/_node-runtime-catalog.js";
+import { assertProjectStateCanReturn, returnProjectState } from "./runtime/_project-state-upgrade.js";
+import { fileURLToPath } from "node:url";
 
 export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configuration: Readonly<Record<string, unknown>>): Effect.fn.Return<NodeRuntimeEngine, TaggedFailure> {
   const options = yield* evaluate(() => {
@@ -50,6 +56,22 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
         { url: node.url as string, agentId: node.agentId as string, caFile: resolve(dirname(file), node.caFile as string) }])) };
     });
   }
+  const journalFile = resolve(options.controlDirectory, "runtime-handover.json");
+  const storeFile = resolve(options.dataDirectory, "system", "zelavis.sqlite");
+  /** False only while a host is still handing over to this release from another one, which may yet have to take over again. */
+  const releaseCommitted = readNodeRuntimeJournal(journalFile).pipe(Effect.map(journal => {
+    const transition = journal?.transition;
+    return !transition || transition.phase === "ready" || transition.previous.version === ZELAVIS_VERSION;
+  }));
+  /** The release this engine is being replaced by, when that release was published before the direct Project role. */
+  const releaseWithoutProjectRole = Effect.gen(function* () {
+    const target = (yield* readNodeRuntimeJournal(journalFile))?.transition?.target;
+    if (!target || target.version === ZELAVIS_VERSION) return undefined;
+    const installation = describeInstallation(fileURLToPath(new URL("../cli.js", import.meta.url)));
+    if (installation.kind !== "packaged" || !installation.root) return undefined;
+    const catalog = createNodeRuntimeCatalog({ directory: resolve(installation.root, "releases"), rootOwned: false });
+    return (yield* catalog.projectRole(target.version)) ? undefined : target.version;
+  });
   return {
     open: Effect.fn("PlatformEngine.open")(function* (generation) {
       let resources: ZelavisPlatformResources | undefined;
@@ -72,6 +94,8 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
         wrapped.set(driver, selected); return selected;
       };
       const adapter = nodeAdapter({ dataDirectory: options.dataDirectory,
+          // Also without a handover: a first start that fails leaves records the release before it can still read.
+          releaseCommitted: () => initialProbe ? Promise.resolve(false) : present(releaseCommitted),
           ...(process.env.ZELAVIS_HOST_OPERATIONS_ENDPOINT ? { hostOperationsEndpoint: process.env.ZELAVIS_HOST_OPERATIONS_ENDPOINT } : {}),
           ...(options.installation ? { installation: options.installation, ...(!options.installation.edge ? { edge: false as const } : {}) } : {}),
           ...(process.env.ZELAVIS_EXTERNAL_PROJECT_DOMAIN_TARGET ? {
@@ -151,6 +175,10 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
         if (initialProbe) {
           initialProbe = false;
           if (configuration.handover !== true) return;
+        } else {
+          // Asked again, this engine is about to be replaced. Refuse here, while it still serves, what cannot be handed back.
+          const earlier = yield* releaseWithoutProjectRole;
+          if (earlier) yield* assertProjectStateCanReturn(storeFile, earlier);
         }
         if (!options.custody || !resources?.systemStore) return;
         const records = yield* integration(() => resources!.systemStore!.list("projects"));
@@ -207,6 +235,8 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
         preserve = Boolean(options.custody) && (reason !== "shutdown" || options.custody!.preserveOnShutdown);
         yield* Scope.close(controlScope, Exit.void);
         yield* integration(() => zv.close());
+        const earlier = reason === "handover" ? yield* releaseWithoutProjectRole : undefined;
+        if (earlier) yield* returnProjectState({ storeFile, backupFile: `${storeFile}.before-project-return`, version: earlier });
       }) };
     }),
   };

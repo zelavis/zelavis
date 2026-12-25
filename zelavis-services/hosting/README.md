@@ -24,5 +24,8 @@ stopped Projects ready for the customer to start. Disabling Hosting revokes its
 service principal. Existing Projects, role assignments and provider billing
 remain in place. Domain resale, refunds and tax calculation are outside Hosting.
 
+Plans and Project records stored by `1.0.0-alpha.1` are converted when the service starts, with each original kept
+in the `hosting_state` collection. A plan that named no recipes then sells native Projects only.
+
 See the [Hosting Provider guide](../../website/pages/guides/hosting-provider/index.md)
 for setup and the HTTP, SDK and CLI operations.

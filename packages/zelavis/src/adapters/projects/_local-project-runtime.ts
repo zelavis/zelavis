@@ -24,6 +24,7 @@ import { prepareManagedRecipeUpdate } from "../recipes/_managed-recipe-update.js
 import { recipeCommands, restoreRecipeBackup } from "../recipes/_recipe-project-runtime.js";
 import { parseRecipeManifest } from "../../core/recipe/index.js";
 import { isNativeProjectDescriptor } from "../_node-project-role.js";
+import { isPreRoleProjectDescriptor } from "../_pre-role-engine.js";
 import { restoreNodeProjectRelease } from "./_node-project-release.js";
 /**
  * Where a recipe that provides its own runtime comes from, and whether this host
@@ -308,7 +309,8 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
         };
         yield* evaluate(() => assertNative(record.runtimeKind));
         if (record.kind === "zelavis") {
-            if (!isNativeProjectDescriptor({ ...record, id: projectId })) {
+            const descriptor = { ...record, id: projectId };
+            if (!isNativeProjectDescriptor(descriptor) && !isPreRoleProjectDescriptor(descriptor)) {
                 return yield* Effect.fail(new ZelavisProjectRuntimeError(`Project "${projectId}" has an invalid native descriptor.`));
             }
             return node;

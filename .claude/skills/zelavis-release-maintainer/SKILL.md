@@ -51,7 +51,9 @@ long steps in the background, and keep the machine awake (lid open) while they r
    then Docker qualification: the fresh native Project engine handover gate
    (`release:qualify:native`: two pinned native Projects, a verified sibling release,
    dual worker proofs, isolation, tamper/missing refusal, parent rollback, child rollback,
-   and third-party recipe provisioning with no override flags), the update gate from the
+   and third-party recipe provisioning with no override flags), the published native Project
+   gate (`release:qualify:native-upgrade`: seven published releases, each installed from npm with
+   its own native Projects, updated, interrupted, rolled back and upgraded), the update gate from the
    actual previous npm release (classifying the source by immutable `runtime-artifact.json`
    inventory and reporting `nativeEvidence: "current-pair"` or `"separate-current-install"`),
    the direct alpha.39 Agent conversion gate (`release:qualify:conversion`, retained
@@ -158,7 +160,8 @@ is inferred. Existing database layout checks and rollback between current-format
 For each distinct affected source shape, record its published versions and a representative
 fixture from a published package. Check that the packed candidate contains the executable
 upgrader. Exercise it through the ordinary update, explicit Project upgrade, import or restore
-as appropriate. For external clients run the shipped source migration on a disposable caller
+as appropriate. A service that stores its own records (such as `@zelavis/hosting`) needs its own
+upgrader. For external clients run the shipped source migration (`zelavis migrate-source`) on a disposable caller
 and test the result against the current API. Check validation, rejection of ambiguous inputs,
 interruption, retry and recovery of originals. Record the results against the candidate commit.
 Missing coverage, a missing program or a manual rewrite step blocks publication.
@@ -230,7 +233,10 @@ and `ZELAVIS_PROVISIONING_FROM_NPM=<previous exact version>`. The update harness
 classifies the installed source from its immutable `runtime-artifact.json` inventory
 (`metadata.projectRole` and `platform/dist/adapters/_node-project-role.js`) and emits
 `nativeEvidence: "current-pair"` for two current-format releases or
-`"separate-current-install"` when the source is a known pre-cut historical release.
+`"separate-current-install"` for a source up to `2.0.0-alpha.47`, whose own native Projects
+`release:qualify:native-upgrade` carries instead. Keep one source per shape a published release
+stored in that gate (`distribution/README.md` lists them), and add the previous release whenever a
+change touches Project records, descriptors or engine selection.
 Preserve continuous HTTP traffic, Project process custody, preview URLs, locks and data;
 when both releases support the direct native Project role, prove native engine selection
 in both directions across real distinct published engine versions.

@@ -8,9 +8,9 @@ import { isAlive, processAgeMs } from "../agent/_agent-process-runner.js";
 import type { ZelavisInstallationProbeHost } from "../../core/runtime/installation-health.js";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { access, appendFile, chmod, cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, appendFile, chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { constants, realpathSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { ZelavisInstallPaths } from "../../core/runtime/installation-plan.js";
@@ -80,6 +80,31 @@ const lsofListeners = (port: number) => integration(() => exec("lsof", ["-nP", `
     return cause?.code === 1 && !cause.stdout?.trim() ? Effect.succeed("") : Effect.fail(failure);
   }),
 );
+
+/**
+ * The master secret an existing Platform keeps in its System Store, as every release before `2.0.0-alpha.48` did. A new
+ * key beside it would lock that Platform out of its own encrypted settings. The installer runs as root with the Platform
+ * stopped, so it reads a private copy: opening the store itself could leave files there the Platform may not write.
+ */
+const storedMasterSecret = Effect.fn("InstallHost.storedMasterSecret")(function* (dataDirectory: string) {
+  const source = join(dataDirectory, "system", "zelavis.sqlite");
+  const found = yield* integration(() => lstat(source)).pipe(Effect.as(true), Effect.catch(failure => codeOf(failure) === "ENOENT" ? Effect.succeed(false) : Effect.fail(failure)));
+  if (!found) return undefined;
+  const { DatabaseSync } = yield* integration(() => import("node:sqlite"));
+  return yield* Effect.acquireUseRelease(integration(() => mkdtemp(join(tmpdir(), "zelavis-install-"))), directory => Effect.gen(function* () {
+    const copy = join(directory, "zelavis.sqlite");
+    yield* integration(() => cp(source, copy));
+    yield* integration(() => cp(`${source}-wal`, `${copy}-wal`)).pipe(Effect.catch(failure => codeOf(failure) === "ENOENT" ? Effect.void : Effect.fail(failure)));
+    return yield* evaluate(() => {
+      const database = new DatabaseSync(copy);
+      try {
+        const row = database.prepare("SELECT value_json FROM zelavis_system_records WHERE namespace = 'platform' AND record_key = 'master-secret'").get();
+        const value: unknown = typeof row?.value_json === "string" ? JSON.parse(row.value_json) : undefined;
+        return typeof value === "string" ? value : undefined;
+      } finally { database.close(); }
+    });
+  }), directory => integration(() => rm(directory, { recursive: true, force: true })).pipe(Effect.orDie));
+});
 
 /** No shell evaluation: commands use an executable and literal argv. */
 export function createNodeInstallHost(options: { invokingPath?: string } = {}): ZelavisInstallationProbeHost {
@@ -273,7 +298,7 @@ export function createNodeInstallHost(options: { invokingPath?: string } = {}): 
         }
         case "master-secret": {
           if (yield* integration(() => host.exists(action.path))) return undefined;
-          const secret = randomBytes(32).toString("hex");
+          const secret = (yield* storedMasterSecret(action.dataDirectory)) ?? randomBytes(32).toString("hex");
           const created = yield* integration(() => writeFile(action.path, `${secret}\n`, { mode: 0o600, flag: "wx" }).then(() => true)).pipe(
             Effect.catch((failure) => codeOf(failure) === "EEXIST" ? Effect.succeed(false) : Effect.fail(failure)),
           );

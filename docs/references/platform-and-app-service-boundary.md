@@ -655,10 +655,19 @@ qualification runners (`distribution/scripts/failover/lab.mjs`, `qualify-platfor
 `qualify-public-ingress.mjs`) are verified offline; live multi-host hardware partition, power-loss STONITH, and external
 public HTTPS sustained-load drills remain blocked until run against an authorized disposable multi-host lab (`ZELAVIS_LAB_FILE`).
 
-The native Project state upgrader converts pre-`b08b786d44` `@zelavis/app` records in the isolated
-System Store upgrade program. It is not a runtime compatibility reader or fallback. `zelavis/app`
-remains only the public subpath of the built-in App stack. Future published changes follow the
-upgrade policy and keep old shapes out of normal runtime paths.
+Releases up to `2.0.0-alpha.47` stored a native Project with a lock on the recipe `@zelavis/app`. Three isolated
+modules hold everything that still knows that shape; no other code reads it:
+
+- `packages/zelavis/src/adapters/runtime/_project-state-upgrade.ts` converts the System Store's Project records when the
+  Platform opens it, and returns them when it hands over to such a release. Until the host commits the release the old
+  shape stays on disk, because the host may go back to the old engine at any moment. All records are planned first; one
+  that cannot be placed refuses the whole update.
+- `packages/zelavis/src/adapters/_pre-role-engine.ts` describes what an engine of those releases needs in its Project's
+  files. A Project stays pinned to such an engine until its explicit upgrade, so the Project driver prepares that
+  engine's own descriptor for it.
+- `zelavis-services/hosting/src/state-upgrade.ts` converts Hosting's plans and provisions.
+
+`zelavis migrate-source` rewrites client code. `zelavis/app` remains only the public subpath of the built-in App stack.
 
 The public logical database boundary is `db.forTenant(tenantId)`. Documents,
 events, and time-series reads live on that Tenant handle; schema, projection,

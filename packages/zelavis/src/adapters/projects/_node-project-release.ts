@@ -8,6 +8,7 @@ import type { RuntimeRelease } from "../../core/runtime/handover.js";
 import { ZELAVIS_VERSION } from "../../version.js";
 import { isExactVersion } from "../../updates.js";
 import { isNativeProjectDescriptor } from "../_node-project-role.js";
+import { isPreRoleProjectDescriptor } from "../_pre-role-engine.js";
 import { isRecord, parseJson } from "../../core/json-validation.js";
 
 const flush = Effect.fn("ProjectRelease.flush")(function* (path: string, directory = false) {
@@ -52,7 +53,7 @@ export const freezeNodeProjectRelease = Effect.fn("ProjectRelease.freeze")(funct
     const descriptor = yield* integration(() => readFile(join(source, "project.json"), "utf8"));
     const native = yield* evaluate(() => {
       const parsed = parseJson(descriptor, isRecord, "Project descriptor");
-      if (parsed.kind === "zelavis") {
+      if (parsed.kind === "zelavis" && !isPreRoleProjectDescriptor(parsed)) {
         if (!isNativeProjectDescriptor(parsed)) throw new Error("Native Project descriptor is invalid.");
         return true;
       }
@@ -89,7 +90,7 @@ export const verifyNodeProjectRelease = Effect.fn("ProjectRelease.verify")(funct
   const { record, native } = yield* evaluate(() => {
     const value = parseJson(source, isRecord, "Project release descriptor");
     if (value.id !== projectId) throw new Error("Project release has a mismatched identity.");
-    if (value.kind === "zelavis") {
+    if (value.kind === "zelavis" && !isPreRoleProjectDescriptor(value)) {
       if (!isNativeProjectDescriptor(value) || value.engineVersion !== release.version) {
         throw new Error("Native Project release has an invalid descriptor or mismatched engine version.");
       }
@@ -126,7 +127,7 @@ export const verifyNodeProjectRelease = Effect.fn("ProjectRelease.verify")(funct
  */
 export const restoreNodeProjectRelease = Effect.fn("ProjectRelease.restore")(function* (directory: string, projectId: string, release: RuntimeRelease) {
   const { snapshot, record } = yield* verifyNodeProjectRelease(directory, projectId, release);
-  if (record.kind === "zelavis") {
+  if (isNativeProjectDescriptor(record)) {
     yield* Effect.uninterruptible(writeDescriptor(directory, `${JSON.stringify(record)}\n`));
     return record;
   }

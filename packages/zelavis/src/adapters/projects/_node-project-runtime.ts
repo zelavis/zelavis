@@ -7,14 +7,15 @@ import type { ProjectPlacementToken } from "../../platform/project-placement-aut
 import { defineEffectProjectRuntime } from "../project-runtime.js";
 import { Cause, Deferred, Effect } from "effect";
 import { integration, singleFlight, type EffectOperations } from "../../core/runtime/effect-boundary.js";
-import { chmod, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureRecipeArtifact } from "../recipes/_recipe-artifact.js";
 import { projectProcessEnvironment } from "./_project-process-environment.js";
 import { ZELAVIS_VERSION } from "../../version.js";
 import { describeInstallation } from "../../cli/installation.js";
-import { createNodeRuntimeCatalog } from "../runtime/_node-runtime-catalog.js";
+import { createNodeRuntimeCatalog, FORMAT_OF_UNLOCKED_PROJECTS } from "../runtime/_node-runtime-catalog.js";
 import { engineConvergence } from "../../core/runtime/engine-convergence.js";
 import { chooseBoundEngine } from "../runtime/_node-bound-engine.js";
 import type { VerifiedRuntimeArtifacts } from "../runtime/_node-runtime-catalog.js";
@@ -22,6 +23,7 @@ import { migrateDataLayout } from "../storage/_node-data-migration.js";
 import { commitDataSwap, dataFormatOnDisk, dataLayoutOnDisk, listRetainedData, recordDataLayout, removeRetainedData, settleDataSwap, startOnSwappedData, swapInMigratedData, undoDataSwap } from "../storage/_node-data-layout.js";
 import { readNodeRuntimeJournalSelection } from "../runtime/_node-runtime-journal.js";
 import { CURRENT_FORMAT } from "../../db/format.js";
+import { publishedDataFormat } from "../storage/_published-data-format.js";
 import { freezeNodeProjectRelease, restoreNodeProjectRelease, verifyNodeProjectRelease } from "./_node-project-release.js";
 import { prepareManagedRecipeUpdate } from "../recipes/_managed-recipe-update.js";
 import { cloneNativeProjectData } from "./_node-project-clone.js";
@@ -35,6 +37,7 @@ import { createGatewayAuthorityNonce, createGatewayAuthoritySecret, signGatewayD
 import { createLocalAgentProcessRunner } from "../agent/_agent-process-runner.js";
 import type { ZelavisAgentProcess, ZelavisAgentProcessRunner, } from "../../core/agent/process-command.js";
 import { isNativeProjectDescriptor } from "../_node-project-role.js";
+import { isPreRoleProjectDescriptor, preRoleEngineVersion, type PreRoleProjectDescriptor } from "../_pre-role-engine.js";
 import { isNativeProject, ZelavisProjectValidationError } from "../../project.js";
 import type { ZelavisProjectDataMigration, ZelavisProjectDescriptor, ZelavisProjectLogEntry, ZelavisProjectRecipeLock, ZelavisProjectRecord, ZelavisProjectRuntimeDriver, ZelavisProjectRuntimeSnapshot, ZelavisProjectStartOptions } from "../../project.js";
 import { standbyWorkloadId } from "../../core/agent/project-dispatch.js";
@@ -206,6 +209,7 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
         const since = RECIPE_CONTRACT_SINCE[contract];
         return since !== undefined && compareVersions(version, since) >= 0;
     });
+    const hostKnowsProjectRole = (runner: string | undefined) => runner === undefined || existsSync(join(dirname(runner), "_node-project-role.js"));
     const installation = describeInstallation(fileURLToPath(new URL("../../cli.js", import.meta.url)));
     const catalogConfiguration = Effect.fn("NodeProjects.catalogConfiguration")(function* () {
         if (options.runtimeCatalog) return options.runtimeCatalog;
@@ -293,7 +297,7 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
                 const parsedDescriptor = yield* evaluate(() => parseJson(descriptor, isRecord, "Project descriptor"));
                 if (parsedDescriptor.kind === "frontend") continue;
                 if (parsedDescriptor.kind === "zelavis") {
-                    if (!isNativeProjectDescriptor(parsedDescriptor) || options.integrationOnly) continue;
+                    if (options.integrationOnly || !isNativeProjectDescriptor(parsedDescriptor) && !isPreRoleProjectDescriptor(parsedDescriptor)) continue;
                 } else {
                     const frozenManifest = yield* integration(() => readFile(join(projectDirectory(projectId), ".zelavis", "recipe", "package", "package.json"), "utf8")).pipe(Effect.catchIf(isMissingFileError, () => Effect.void));
                     if (frozenManifest) {
@@ -395,10 +399,12 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
      * stopped; its data is exported by the engine that wrote it, recreated by the current one, verified, and swapped in with the
      * old data kept beside it. Nothing is migrated when the layouts agree or the Project has no database yet.
      */
-    const migrateLayout = Effect.fn("NodeProjects.migrateLayout")(function* (root: string, catalog: ReturnType<typeof createNodeRuntimeCatalog>, previous: RuntimeRelease, target: { readonly version: string }, onPhase?: (phase: string) => void) {
+    const migrateLayout = Effect.fn("NodeProjects.migrateLayout")(function* (root: string, catalog: ReturnType<typeof createNodeRuntimeCatalog>, previous: { readonly version: string; readonly digest?: string }, target: { readonly version: string }, onPhase?: (phase: string) => void) {
         const paths = { zelavis: root }, stamp = stampNow();
-        yield* settleDataSwap(paths, yield* catalog.dataFormat(previous.version), stamp);
-        const from = yield* dataFormatOnDisk(paths, yield* catalog.dataFormat(previous.version));
+        // Without a recorded engine no upgrade was recorded either, so an unsettled swap belongs to one that did not finish.
+        yield* previous.digest === undefined ? undoDataSwap(paths, stamp) : settleDataSwap(paths, yield* catalog.dataFormat(previous.version), stamp);
+        const written = previous.digest === undefined ? yield* unlockedDataFormat(root) : yield* catalog.dataFormat(previous.version);
+        const from = yield* dataFormatOnDisk(paths, written);
         const to = yield* catalog.dataFormat(target.version);
         if (from === to) return undefined;
         const shards = join(root, "data", "primary", "shards");
@@ -408,10 +414,12 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
             yield* recordDataLayout(paths, to);
             return undefined;
         }
-        const earlier = yield* catalog.resolve(previous, "project", {}, {});
+        const earlier = yield* previous.digest === undefined ? catalog.exporterForUnlocked(previous.version, from)
+            : catalog.resolve({ version: previous.version, digest: previous.digest }, "project", {}, {}).pipe(
+                Effect.map(engine => ({ executable: engine.executable, platform: join(engine.cwd, "platform") })));
         onPhase?.("verify the earlier engine");
         const work = join(root, `migration-${stamp}`);
-        const report = yield* migrateDataLayout({ sourceShards: shards, sourceFormat: from, workDirectory: work, oldNode: earlier.executable, oldPlatform: join(earlier.cwd, "platform"), ...(onPhase ? { onPhase } : {}),
+        const report = yield* migrateDataLayout({ sourceShards: shards, sourceFormat: from, workDirectory: work, oldNode: earlier.executable, oldPlatform: earlier.platform, ...(onPhase ? { onPhase } : {}),
             exportWorker: fileURLToPath(new URL("../storage/_data-export-worker.js", import.meta.url)) });
         onPhase?.("recreate and verify the data");
         const { retained } = yield* swapInMigratedData(paths, { migratedShards: report.shardsDirectory, from, to, stamp, engine: previous.version }).pipe(Effect.onError(() => undoDataSwap(paths, stamp).pipe(Effect.orElseSucceed(() => false))));
@@ -669,7 +677,9 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
         runtimeKinds: Object.freeze(["native"]),
         defaultRuntimeKind: "native",
         startupConcurrency,
-        supportsLiveUpdate: () => true,
+        // The Project's persistent host must read the release it hands over to. One started by a Platform from before the
+        // direct Project role reads only recipe locks, so that Project is stopped for its upgrade and starts under this host.
+        supportsLiveUpdate: (project) => !isNativeProject(project) || hostKnowsProjectRole(processes.get(project.id)?.runner),
         capabilities: (project) => capabilitiesFor(project),
         versions: Effect.fn("NodeProjects.versions")(function* (project) {
             const configuration = yield* catalogConfiguration();
@@ -686,10 +696,14 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
             if (!configuration || (project && (!isNativeProject(project) || project.runtimeKind !== "native")))
                 return { selectable: false, reason: "Engine version selection requires an installer-managed native Zelavis Project.", versions: [] };
             const catalog = createNodeRuntimeCatalog({ ...configuration, requireProjectRole: true });
-            const versions = yield* catalog.list();
-            const current = project ? (yield* readCreationEngine(projectDirectory(project.id))).runtime?.version : undefined;
+            const listed = yield* catalog.list();
+            const created = project ? yield* readCreationEngine(projectDirectory(project.id)) : undefined;
+            const current = created?.runtime?.version ?? (project && created ? project.engineVersion : undefined);
+            // The engine a Project is locked to keeps running it, also one from before the direct Project role. No other Project may move to that one.
+            const installed = listed.some(value => value.version === current && value.status !== "available") ? yield* createNodeRuntimeCatalog(configuration).list() : listed;
+            const versions = listed.map(value => value.version === current ? installed.find(entry => entry.version === current) ?? value : value);
             const currentDataFormat = project && current
-                ? yield* dataFormatOnDisk({ zelavis: join(projectDirectory(project.id), ".zelavis") }, yield* catalog.dataFormat(current)).pipe(Effect.orElseSucceed(() => undefined))
+                ? yield* dataFormatOnDisk({ zelavis: join(projectDirectory(project.id), ".zelavis") }, created?.runtime ? yield* catalog.dataFormat(current) : yield* unlockedDataFormat(join(projectDirectory(project.id), ".zelavis"))).pipe(Effect.orElseSucceed(() => undefined))
                 : undefined;
             return { selectable: true, current, ...(currentDataFormat === undefined ? {} : { currentDataFormat }), latest: versions.find(value => value.status === "available")?.version, versions };
         }),
@@ -825,6 +839,12 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
             const engine = yield* readCreationEngine(directory);
             const catalogOptions = yield* catalogConfiguration();
             const native = isNativeProject(project);
+            const preRole = native && !options.integrationOnly && project.engineVersion !== ZELAVIS_VERSION ? yield* readPreRoleDescriptor(directory, project.id, project.engineVersion) : undefined;
+            // Without installed releases there is one engine, this one, and every Project runs on it.
+            if (preRole && catalogOptions) {
+                yield* preparePreRole(directory, project, preRole, catalogOptions);
+                return;
+            }
             if (native && recipe !== undefined) {
                 return yield* Effect.fail(new ZelavisProjectValidationError("Native Zelavis Projects must not be prepared with a recipe lock."));
             }
@@ -839,10 +859,11 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
                     : engine.runtime ? yield* catalog.select(engine.runtime.version) : yield* catalog.latest();
                 if (engine.runtime && (!native || project.engineVersion === engine.runtime.version) && engine.runtime.digest !== selected.digest)
                     return yield* new IntegrationFailure(new Error("The installed engine differs from this Project's exact runtime lock."));
-                const previousRuntime = engine.runtime;
+                const previousRuntime = engine.runtime ?? (native && !options.integrationOnly ? yield* unlockedEngine(directory) : undefined);
+                if (native) yield* keepPreRoleDescriptor(directory);
                 engine.runtime = selected;
                 if (!options.integrationOnly && previousRuntime !== undefined && previousRuntime.version !== selected.version) {
-                    const report = yield* migrateLayout(join(directory, ".zelavis"), catalog, previousRuntime, selected);
+                    const report = yield* migrateLayout(join(directory, ".zelavis"), createNodeRuntimeCatalog(catalogOptions), previousRuntime, selected);
                     migrated = report !== undefined;
                     if (report) migrations.set(project.id, report);
                 }
@@ -1056,4 +1077,50 @@ const readCreationEngine = Effect.fn("NodeProjects.readCreationEngine")(function
         });
     }
     return { createdWith: ZELAVIS_VERSION };
+});
+
+/** The descriptor a Project's engine from before the direct Project role starts from, kept beside its data once an upgrade replaces it. */
+const KEPT_DESCRIPTOR = join(".zelavis", "pre-role-project.json");
+const readDescriptorFile = Effect.fn("NodeProjects.readDescriptorFile")(function* (path: string) {
+    const source = yield* integration(() => readFile(path, "utf8")).pipe(Effect.catchIf(isMissingFileError, () => Effect.succeed(undefined)));
+    return source === undefined ? undefined : yield* evaluate(() => parseJson(source, isRecord, "Project descriptor"));
+});
+/** The files of `engineVersion` when that engine is one from before the direct Project role: the current ones, or those an upgrade kept. */
+const readPreRoleDescriptor = Effect.fn("NodeProjects.readPreRoleDescriptor")(function* (directory: string, projectId: string, engineVersion: string) {
+    for (const path of [join(directory, "project.json"), join(directory, KEPT_DESCRIPTOR)]) {
+        const value = yield* readDescriptorFile(path);
+        if (isPreRoleProjectDescriptor(value) && value.id === projectId && preRoleEngineVersion(value) === engineVersion) return value;
+    }
+    return undefined;
+});
+const keepPreRoleDescriptor = Effect.fn("NodeProjects.keepPreRoleDescriptor")(function* (directory: string) {
+    const value = yield* readDescriptorFile(join(directory, "project.json"));
+    if (isPreRoleProjectDescriptor(value)) yield* writeProjectDescriptor(join(directory, KEPT_DESCRIPTOR), value);
+});
+/** A Project created before engine locks existed: the release that created it, whose data only an explicit upgrade brings forward. */
+const unlockedEngine = Effect.fn("NodeProjects.unlockedEngine")(function* (directory: string) {
+    const value = yield* readDescriptorFile(join(directory, "project.json"));
+    return isPreRoleProjectDescriptor(value) && value.engine.runtime === undefined ? { version: value.engine.createdWith } : undefined;
+});
+/** What wrote that Project's data. Data that does not say is from before shards did, or not there yet. */
+const unlockedDataFormat = (zelavis: string) => publishedDataFormat(zelavis).pipe(Effect.map(format => format ?? FORMAT_OF_UNLOCKED_PROJECTS));
+const writeProjectDescriptor = Effect.fn("NodeProjects.writeDescriptor")(function* (path: string, value: Readonly<Record<string, unknown>>) {
+    const temporary = `${path}.${randomUUID()}`;
+    yield* integration(() => writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 })).pipe(
+        Effect.andThen(integration(() => rename(temporary, path))),
+        Effect.ensuring(integration(() => rm(temporary, { force: true })).pipe(Effect.orDie)));
+});
+/** Readies a Project for its locked engine from before the direct Project role: that engine's own descriptor, with what may change under a lock. */
+const preparePreRole = Effect.fn("NodeProjects.preparePreRole")(function* (
+    directory: string, project: Readonly<ZelavisProjectRecord>, descriptor: PreRoleProjectDescriptor,
+    catalog: { readonly directory: string; readonly rootOwned: boolean },
+) {
+    const locked = descriptor.engine.runtime;
+    if (locked) {
+        const selected = yield* createNodeRuntimeCatalog(catalog).select(locked.version);
+        if (selected.digest !== locked.digest) return yield* new IntegrationFailure(new Error("The installed engine differs from this Project's exact runtime lock."));
+    }
+    yield* writeProjectDescriptor(join(directory, "project.json"), { ...descriptor, name: project.name, desiredState: project.desiredState, updatedAt: project.updatedAt });
+    if (!locked) return yield* Effect.fail(new ZelavisProjectValidationError(
+        `Project "${project.id}" was created by Zelavis ${descriptor.engine.createdWith}, which recorded no engine of its own. Upgrade the Project to start it; its data is brought forward.`));
 });

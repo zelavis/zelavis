@@ -234,6 +234,9 @@ command tree.
   nonce-bound transaction. Any failure rolls back automatically to the
   untouched source directory. Host-local only; no HTTP endpoint exists. See
   [Zero-Downtime Scaling and HA](/advanced-architecture/scaling-and-ha-progression/).
+- `migrate-source <directory> [--write] [--json]` rewrites your own code from the native Project contract of
+  releases up to `2.0.0-alpha.47`. Without `--write` it only lists the changes
+  ([what it covers](/architecture/updates/#your-own-code)).
 
 ## Host-local install and doctor
 

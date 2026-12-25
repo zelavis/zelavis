@@ -24,6 +24,7 @@ test("root package.json wires release:qualify:native cleanly before release:qual
     "pnpm allowlist check",
     "pnpm run distribution:test",
     "pnpm run release:qualify:agent",
+    "pnpm run release:qualify:native-upgrade",
     "pnpm run release:qualify:conversion",
     "pnpm run release:qualify:history",
     "pnpm run release:qualify:backups",
@@ -124,4 +125,17 @@ test("long-history qualification isolates and removes layout-2 native migration 
   assert.ok(script.includes("nativeCompletedOnPredecessor"));
   assert.ok(script.includes("assert.equal(state.native, undefined"));
   assert.ok(script.includes("releaseHasProjectRole(artifact, target)"));
+});
+
+test("the native upgrade gate covers every shape a published release stored, on the updater and rollback a server runs", async () => {
+  const runner = await readFile(repoFile("distribution/scripts/qualify-native-upgrade.sh"), "utf8");
+  const host = await readFile(repoFile("distribution/scripts/qualify-native-upgrade-host.sh"), "utf8");
+  const sources = /ZELAVIS_NATIVE_SOURCES:-([^}]+)\}/.exec(runner)[1].split(" ").map(version => Number(version.split(".").at(-1)));
+  for (const [first, last, shape] of [[4, 15, "no engine lock"], [16, 17, "a lock in the files only"], [18, 42, "data format 2"], [43, 44, "data format 4"], [45, 47, "data format 5"]]) {
+    assert.ok(sources.some(source => source >= first && source <= last), `${shape} needs a source`);
+  }
+  assert.ok(sources.includes(18) && sources.includes(42), "both ends of the longest range");
+  const checks = [...host.matchAll(/^\s*check ([a-z-]+)$/gmu)].map(match => match[1]);
+  for (const required of ["interrupt-candidate", "interrupt-host", "update", "returned", "upgrade", "upgraded", "install", "unlocked"]) assert.ok(checks.includes(required), required);
+  assert.match(host, /cli\.js install --from-release "\/opt\/zelavis\/releases\/\$FROM" --allow-downgrade --installed-by script/u);
 });

@@ -1,0 +1,1303 @@
+{
+ "2.0.0-alpha.15": {
+  "records": [
+   {
+    "namespace": "projects",
+    "key": "dormant",
+    "value": {
+     "id": "dormant",
+     "name": "dormant",
+     "kind": "zelavis",
+     "recipe": {
+      "name": "@zelavis/app",
+      "title": "Zelavis App",
+      "version": "1.0.1-alpha.15",
+      "specifier": "@zelavis/app",
+      "runtimeKinds": [
+       "native"
+      ]
+     },
+     "runtimeKind": "native",
+     "recipeStatus": {
+      "state": "current"
+     },
+     "capabilities": {
+      "independentRuntimeVersion": false,
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": false,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     },
+     "desiredState": "stopped",
+     "runtime": {
+      "driver": "deployment-backends",
+      "status": "stopped",
+      "stoppedAt": "2026-12-25T15:53:27.564Z"
+     },
+     "createdAt": "2026-12-25T15:53:26.063Z",
+     "updatedAt": "2026-12-25T15:53:27.566Z"
+    },
+    "updatedAt": "2026-12-25T15:53:27.566Z"
+   },
+   {
+    "namespace": "projects",
+    "key": "nexus",
+    "value": {
+     "id": "nexus",
+     "name": "nexus",
+     "kind": "zelavis",
+     "recipe": {
+      "name": "@zelavis/app",
+      "title": "Zelavis App",
+      "version": "1.0.1-alpha.15",
+      "specifier": "@zelavis/app",
+      "runtimeKinds": [
+       "native"
+      ]
+     },
+     "runtimeKind": "native",
+     "recipeStatus": {
+      "state": "current"
+     },
+     "capabilities": {
+      "independentRuntimeVersion": false,
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": false,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     },
+     "desiredState": "running",
+     "runtime": {
+      "driver": "deployment-backends",
+      "status": "running",
+      "url": "http://127.0.0.1:37595",
+      "startedAt": "2026-12-25T15:53:25.876Z"
+     },
+     "createdAt": "2026-12-25T15:53:24.913Z",
+     "updatedAt": "2026-12-25T15:53:25.879Z"
+    },
+    "updatedAt": "2026-12-25T15:53:25.880Z"
+   },
+   {
+    "namespace": "deployment-backends",
+    "key": "policy",
+    "value": {
+     "defaultBackend": "native",
+     "enabledBackends": [
+      "native"
+     ],
+     "updatedAt": "2026-12-25T15:53:24.886Z"
+    },
+    "updatedAt": "2026-12-25T15:53:24.886Z"
+   }
+  ],
+  "descriptors": {
+   "nexus": {
+    "id": "nexus",
+    "name": "nexus",
+    "kind": "zelavis",
+    "recipe": {
+     "name": "@zelavis/app",
+     "title": "Zelavis App",
+     "version": "1.0.1-alpha.15",
+     "specifier": "@zelavis/app",
+     "runtimeKinds": [
+      "native"
+     ],
+     "artifact": {
+      "digest": "sha256:d33b9b00312d175e0f7f186bc68b09bd672b69aa51422f25c55e603b5558a322"
+     }
+    },
+    "runtimeKind": "native",
+    "recipeStatus": {
+     "state": "current"
+    },
+    "capabilities": {
+     "independentRuntimeVersion": false,
+     "movable": false,
+     "liveMigration": false,
+     "secureIsolation": false,
+     "resourceLimits": false,
+     "persistentFilesystem": true,
+     "statelessRuntimeReplicas": false,
+     "managedStorage": true,
+     "managedDatabase": true,
+     "databaseReplication": false,
+     "tenantPlacement": false,
+     "databaseSharding": false,
+     "runtimeOwnership": "platform-process",
+     "survivesControlPlaneRestart": false,
+     "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+    },
+    "desiredState": "running",
+    "runtime": {
+     "driver": "node-process",
+     "capabilities": {
+      "independentRuntimeVersion": false,
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": false,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     }
+    },
+    "createdAt": "2026-12-25T15:53:24.913Z",
+    "updatedAt": "2026-12-25T15:53:24.947Z",
+    "engine": {
+     "createdWith": "2.0.0-alpha.15"
+    }
+   },
+   "dormant": {
+    "id": "dormant",
+    "name": "dormant",
+    "kind": "zelavis",
+    "recipe": {
+     "name": "@zelavis/app",
+     "title": "Zelavis App",
+     "version": "1.0.1-alpha.15",
+     "specifier": "@zelavis/app",
+     "runtimeKinds": [
+      "native"
+     ],
+     "artifact": {
+      "digest": "sha256:d33b9b00312d175e0f7f186bc68b09bd672b69aa51422f25c55e603b5558a322"
+     }
+    },
+    "runtimeKind": "native",
+    "recipeStatus": {
+     "state": "current"
+    },
+    "capabilities": {
+     "independentRuntimeVersion": false,
+     "movable": false,
+     "liveMigration": false,
+     "secureIsolation": false,
+     "resourceLimits": false,
+     "persistentFilesystem": true,
+     "statelessRuntimeReplicas": false,
+     "managedStorage": true,
+     "managedDatabase": true,
+     "databaseReplication": false,
+     "tenantPlacement": false,
+     "databaseSharding": false,
+     "runtimeOwnership": "platform-process",
+     "survivesControlPlaneRestart": false,
+     "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+    },
+    "desiredState": "running",
+    "runtime": {
+     "driver": "node-process",
+     "capabilities": {
+      "independentRuntimeVersion": false,
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": false,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     }
+    },
+    "createdAt": "2026-12-25T15:53:26.063Z",
+    "updatedAt": "2026-12-25T15:53:26.089Z",
+    "engine": {
+     "createdWith": "2.0.0-alpha.15"
+    }
+   }
+  }
+ },
+ "2.0.0-alpha.16": {
+  "records": [
+   {
+    "namespace": "projects",
+    "key": "dormant",
+    "value": {
+     "id": "dormant",
+     "name": "dormant",
+     "kind": "zelavis",
+     "recipe": {
+      "name": "@zelavis/app",
+      "title": "Zelavis App",
+      "version": "1.0.1-alpha.16",
+      "specifier": "@zelavis/app",
+      "runtimeKinds": [
+       "native"
+      ]
+     },
+     "runtimeKind": "native",
+     "recipeStatus": {
+      "state": "current"
+     },
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     },
+     "desiredState": "stopped",
+     "runtime": {
+      "driver": "deployment-backends",
+      "status": "stopped",
+      "stoppedAt": "2026-12-25T15:49:37.590Z"
+     },
+     "createdAt": "2026-12-25T15:49:26.473Z",
+     "updatedAt": "2026-12-25T15:49:37.593Z"
+    },
+    "updatedAt": "2026-12-25T15:49:37.593Z"
+   },
+   {
+    "namespace": "projects",
+    "key": "nexus",
+    "value": {
+     "id": "nexus",
+     "name": "nexus",
+     "kind": "zelavis",
+     "recipe": {
+      "name": "@zelavis/app",
+      "title": "Zelavis App",
+      "version": "1.0.1-alpha.16",
+      "specifier": "@zelavis/app",
+      "runtimeKinds": [
+       "native"
+      ]
+     },
+     "runtimeKind": "native",
+     "recipeStatus": {
+      "state": "current"
+     },
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     },
+     "desiredState": "running",
+     "runtime": {
+      "driver": "deployment-backends",
+      "status": "running",
+      "url": "http://127.0.0.1:40917",
+      "startedAt": "2026-12-25T15:49:26.269Z"
+     },
+     "createdAt": "2026-12-25T15:49:14.302Z",
+     "updatedAt": "2026-12-25T15:49:26.272Z"
+    },
+    "updatedAt": "2026-12-25T15:49:26.277Z"
+   },
+   {
+    "namespace": "deployment-backends",
+    "key": "policy",
+    "value": {
+     "defaultBackend": "native",
+     "enabledBackends": [
+      "native"
+     ],
+     "updatedAt": "2026-12-25T15:49:14.300Z"
+    },
+    "updatedAt": "2026-12-25T15:49:14.300Z"
+   }
+  ],
+  "descriptors": {
+   "nexus": {
+    "id": "nexus",
+    "name": "nexus",
+    "kind": "zelavis",
+    "recipe": {
+     "name": "@zelavis/app",
+     "title": "Zelavis App",
+     "version": "1.0.1-alpha.16",
+     "specifier": "@zelavis/app",
+     "runtimeKinds": [
+      "native"
+     ],
+     "artifact": {
+      "digest": "sha256:8c32e795433bccd11658d62a8bc95b1a334a69cec78513b22de3ee5ff03a8152"
+     }
+    },
+    "runtimeKind": "native",
+    "recipeStatus": {
+     "state": "current"
+    },
+    "capabilities": {
+     "independentRuntimeVersion": true,
+     "zeroDowntimeUpdates": true,
+     "movable": false,
+     "liveMigration": false,
+     "secureIsolation": false,
+     "resourceLimits": false,
+     "persistentFilesystem": true,
+     "statelessRuntimeReplicas": false,
+     "managedStorage": true,
+     "managedDatabase": true,
+     "databaseReplication": false,
+     "tenantPlacement": false,
+     "databaseSharding": false,
+     "runtimeOwnership": "platform-process",
+     "survivesControlPlaneRestart": true,
+     "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+    },
+    "desiredState": "running",
+    "runtime": {
+     "driver": "node-process",
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     }
+    },
+    "createdAt": "2026-12-25T15:49:14.302Z",
+    "updatedAt": "2026-12-25T15:49:16.758Z",
+    "engine": {
+     "createdWith": "2.0.0-alpha.16",
+     "runtime": {
+      "version": "2.0.0-alpha.16",
+      "digest": "sha256:1c95a613ece343d9c4d6aab43a42cb19af776ae97a9c93254e1d0bd7b78f7258"
+     }
+    }
+   },
+   "dormant": {
+    "id": "dormant",
+    "name": "dormant",
+    "kind": "zelavis",
+    "recipe": {
+     "name": "@zelavis/app",
+     "title": "Zelavis App",
+     "version": "1.0.1-alpha.16",
+     "specifier": "@zelavis/app",
+     "runtimeKinds": [
+      "native"
+     ],
+     "artifact": {
+      "digest": "sha256:8c32e795433bccd11658d62a8bc95b1a334a69cec78513b22de3ee5ff03a8152"
+     }
+    },
+    "runtimeKind": "native",
+    "recipeStatus": {
+     "state": "current"
+    },
+    "capabilities": {
+     "independentRuntimeVersion": true,
+     "zeroDowntimeUpdates": true,
+     "movable": false,
+     "liveMigration": false,
+     "secureIsolation": false,
+     "resourceLimits": false,
+     "persistentFilesystem": true,
+     "statelessRuntimeReplicas": false,
+     "managedStorage": true,
+     "managedDatabase": true,
+     "databaseReplication": false,
+     "tenantPlacement": false,
+     "databaseSharding": false,
+     "runtimeOwnership": "platform-process",
+     "survivesControlPlaneRestart": true,
+     "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+    },
+    "desiredState": "running",
+    "runtime": {
+     "driver": "node-process",
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     }
+    },
+    "createdAt": "2026-12-25T15:49:26.473Z",
+    "updatedAt": "2026-12-25T15:49:28.735Z",
+    "engine": {
+     "createdWith": "2.0.0-alpha.16",
+     "runtime": {
+      "version": "2.0.0-alpha.16",
+      "digest": "sha256:1c95a613ece343d9c4d6aab43a42cb19af776ae97a9c93254e1d0bd7b78f7258"
+     }
+    }
+   }
+  }
+ },
+ "2.0.0-alpha.42": {
+  "records": [
+   {
+    "namespace": "projects",
+    "key": "dormant",
+    "value": {
+     "id": "dormant",
+     "name": "dormant",
+     "kind": "zelavis",
+     "recipe": {
+      "name": "@zelavis/app",
+      "title": "Zelavis App",
+      "version": "1.0.1-alpha.42",
+      "specifier": "@zelavis/app",
+      "runtimeKinds": [
+       "native"
+      ]
+     },
+     "engineVersion": "2.0.0-alpha.42",
+     "runtimeKind": "native",
+     "recipeStatus": {
+      "state": "current"
+     },
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     },
+     "desiredState": "stopped",
+     "runtime": {
+      "driver": "deployment-backends",
+      "status": "stopped",
+      "stoppedAt": "2026-12-25T15:39:24.222Z"
+     },
+     "createdAt": "2026-12-25T15:39:01.967Z",
+     "updatedAt": "2026-12-25T15:39:24.227Z"
+    },
+    "updatedAt": "2026-12-25T15:39:24.227Z"
+   },
+   {
+    "namespace": "projects",
+    "key": "nexus",
+    "value": {
+     "id": "nexus",
+     "name": "nexus",
+     "kind": "zelavis",
+     "recipe": {
+      "name": "@zelavis/app",
+      "title": "Zelavis App",
+      "version": "1.0.1-alpha.42",
+      "specifier": "@zelavis/app",
+      "runtimeKinds": [
+       "native"
+      ]
+     },
+     "engineVersion": "2.0.0-alpha.42",
+     "runtimeKind": "native",
+     "recipeStatus": {
+      "state": "current"
+     },
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     },
+     "desiredState": "running",
+     "runtime": {
+      "driver": "deployment-backends",
+      "status": "running",
+      "url": "http://127.0.0.1:32989",
+      "startedAt": "2026-12-25T15:39:01.633Z"
+     },
+     "createdAt": "2026-12-25T15:38:37.292Z",
+     "updatedAt": "2026-12-25T15:39:01.638Z"
+    },
+    "updatedAt": "2026-12-25T15:39:01.641Z"
+   },
+   {
+    "namespace": "deployment-backends",
+    "key": "policy",
+    "value": {
+     "defaultBackend": "native",
+     "enabledBackends": [
+      "native"
+     ],
+     "updatedAt": "2026-12-25T15:38:37.290Z"
+    },
+    "updatedAt": "2026-12-25T15:38:37.290Z"
+   }
+  ],
+  "descriptors": {
+   "nexus": {
+    "id": "nexus",
+    "name": "nexus",
+    "kind": "zelavis",
+    "recipe": {
+     "name": "@zelavis/app",
+     "title": "Zelavis App",
+     "version": "1.0.1-alpha.42",
+     "specifier": "@zelavis/app",
+     "runtimeKinds": [
+      "native"
+     ],
+     "artifact": {
+      "digest": "sha256:46d81b47a5725976d87e36a2257d8fc7022451be067fa2c6be8c41e75d984a4f"
+     }
+    },
+    "engineVersion": "2.0.0-alpha.42",
+    "runtimeKind": "native",
+    "recipeStatus": {
+     "state": "current"
+    },
+    "capabilities": {
+     "independentRuntimeVersion": true,
+     "zeroDowntimeUpdates": true,
+     "recipeUpdateMode": "engine",
+     "movable": false,
+     "liveMigration": false,
+     "secureIsolation": false,
+     "resourceLimits": false,
+     "persistentFilesystem": true,
+     "statelessRuntimeReplicas": false,
+     "managedStorage": true,
+     "managedDatabase": true,
+     "databaseReplication": false,
+     "tenantPlacement": false,
+     "databaseSharding": false,
+     "runtimeOwnership": "platform-process",
+     "survivesControlPlaneRestart": true,
+     "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+    },
+    "desiredState": "running",
+    "runtime": {
+     "driver": "node-process",
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     }
+    },
+    "createdAt": "2026-12-25T15:38:37.292Z",
+    "updatedAt": "2026-12-25T15:38:46.995Z",
+    "engine": {
+     "createdWith": "2.0.0-alpha.42",
+     "runtime": {
+      "version": "2.0.0-alpha.42",
+      "digest": "sha256:eee716a5b446aeaf8aae6225f97bbfdd193318c0307380078a5877db216ad8dd"
+     }
+    }
+   },
+   "dormant": {
+    "id": "dormant",
+    "name": "dormant",
+    "kind": "zelavis",
+    "recipe": {
+     "name": "@zelavis/app",
+     "title": "Zelavis App",
+     "version": "1.0.1-alpha.42",
+     "specifier": "@zelavis/app",
+     "runtimeKinds": [
+      "native"
+     ],
+     "artifact": {
+      "digest": "sha256:46d81b47a5725976d87e36a2257d8fc7022451be067fa2c6be8c41e75d984a4f"
+     }
+    },
+    "engineVersion": "2.0.0-alpha.42",
+    "runtimeKind": "native",
+    "recipeStatus": {
+     "state": "current"
+    },
+    "capabilities": {
+     "independentRuntimeVersion": true,
+     "zeroDowntimeUpdates": true,
+     "recipeUpdateMode": "engine",
+     "movable": false,
+     "liveMigration": false,
+     "secureIsolation": false,
+     "resourceLimits": false,
+     "persistentFilesystem": true,
+     "statelessRuntimeReplicas": false,
+     "managedStorage": true,
+     "managedDatabase": true,
+     "databaseReplication": false,
+     "tenantPlacement": false,
+     "databaseSharding": false,
+     "runtimeOwnership": "platform-process",
+     "survivesControlPlaneRestart": true,
+     "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+    },
+    "desiredState": "running",
+    "runtime": {
+     "driver": "node-process",
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     }
+    },
+    "createdAt": "2026-12-25T15:39:01.967Z",
+    "updatedAt": "2026-12-25T15:39:10.792Z",
+    "engine": {
+     "createdWith": "2.0.0-alpha.42",
+     "runtime": {
+      "version": "2.0.0-alpha.42",
+      "digest": "sha256:eee716a5b446aeaf8aae6225f97bbfdd193318c0307380078a5877db216ad8dd"
+     }
+    }
+   }
+  }
+ },
+ "2.0.0-alpha.44": {
+  "records": [
+   {
+    "namespace": "projects",
+    "key": "dormant",
+    "value": {
+     "id": "dormant",
+     "name": "dormant",
+     "kind": "zelavis",
+     "recipe": {
+      "name": "@zelavis/app",
+      "title": "Zelavis App",
+      "version": "1.0.1-alpha.44",
+      "specifier": "@zelavis/app",
+      "runtimeKinds": [
+       "native"
+      ]
+     },
+     "engineVersion": "2.0.0-alpha.44",
+     "runtimeKind": "native",
+     "recipeStatus": {
+      "state": "current"
+     },
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     },
+     "desiredState": "stopped",
+     "runtime": {
+      "driver": "deployment-backends",
+      "status": "stopped",
+      "stoppedAt": "2026-12-25T15:54:06.833Z"
+     },
+     "createdAt": "2026-12-25T15:53:53.444Z",
+     "updatedAt": "2026-12-25T15:54:06.835Z"
+    },
+    "updatedAt": "2026-12-25T15:54:06.835Z"
+   },
+   {
+    "namespace": "projects",
+    "key": "nexus",
+    "value": {
+     "id": "nexus",
+     "name": "nexus",
+     "kind": "zelavis",
+     "recipe": {
+      "name": "@zelavis/app",
+      "title": "Zelavis App",
+      "version": "1.0.1-alpha.44",
+      "specifier": "@zelavis/app",
+      "runtimeKinds": [
+       "native"
+      ]
+     },
+     "engineVersion": "2.0.0-alpha.44",
+     "runtimeKind": "native",
+     "recipeStatus": {
+      "state": "current"
+     },
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     },
+     "desiredState": "running",
+     "runtime": {
+      "driver": "deployment-backends",
+      "status": "running",
+      "url": "http://127.0.0.1:42377",
+      "startedAt": "2026-12-25T15:53:53.128Z"
+     },
+     "createdAt": "2026-12-25T15:53:36.524Z",
+     "updatedAt": "2026-12-25T15:53:53.131Z"
+    },
+    "updatedAt": "2026-12-25T15:53:53.134Z"
+   },
+   {
+    "namespace": "deployment-backends",
+    "key": "policy",
+    "value": {
+     "defaultBackend": "native",
+     "enabledBackends": [
+      "native"
+     ],
+     "updatedAt": "2026-12-25T15:53:36.522Z"
+    },
+    "updatedAt": "2026-12-25T15:53:36.522Z"
+   }
+  ],
+  "descriptors": {
+   "nexus": {
+    "id": "nexus",
+    "name": "nexus",
+    "kind": "zelavis",
+    "recipe": {
+     "name": "@zelavis/app",
+     "title": "Zelavis App",
+     "version": "1.0.1-alpha.44",
+     "specifier": "@zelavis/app",
+     "runtimeKinds": [
+      "native"
+     ],
+     "artifact": {
+      "digest": "sha256:edfc4236d8ab2735e5aab4b7c61efde1609c1c5888b2939d70cc550724eaad1e"
+     }
+    },
+    "engineVersion": "2.0.0-alpha.44",
+    "runtimeKind": "native",
+    "recipeStatus": {
+     "state": "current"
+    },
+    "capabilities": {
+     "independentRuntimeVersion": true,
+     "zeroDowntimeUpdates": true,
+     "recipeUpdateMode": "engine",
+     "movable": false,
+     "liveMigration": false,
+     "secureIsolation": false,
+     "resourceLimits": false,
+     "persistentFilesystem": true,
+     "statelessRuntimeReplicas": false,
+     "managedStorage": true,
+     "managedDatabase": true,
+     "databaseReplication": false,
+     "tenantPlacement": false,
+     "databaseSharding": false,
+     "runtimeOwnership": "platform-process",
+     "survivesControlPlaneRestart": true,
+     "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+    },
+    "desiredState": "running",
+    "runtime": {
+     "driver": "node-process",
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     }
+    },
+    "createdAt": "2026-12-25T15:53:36.524Z",
+    "updatedAt": "2026-12-25T15:53:44.339Z",
+    "engine": {
+     "createdWith": "2.0.0-alpha.44",
+     "runtime": {
+      "version": "2.0.0-alpha.44",
+      "digest": "sha256:e405e3ed0f718840834c948e2ec208f1496b59b8b6c560c873dbd630c868c535"
+     }
+    }
+   },
+   "dormant": {
+    "id": "dormant",
+    "name": "dormant",
+    "kind": "zelavis",
+    "recipe": {
+     "name": "@zelavis/app",
+     "title": "Zelavis App",
+     "version": "1.0.1-alpha.44",
+     "specifier": "@zelavis/app",
+     "runtimeKinds": [
+      "native"
+     ],
+     "artifact": {
+      "digest": "sha256:edfc4236d8ab2735e5aab4b7c61efde1609c1c5888b2939d70cc550724eaad1e"
+     }
+    },
+    "engineVersion": "2.0.0-alpha.44",
+    "runtimeKind": "native",
+    "recipeStatus": {
+     "state": "current"
+    },
+    "capabilities": {
+     "independentRuntimeVersion": true,
+     "zeroDowntimeUpdates": true,
+     "recipeUpdateMode": "engine",
+     "movable": false,
+     "liveMigration": false,
+     "secureIsolation": false,
+     "resourceLimits": false,
+     "persistentFilesystem": true,
+     "statelessRuntimeReplicas": false,
+     "managedStorage": true,
+     "managedDatabase": true,
+     "databaseReplication": false,
+     "tenantPlacement": false,
+     "databaseSharding": false,
+     "runtimeOwnership": "platform-process",
+     "survivesControlPlaneRestart": true,
+     "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+    },
+    "desiredState": "running",
+    "runtime": {
+     "driver": "node-process",
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     }
+    },
+    "createdAt": "2026-12-25T15:53:53.444Z",
+    "updatedAt": "2026-12-25T15:53:58.199Z",
+    "engine": {
+     "createdWith": "2.0.0-alpha.44",
+     "runtime": {
+      "version": "2.0.0-alpha.44",
+      "digest": "sha256:e405e3ed0f718840834c948e2ec208f1496b59b8b6c560c873dbd630c868c535"
+     }
+    }
+   }
+  }
+ },
+ "2.0.0-alpha.47": {
+  "records": [
+   {
+    "namespace": "projects",
+    "key": "dormant",
+    "value": {
+     "id": "dormant",
+     "name": "dormant",
+     "kind": "zelavis",
+     "recipe": {
+      "name": "@zelavis/app",
+      "title": "Zelavis App",
+      "version": "1.0.1-alpha.47",
+      "specifier": "@zelavis/app",
+      "runtimeKinds": [
+       "native"
+      ]
+     },
+     "engineVersion": "2.0.0-alpha.47",
+     "runtimeKind": "native",
+     "recipeStatus": {
+      "state": "current"
+     },
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     },
+     "desiredState": "stopped",
+     "runtime": {
+      "driver": "deployment-backends",
+      "status": "stopped",
+      "stoppedAt": "2026-12-25T15:36:43.149Z"
+     },
+     "createdAt": "2026-12-25T15:36:27.074Z",
+     "updatedAt": "2026-12-25T15:36:43.151Z"
+    },
+    "updatedAt": "2026-12-25T15:36:43.151Z"
+   },
+   {
+    "namespace": "projects",
+    "key": "nexus",
+    "value": {
+     "id": "nexus",
+     "name": "nexus",
+     "kind": "zelavis",
+     "recipe": {
+      "name": "@zelavis/app",
+      "title": "Zelavis App",
+      "version": "1.0.1-alpha.47",
+      "specifier": "@zelavis/app",
+      "runtimeKinds": [
+       "native"
+      ]
+     },
+     "engineVersion": "2.0.0-alpha.47",
+     "runtimeKind": "native",
+     "recipeStatus": {
+      "state": "current"
+     },
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     },
+     "desiredState": "running",
+     "runtime": {
+      "driver": "deployment-backends",
+      "status": "running",
+      "url": "http://127.0.0.1:36861",
+      "startedAt": "2026-12-25T15:36:26.864Z"
+     },
+     "createdAt": "2026-12-25T15:36:06.719Z",
+     "updatedAt": "2026-12-25T15:36:26.865Z"
+    },
+    "updatedAt": "2026-12-25T15:36:26.865Z"
+   },
+   {
+    "namespace": "deployment-backends",
+    "key": "policy",
+    "value": {
+     "defaultBackend": "native",
+     "enabledBackends": [
+      "native"
+     ],
+     "updatedAt": "2026-12-25T15:36:06.717Z"
+    },
+    "updatedAt": "2026-12-25T15:36:06.717Z"
+   }
+  ],
+  "descriptors": {
+   "nexus": {
+    "id": "nexus",
+    "name": "nexus",
+    "kind": "zelavis",
+    "recipe": {
+     "name": "@zelavis/app",
+     "title": "Zelavis App",
+     "version": "1.0.1-alpha.47",
+     "specifier": "@zelavis/app",
+     "runtimeKinds": [
+      "native"
+     ],
+     "artifact": {
+      "digest": "sha256:46051c2420494ba7c4e37c09c22f7b078afc6478a6342bbdb3ab75b75d7788d0"
+     }
+    },
+    "engineVersion": "2.0.0-alpha.47",
+    "runtimeKind": "native",
+    "recipeStatus": {
+     "state": "current"
+    },
+    "capabilities": {
+     "independentRuntimeVersion": true,
+     "zeroDowntimeUpdates": true,
+     "recipeUpdateMode": "engine",
+     "movable": false,
+     "liveMigration": false,
+     "secureIsolation": false,
+     "resourceLimits": false,
+     "persistentFilesystem": true,
+     "statelessRuntimeReplicas": false,
+     "managedStorage": true,
+     "managedDatabase": true,
+     "databaseReplication": false,
+     "tenantPlacement": false,
+     "databaseSharding": false,
+     "runtimeOwnership": "platform-process",
+     "survivesControlPlaneRestart": true,
+     "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+    },
+    "desiredState": "running",
+    "runtime": {
+     "driver": "node-process",
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     }
+    },
+    "createdAt": "2026-12-25T15:36:06.719Z",
+    "updatedAt": "2026-12-25T15:36:14.776Z",
+    "engine": {
+     "createdWith": "2.0.0-alpha.47",
+     "runtime": {
+      "version": "2.0.0-alpha.47",
+      "digest": "sha256:6b0b61065d0aa89a68e16790743468d7a77ed348d666b6e804e857bf5630045d"
+     }
+    }
+   },
+   "dormant": {
+    "id": "dormant",
+    "name": "dormant",
+    "kind": "zelavis",
+    "recipe": {
+     "name": "@zelavis/app",
+     "title": "Zelavis App",
+     "version": "1.0.1-alpha.47",
+     "specifier": "@zelavis/app",
+     "runtimeKinds": [
+      "native"
+     ],
+     "artifact": {
+      "digest": "sha256:46051c2420494ba7c4e37c09c22f7b078afc6478a6342bbdb3ab75b75d7788d0"
+     }
+    },
+    "engineVersion": "2.0.0-alpha.47",
+    "runtimeKind": "native",
+    "recipeStatus": {
+     "state": "current"
+    },
+    "capabilities": {
+     "independentRuntimeVersion": true,
+     "zeroDowntimeUpdates": true,
+     "recipeUpdateMode": "engine",
+     "movable": false,
+     "liveMigration": false,
+     "secureIsolation": false,
+     "resourceLimits": false,
+     "persistentFilesystem": true,
+     "statelessRuntimeReplicas": false,
+     "managedStorage": true,
+     "managedDatabase": true,
+     "databaseReplication": false,
+     "tenantPlacement": false,
+     "databaseSharding": false,
+     "runtimeOwnership": "platform-process",
+     "survivesControlPlaneRestart": true,
+     "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+    },
+    "desiredState": "running",
+    "runtime": {
+     "driver": "node-process",
+     "capabilities": {
+      "independentRuntimeVersion": true,
+      "zeroDowntimeUpdates": true,
+      "recipeUpdateMode": "engine",
+      "movable": false,
+      "liveMigration": false,
+      "secureIsolation": false,
+      "resourceLimits": false,
+      "persistentFilesystem": true,
+      "statelessRuntimeReplicas": false,
+      "managedStorage": true,
+      "managedDatabase": true,
+      "databaseReplication": false,
+      "tenantPlacement": false,
+      "databaseSharding": false,
+      "runtimeOwnership": "platform-process",
+      "survivesControlPlaneRestart": true,
+      "description": "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox."
+     }
+    },
+    "createdAt": "2026-12-25T15:36:27.074Z",
+    "updatedAt": "2026-12-25T15:36:31.248Z",
+    "engine": {
+     "createdWith": "2.0.0-alpha.47",
+     "runtime": {
+      "version": "2.0.0-alpha.47",
+      "digest": "sha256:6b0b61065d0aa89a68e16790743468d7a77ed348d666b6e804e857bf5630045d"
+     }
+    }
+   }
+  }
+ }
+}

@@ -36,7 +36,7 @@ catalogue offers the built package directly.
 ## Plans and billing
 
 Set a plan's title, price in currency minor units, monthly or yearly billing,
-Project limit, optional recipe allow-list, and Project permissions. An installation
+Project limit, whether it includes native Zelavis Projects, the recipes it allows, and Project permissions. An installation
 can have up to 20 plans and each plan can allocate up to 20 Projects. A lower
 limit takes effect if every subscription's existing Projects and pending
 reservations fit within it. Turning off availability closes checkout for new
