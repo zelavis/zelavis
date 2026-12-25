@@ -33,7 +33,7 @@ test("shard allocation and placements are readable and settable through HTTP, SD
     }), who);
     return { status: answer.status, body: await answer.json().catch(() => undefined) };
   };
-  const created = await call("POST", "/projects", { id: "shards", name: "Shards", recipeName: "@zelavis/app", start: false });
+  const created = await call("POST", "/projects", { id: "shards", name: "Shards", start: false });
   assert.equal(created.status, 201, JSON.stringify(created.body));
 
   const empty = await call("GET", "/shard-placement/shards");

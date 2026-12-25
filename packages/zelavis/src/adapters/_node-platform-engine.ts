@@ -20,11 +20,12 @@ import { isolationDriver } from "../isolation/registry.js";
 export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configuration: Readonly<Record<string, unknown>>): Effect.fn.Return<NodeRuntimeEngine, TaggedFailure> {
   const options = yield* evaluate(() => {
     if (typeof configuration.dataDirectory !== "string" || typeof configuration.host !== "string") throw new Error("Platform engine requires data and ingress configuration.");
+    const controlDirectory = typeof configuration.controlDirectory === "string" ? resolve(configuration.controlDirectory) : resolve(configuration.dataDirectory);
     if (configuration.custody !== undefined) {
       const custody = configuration.custody as Record<string, unknown>;
-      if (!custody || typeof custody.ownerSession !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(custody.ownerSession) || typeof custody.endpoint !== "string" || custody.endpoint !== resolve(configuration.dataDirectory, "runtime-control.sock") || typeof custody.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(custody.token) || typeof custody.preserveOnShutdown !== "boolean") throw new Error("Platform engine requires qualified persistent host custody.");
+      if (!custody || typeof custody.ownerSession !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(custody.ownerSession) || typeof custody.endpoint !== "string" || custody.endpoint !== resolve(controlDirectory, "runtime-control.sock") || typeof custody.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(custody.token) || typeof custody.preserveOnShutdown !== "boolean") throw new Error("Platform engine requires qualified persistent host custody.");
     }
-    return { dataDirectory: resolve(configuration.dataDirectory), host: configuration.host,
+    return { dataDirectory: resolve(configuration.dataDirectory), controlDirectory, host: configuration.host,
       servicesDirectory: typeof configuration.servicesDirectory === "string" ? resolve(configuration.servicesDirectory) : undefined,
       custody: configuration.custody as { ownerSession: string; endpoint: string; token: string; preserveOnShutdown: boolean } | undefined,
       installation: configuration.installation as { prefix: string; instance: string; edge: boolean; configDirectory?: string } | undefined,
@@ -176,7 +177,7 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
         incomingContinuity = [];
       });
       const controlScope = yield* Scope.make();
-      const agentAdmission = yield* serveAgentEngineControl({ directory: options.dataDirectory, generation,
+      const agentAdmission = yield* serveAgentEngineControl({ directory: options.controlDirectory, generation,
         projects: runtime.endpointGroups["platform.control-plane"]?.context.projects as ZelavisProjectManager | undefined,
         holdPreviews: held => { conversionHoldsPreviews = held; },
       }).pipe(Scope.provide(controlScope), Effect.onError(() => Scope.close(controlScope, Exit.void)));

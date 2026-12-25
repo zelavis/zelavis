@@ -129,14 +129,13 @@ test("Gateway replay protection survives engine changes and queued authority is 
   assert.equal(forged[ZELAVIS_GATEWAY_AUTHORITY_HEADER], undefined);
 });
 
-test("immutable Project snapshots survive canonical recipe replacement and refuse modified bytes", async () => {
+test("immutable native Project snapshots contain only project.json and refuse modified or extra files", async () => {
   const root = await mkdtemp(join(tmpdir(), "zelavis-project-snapshot-"));
   const driver = createNodeProcessProjectRuntime({ directory: root });
   try {
-    const manifest = JSON.parse(await readFile(new URL("../services/zelavis-app/package.json", import.meta.url), "utf8"));
-    const recipe = { name: manifest.name, version: manifest.version, specifier: manifest.name, runtimeKinds: ["native"] };
-    const project = { id: "one", name: "One", kind: "zelavis", runtimeKind: "native", recipe };
-    await driver.prepare(project, recipe);
+    const { ZELAVIS_VERSION } = await import("../dist/version.js");
+    const project = { id: "one", name: "One", kind: "zelavis", runtimeKind: "native", engineVersion: ZELAVIS_VERSION };
+    await driver.prepare(project, undefined);
     const directory = join(root, "one");
     const first = await Effect.runPromise(freezeNodeProjectRelease(directory));
     assert.deepEqual(await Effect.runPromise(freezeNodeProjectRelease(directory)), first);
@@ -147,11 +146,13 @@ test("immutable Project snapshots survive canonical recipe replacement and refus
     await writeFile(join(source, "project.json"), JSON.stringify(descriptor));
     const second = await Effect.runPromise(freezeNodeProjectRelease(directory, source));
     assert.notEqual(second.digest, first.digest);
-    await writeFile(join(directory, ".zelavis", "recipe", "package", "package.json"), "broken canonical recipe");
     const before = await Effect.runPromise(verifyNodeProjectRelease(directory, "one", first));
     assert.equal(before.record.name, "One");
     assert.equal((await Effect.runPromise(verifyNodeProjectRelease(directory, "one", second))).record.name, "New label");
     await assert.rejects(Effect.runPromise(verifyNodeProjectRelease(directory, "other", first)), /mismatched identity/);
+    await writeFile(join(before.snapshot, "extra.txt"), "extra");
+    await assert.rejects(Effect.runPromise(verifyNodeProjectRelease(directory, "one", first)), /locked digest/);
+    await rm(join(before.snapshot, "extra.txt"));
     await writeFile(join(before.snapshot, "project.json"), "modified");
     await assert.rejects(Effect.runPromise(verifyNodeProjectRelease(directory, "one", first)), /locked digest/);
   } finally { await driver.close(); await rm(root, { recursive: true, force: true }); }

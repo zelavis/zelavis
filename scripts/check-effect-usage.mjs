@@ -236,7 +236,7 @@ async function sources(directory) {
 
 export async function inventory() {
   const files = await sources(join(root, "packages/zelavis/src"));
-  for (const service of ["zelavis-app", "zelavis-auth", "zelavis-marketplace"]) files.push(...await sources(join(root, "packages/zelavis/services", service, "src")));
+  for (const service of ["zelavis-auth", "zelavis-marketplace"]) files.push(...await sources(join(root, "packages/zelavis/services", service, "src")));
   files.push(join(root, "zelavis-services/wordpress/src/runtime.ts"));
   return (await Promise.all(files.sort().map(async path => scanEffectUsage(await readFile(path, "utf8"), relative(root, path))))).flat();
 }

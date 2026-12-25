@@ -264,7 +264,7 @@ export function createHttpPoolPeer(options: {
     const row = yield* integration(() => store.get("projects", projectId));
     const value = row?.value;
     if (!row || !isRecord(value) || !projectDescriptorRecord(value) || value.id !== projectId ||
-        value.runtimeKind !== "native" || value.recipe.managed || value.ownerProjectId || value.storageReady ||
+        value.runtimeKind !== "native" || !value.recipe || value.recipe.managed || value.ownerProjectId || value.storageReady ||
         value.deletion || !isRecord(value.runtime) || value.runtime.status !== "stopped" ||
         !isRecord(value.capabilities) || value.capabilities.statelessRuntimeReplicas !== true ||
         value.capabilities.managedDatabase !== false || value.capabilities.persistentFilesystem !== false) {

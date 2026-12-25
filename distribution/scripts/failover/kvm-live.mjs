@@ -61,7 +61,6 @@ export async function installedDriver({ validateFirecrackerProfile, computeFirec
   await systemctl("is-active", "--quiet", "zelavis.socket");
   await systemctl("is-active", "--quiet", "zelavis.service");
   const { version } = await json(engine + "/package.json");
-  const app = await json(engine + "/services/zelavis-app/package.json");
   const profileDir = "/etc/zelavis/firecracker/" + version;
   const hostControls = { ...preflight.hostChecks, rootAgent: true };
   await exec("/usr/bin/getent", ["group", "zelavis"], { timeout: 5000 });
@@ -73,7 +72,7 @@ export async function installedDriver({ validateFirecrackerProfile, computeFirec
   const id = "kvm-" + randomUUID();
   const { jail, uid } = computeFirecrackerIdentity(id);
   const check = await validateFirecrackerProfile({
-    profileDir, expectedRelease: version, expectedAppVersion: app.version, projectId: id,
+    profileDir, expectedRelease: version, projectId: id,
     hostControls, requireRootOwned: true,
   });
   if (!check.ok) throw Error(check.reason);
@@ -83,16 +82,30 @@ export async function installedDriver({ validateFirecrackerProfile, computeFirec
   const [username, password] = (await readFile(ownerFile, "utf8")).split("\n");
   const { createZelavisClient } = await import(engine + "/dist/sdk/fetch.js");
   const baseUrl = "http://127.0.0.1:3000";
-  const login = await fetch(baseUrl + "/zelavis/api/v1/auth/username-password/sign-in", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
-    headers: { origin: baseUrl, "content-type": "application/json" },
-    body: JSON.stringify({ username, password }),
-  });
-  if (!login.ok || (await login.json()).status !== "complete") throw Error("Disposable owner sign-in failed.");
-  const cookie = login.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ");
+  const signIn = async () => {
+    const login = await fetch(baseUrl + "/zelavis/api/v1/auth/username-password/sign-in", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
+      headers: { origin: baseUrl, "content-type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    if (!login.ok || (await login.json()).status !== "complete") throw Error("Disposable owner sign-in failed.");
+    return login.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ");
+  };
+  let cookie = await signIn();
   const connect = signal => createZelavisClient({
-    baseUrl, headers: { cookie, origin: baseUrl },
-    fetch: (url, init) => fetch(url, { ...init, redirect: "error", signal }),
+    baseUrl, headers: { origin: baseUrl },
+    fetch: async (url, init) => {
+      const send = () => {
+        const headers = new Headers(init?.headers);
+        headers.set("cookie", cookie);
+        return fetch(url, { ...init, headers, redirect: "error", signal });
+      };
+      const first = await send();
+      if (first.status !== 401) return first;
+      await first.arrayBuffer();
+      cookie = await signIn();
+      return send();
+    },
   });
   const unit = "zelavis-firecracker-" + jail + ".service";
   return async (_lab, ctx, { transitionTimeoutMs }) => {
@@ -245,7 +258,7 @@ export async function installedDriver({ validateFirecrackerProfile, computeFirec
     while (Date.now() < interruptDeadline && !createSettled && !ctx.signal.aborted) {
       const active = await systemctl("list-units", "--state=active,activating", "--no-legend", interruptUnit);
       if (active) {
-        await systemctl("kill", "--signal=KILL", interruptUnit);
+        await systemctl("kill", "--kill-who=main", "--signal=KILL", interruptUnit);
         killedDuringStart = true;
         break;
       }
@@ -276,7 +289,7 @@ export async function installedDriver({ validateFirecrackerProfile, computeFirec
     await inactive(unit);
     await recover();
     await ctx.recordAction("crash", unit);
-    await systemctl("kill", "--signal=KILL", unit);
+    await systemctl("kill", "--kill-who=main", "--signal=KILL", unit);
     await client().projects.stop(id);
     await inactive(unit);
     await recover();

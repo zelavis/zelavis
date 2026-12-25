@@ -21,8 +21,8 @@ delivery with a durable outbox in each runtime's own System Store, so the
 Platform and every native App send with their own settings; see the Email
 Delivery guide. The bundled `@zelavis/marketplace`,
 `@zelavis/auth` and `@zelavis/ui` packages add the product Marketplace, Auth
-settings and dashboard, which owns the Server navigation. This assembly, plus official Project recipes such as
-`zelavis/app`, is what makes the reusable server framework the Zelavis
+settings and dashboard, which owns the Server navigation. This assembly, plus the built-in App stack
+(`zelavis/app`), is what makes the reusable server framework the Zelavis
 Platform OS.
 
 Cloud capacity ships in this package behind the capacity adapter boundary. Platforms with
@@ -1303,10 +1303,10 @@ runtime and UI dev server together and wires dashboard requests to the live UI
 build.
 
 `pnpm dev` builds the unified package and product services under
-`packages/zelavis/services`. The official native Project recipe lives
-in this package under `src/app` and is exported as `zelavis/app`. Each created
-Project locks its exact recipe/runtime version so parent Platform upgrades do
-not silently upgrade child Apps.
+`packages/zelavis/services`. The built-in App stack lives in this package under
+`src/app` and is exported as `zelavis/app`. Native Projects run Zelavis directly
+in the Project role with one exact `engineVersion` and no recipe lock; parent
+Platform upgrades do not silently upgrade child Apps.
 
 Packaged Node installations run both Platform and App engines behind persistent
 hosts. Qualified updates keep ingress and preview ports bound, drain requests,
@@ -1319,14 +1319,14 @@ APIs. Recovered public workloads resume independently of private integration
 warmup; failed conversion reports degradation and releases its coordination
 hold while Project ownership checks remain enforced.
 
-New Apps and explicit native App recipe upgrades use the latest qualified
+New Apps and explicit native App engine upgrades use the latest qualified
 installed engine. Parent updates and rollbacks preserve existing App engine pins.
 The dashboard offers **Zelavis version** at creation and **Manage version** on
 native App cards. SDK `client.projects.versions(id?)` and
 `client.projects.switchVersion(id, exactVersion)` match
 `zelavis projects versions [id]` and
 `zelavis projects switch-version <id> --engine-version <exact-version>`.
-Choices are qualified installed engines; each uses its matching bundled recipe.
+Choices are qualified installed engines carrying the Project-role capability.
 The default for new Apps is the latest available engine. An installation without
 the persistent host needs one full installer run with a restart before it can use
 live updates. See the [update architecture](../../website/pages/architecture/updates/index.md).

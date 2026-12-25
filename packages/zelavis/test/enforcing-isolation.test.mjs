@@ -307,11 +307,11 @@ test("Native Projects keep their locked mode across policy changes, restarts and
     microVmProjectRuntime: driver("microvm"),
     hardenedProjectRuntime: driver("hardened-os"),
     hardenedQualification: {
-      supports: recipe => recipe.name === "acme/app",
+      supports: target => target.kind === "recipe" && target.recipe.name === "acme/app",
       probe: async () => ({ ready: hardenedReady }),
     },
     microVmQualification: {
-      supports: recipe => recipe.name === "acme/app",
+      supports: target => target.kind === "recipe" && target.recipe.name === "acme/app",
       probe: async () => ({ ready: qualified }),
     },
   };
@@ -360,13 +360,13 @@ test("Native Projects keep their locked mode across policy changes, restarts and
   assert.equal(await store.get("projects", "unsupported"), undefined);
   await manager.setPolicy({ minimum: "auto" });
   const recipe = { name: "acme/app" };
-  assert.equal(await manager.resolveProjectIsolationMode({ ...recipe, isolation: {
+  assert.equal(await manager.resolveProjectIsolationMode({ kind: "recipe", recipe: { ...recipe, isolation: {
     resources: { cpuMillicores: { limit: 500, enforcement: "required" } },
-  } }), "hardened-os");
+  } } }), "hardened-os");
   qualified = false;
   assert.equal((await projects.create({ name: "linux", recipeName: "acme/app", start: false })).isolationMode, "hardened-os");
-  assert.equal(await manager.resolveProjectIsolationMode({ name: "acme/other" }), "process");
-  assert.equal(await manager.resolveProjectIsolationMode(recipe, "1.0.0"), "process");
+  assert.equal(await manager.resolveProjectIsolationMode({ kind: "recipe", recipe: { name: "acme/other" } }), "process");
+  assert.equal(await manager.resolveProjectIsolationMode({ kind: "recipe", recipe }, "1.0.0"), "process");
   assert.equal((await projects.create({ name: "owned", recipeName: "acme/app", start: false, ownerProjectId: "linux" })).isolationMode, "process");
   hardenedReady = false;
   assert.equal((await projects.create({ name: "after-loss", recipeName: "acme/app", start: false })).isolationMode, "process");

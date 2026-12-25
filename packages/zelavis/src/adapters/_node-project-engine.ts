@@ -16,6 +16,9 @@ import { createGatewayNonceTracker, verifyGatewayAuthority, verifyGatewayClientA
 import { hasCanonicalSitePath, isPrivateProjectAuthPath, PROJECT_AUTH_ROOT, publicRequestFromPrivateAuth } from "../platform/project-public-auth.js";
 import { bindProjectAccountAccessProof } from "../auth/access/access.js";
 import { projectAuthSealingSecret } from "../auth/subsystem.js";
+import { isNativeProjectDescriptor } from "./_node-project-role.js";
+import { isRecord, parseJson } from "../core/json-validation.js";
+import { ZELAVIS_VERSION } from "../version.js";
 import { PROJECT_AUTH_SEALING_SECRET_ENV } from "./projects/_project-lease-environment.js";
 import { httpLeaseStore } from "../db/writer-lease-http.js";
 import type { NodeDatabaseLease } from "../db/node-host.js";
@@ -101,15 +104,33 @@ export const prepare = Effect.fn("ProjectEngine.prepare")(function* (configurati
     return { projectId: configuration.projectId, dataDirectory: resolve(configuration.dataDirectory), descriptor: resolve(configuration.descriptor) };
   });
   const source = yield* integration(() => readFile(descriptor, "utf8"));
-  const recipe = yield* evaluate(() => {
-    const record = JSON.parse(source);
-    if (record.id !== projectId || typeof record.recipe?.name !== "string" || typeof record.recipe?.version !== "string" || typeof record.recipe?.specifier !== "string" || typeof record.recipe?.artifact?.digest !== "string")
+  const { isNative, recipe } = yield* evaluate(() => {
+    const record = parseJson(source, isRecord, "Project engine descriptor");
+    if (record.id !== projectId) {
+      throw new Error("Project engine descriptor does not match the assigned Project identity.");
+    }
+    if (record.kind === "zelavis") {
+      if (!isNativeProjectDescriptor(record) || record.engineVersion !== ZELAVIS_VERSION) {
+        throw new Error("Native Project descriptor is invalid or targets a different Zelavis engine version.");
+      }
+      return { isNative: true as const, recipe: undefined };
+    }
+    const lock = isRecord(record.recipe) ? record.recipe : undefined;
+    const artifact = lock && isRecord(lock.artifact) ? lock.artifact : undefined;
+    if (typeof lock?.name !== "string" || typeof lock?.version !== "string" || typeof lock?.specifier !== "string" || typeof artifact?.digest !== "string") {
       throw new Error("Project engine requires an exactly versioned, frozen recipe for this Project.");
-    return record.recipe as { name: string; version: string; specifier: string; artifact: { digest: string } };
+    }
+    return { isNative: false as const, recipe: lock as { name: string; version: string; specifier: string; artifact: { digest: string } } };
   });
-  const artifact = yield* integration(() => loadRecipeArtifact(typeof configuration.recipeDataDirectory === "string" ? resolve(configuration.recipeDataDirectory) : dataDirectory, { name: recipe.name, version: recipe.version, digest: recipe.artifact.digest }));
-  const lockedRecipe = { ...artifact, specifier: recipe.specifier, status: "installed" as const, source: "official" as const };
-  const frontend = configuration.integrationOnly === true || recipe.name !== "@zelavis/app"
+  const lockedRecipe = isNative
+    ? undefined
+    : {
+        ...(yield* integration(() => loadRecipeArtifact(typeof configuration.recipeDataDirectory === "string" ? resolve(configuration.recipeDataDirectory) : dataDirectory, { name: recipe.name, version: recipe.version, digest: recipe.artifact.digest }))),
+        specifier: recipe.specifier,
+        status: "installed" as const,
+        source: "official" as const,
+      };
+  const frontend = configuration.integrationOnly === true || !isNative
     ? undefined
     : yield* integration(() => resolveBundledIdentityFrontend({ bundledDirectory: name => {
       const directory = resolveBundledServiceDirectory(name);
@@ -164,7 +185,7 @@ export const prepare = Effect.fn("ProjectEngine.prepare")(function* (configurati
               bindProjectAccountAccessProof(principal, claims.accountAccessDigest);
               return principal;
             })),
-            serviceRegistry: { ...resolved?.serviceRegistry, catalog: [...resolved?.serviceRegistry?.catalog ?? [], lockedRecipe] },
+            serviceRegistry: { ...resolved?.serviceRegistry, catalog: [...resolved?.serviceRegistry?.catalog ?? [], ...(lockedRecipe ? [lockedRecipe] : [])] },
           };
         })),
       }), rootPath: PROJECT_AUTH_ROOT, frontend, onError: ({ error, correlationId }) => toDefaultErrorResponse(error, correlationId) });

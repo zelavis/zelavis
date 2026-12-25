@@ -37,23 +37,21 @@ trusted "$node"
 trusted "$engine/operations/zelavis.firecracker-project/v1/artifact"
 trusted "$platform/dist/adapters/firecracker/_guest.js"
 [[ $("$node" -p 'require(process.argv[1]).version' "$platform/package.json") == "$version" ]] || die 'Engine version mismatch.'
-app=$("$node" -p 'require(process.argv[1]).version' "$platform/services/zelavis-app/package.json")
-[[ $app =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || die 'Invalid App version.'
 base=/etc/zelavis/firecracker
 if [[ ! -e $base ]]; then mkdir -m 0755 "$base"; fi
 trusted "$base"
 exec 9<"$base"
 flock -w 30 9
 target=$base/$version
-sums() { sha256sum firecracker jailer vmlinux rootfs.ext4 VERSION APP_VERSION; }
+sums() { sha256sum firecracker jailer vmlinux rootfs.ext4 VERSION; }
 if [[ -e $target || -L $target ]]; then
   trusted "$target"
   cd "$target"
-  for file in firecracker jailer vmlinux rootfs.ext4 VERSION APP_VERSION SHA256SUMS; do
+  for file in firecracker jailer vmlinux rootfs.ext4 VERSION SHA256SUMS; do
     trusted "$file"
     [[ -f $file ]] || die "Invalid $file"
   done
-  [[ -x firecracker && -x jailer && $(cat VERSION) == "$version" && $(cat APP_VERSION) == "$app" ]] &&
+  [[ -x firecracker && -x jailer && $(cat VERSION) == "$version" ]] &&
     sums | cmp - SHA256SUMS || die 'Existing profile differs. Preserving it for administrator review.'
   echo "Verified $target"
   exit 0
@@ -108,7 +106,6 @@ cd profile
 truncate -s 2G rootfs.ext4
 mke2fs -q -t ext4 -F -d "$guest" rootfs.ext4
 printf '%s\n' "$version" > VERSION
-printf '%s\n' "$app" > APP_VERSION
 sums > SHA256SUMS
 sha256sum --strict --status -c SHA256SUMS
 mv -Tn "$work/profile" "$target"

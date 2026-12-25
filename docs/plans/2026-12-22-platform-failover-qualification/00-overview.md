@@ -6,7 +6,7 @@ Date: 2026-12-22
 
 Status: partly done
 
-Verified-at: afbdb0598b
+Verified-at: bb47a3589a
 
 To start: `Execute the plan in docs/plans/2026-12-22-platform-failover-qualification/00-overview.md. Start with its section 8.`
 
@@ -14,7 +14,7 @@ To continue: `Continue the plan in docs/plans/2026-12-22-platform-failover-quali
 
 ## Progress
 
-- [!] 1. Replicate Platform state and fence the former owner — `partly done` (2026-12-22): offline steps 1, 2, 4, 5 and single-host Debian 13 Lima `zelavis-ha-preflight.sh` guard rehearsal (6/6) passed; live step 3 blocked on 3-node DRBD 9 + Pacemaker/STONITH lab (`ZELAVIS_LAB_FILE`; Lima cloud kernel lacks `drbd`, Pacemaker, secondary block devices, and independent fencing).
+- [!] 1. Replicate Platform state and fence the former owner — `partly done` (2026-12-22, updated 2026-12-25): offline steps 1, 2, 4, 5, single-host Debian 13 Lima `zelavis-ha-preflight.sh` guard rehearsal (6/6), and local live `2 -> 3` storage cutover + lossless rollback tests (`packages/zelavis/test/platform-ha-cutover.test.mjs`, 3/3) passed; live step 3 blocked on 3-node DRBD 9 + Pacemaker/STONITH lab (`ZELAVIS_LAB_FILE`: live `zelavis ha cutover --target <drbd-mount>` + zero-restart Pacemaker adoption, planned switchover, and power-loss STONITH matrix; Lima cloud kernel lacks `drbd`, Pacemaker, secondary block devices, and independent fencing).
 - [!] 2. Recover the App writer across machines — `partly done` (2026-12-22): offline + remote-to-remote steps 1, 2, 4, 5 and isolated Docker failover regression gate (`pnpm run release:qualify:failover`: `kill`, `partition`, `project`, `unacknowledged-tail`) passed; live step 3 blocked on multi-host Linux lab (`ZELAVIS_LAB_FILE`) and verified Part 1 HA Platform.
 - [!] 3. Route public HTTPS through redundant ingress under load — `partly done` (2026-12-22): offline steps 1, 2, 4, 5 and local three-guest Lima rehearsals (`module quorum`: `994 ms` / `4504 ms`; `docker quorum`: `1028 ms` / `5319 ms`) passed; live step 3 blocked on public HTTPS/external-observer independent-host lab (`ZELAVIS_LAB_FILE`).
 - [!] 4. Qualify Firecracker on the Windows machine with WSL 2 — `partly done` (2026-12-22): expanded eight-attempt WSL 2 drill passed with zero errors, zero missing acknowledged writes and clean teardown; installer trust-policy decision resolved and KVM-only automatic guest preparation implemented. Native Linux KVM evidence remains separate.
@@ -22,7 +22,7 @@ To continue: `Continue the plan in docs/plans/2026-12-22-platform-failover-quali
 
 | Part | Status | Evidence still needed |
 |---|---|---|
-| [1. Replicate Platform state and fence the former owner](01-replicated-platform-storage.md) | partly done | Live 3-node DRBD 9 + Pacemaker/STONITH power-loss & exclusive-ownership trials (`ZELAVIS_LAB_FILE`) |
+| [1. Replicate Platform state and fence the former owner](01-replicated-platform-storage.md) | partly done | Live 3-node DRBD 9 + Pacemaker/STONITH `zelavis ha cutover` + zero-restart Pacemaker adoption, power-loss & exclusive-ownership trials (`ZELAVIS_LAB_FILE`) |
 | [2. Recover the App writer across machines](02-writer-failover.md) | partly done | Live multi-host Linux Agent partitions & combined Part 1 Platform outage (`ZELAVIS_LAB_FILE`) |
 | [3. Route public HTTPS through redundant ingress under load](03-public-ingress.md) | partly done | Live public HTTPS traffic, external observers, 30-min sustained load & 20 trials/case on independent hosts (`ZELAVIS_LAB_FILE`) |
 | [4. Qualify Firecracker on the Windows machine with WSL 2](04-wsl-kvm.md) | partly done | Expanded eight-attempt WSL 2 live drill passed with clean cleanup; native Linux KVM evidence remains separate. |
@@ -34,14 +34,14 @@ The existing three-guest drill proved replicated ownership for a stateless HTTP 
 - **In scope** — Replicated Platform storage, protected Project writer recovery, redundant public traffic, physically independent failures, sustained load and deferred WSL 2 qualification.
 - **Out of scope** — A rewrite of Fabric, paid infrastructure, automatic production changes, KVM work on the M1 and promises for arbitrary databases, shards or long-lived connections.
 - **Done means** — All four parts have evidence for their actual targets. A passing Mac rehearsal alone leaves the real-host checks open. No lost acknowledged writes, overlapping authorities, stale successful responses or silent isolation downgrade. Report availability and safety separately. Required tests and documentation pass section 7.
-- **Reading of the job** — Close the specific evidence gaps listed in `docs/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
+- **Reading of the job** — Close the hardware-qualification gaps left open after the Mac rehearsals of `1d5814727f` (external load balancer, Internet DNS, independent physical hosts, sustained traffic, replicated Platform storage, writer failover, and KVM). Separate software changes, rehearsals and live proof.
 - **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `docs/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
 
 ## 1. Context packet
 
 **Branch.** Use `dev` with this plan present. The verified baseline `afbdb0598b` includes `1d5814727f` (isolation) and `ae17509787` (SQLite and RocksDB). All paths are relative to the repository root.
 
-**Baseline** from `docs/plans/2026-12-12-project-isolation.md:283–325`. These numbers measure from initiating a forced VM stop through the first fresh HTTPS 200 on another ingress, using a 2 s lease. One observation per cell on one physical Mac.
+**Baseline** from the Mac rehearsals of commit `1d5814727f` (2026-12-14). These numbers measure from initiating a forced VM stop through the first fresh HTTPS 200 on another ingress, using a 2 s lease (3 s default recovered in 5.25 s native / 6.00 s Docker). One observation per cell on one physical Mac.
 
 | Failure | Hardened Linux module | Docker image |
 |---|---:|---:|
@@ -50,7 +50,7 @@ The existing three-guest drill proved replicated ownership for a stateless HTTP 
 
 The branch already has a three-voter etcd authority, three HTTPS ingresses, two coordinators and fail-closed epoch checks in the opt-in embedded HTTP layout. The controller used `zelavis-linux`, `zelavis-worker` and `zelavis-witness`. Check `limactl list` and validate ownership before reusing them. They share hardware. Each guest’s loopback HAProxy routed a private test hostname. `distribution/scripts/http-quorum-drill.mjs:65–85` shows the client path. CPU starvation triggered a false ownership change at 2 s. `website/pages/architecture/fabric/index.md:238–261` retains the 3 s default.
 
-**Terms and ownership.** A voter contributes to consensus. A witness verifies the current HTTP owner. The System Store persists Platform state. A writer lease separately guards data mutations. “Fabric alone controls placement, fencing, draining and scaling.” (`AGENTS.md:821`) “Never use route revocation to fence a writer or singleton.” (`AGENTS.md:814–815`) Mirror `distribution/scripts/qualify-http-failover.mjs:9–15` for explicit disposable targets and `distribution/scripts/qualify-failover.mjs:256–268` for distinguishing acknowledged writes from uncertain outcomes.
+**Terms and ownership.** A voter contributes to consensus. A witness verifies the current HTTP owner. The System Store persists Platform state. A writer lease separately guards data mutations. “Fabric alone controls placement, fencing, draining and scaling.” (`docs/references/platform-and-app-service-boundary.md:456`) “Never use route revocation to fence a writer or singleton.” (`docs/references/platform-and-app-service-boundary.md:449–450`) Mirror `distribution/scripts/qualify-http-failover.mjs:9–15` for explicit disposable targets and `distribution/scripts/qualify-failover.mjs:256–268` for distinguishing acknowledged writes from uncertain outcomes.
 
 ## 2. Design
 
@@ -167,7 +167,7 @@ No dashboard change is planned. If a browser workflow changes, add Playwright co
 
 ## 6. Docs and project notes
 
-Update distribution/README.md:565,606, website/pages/architecture/fabric/index.md:207–262 and website/pages/architecture/isolation/index.md:22–40. Document recovery order, exclusions and evidence needed to reproduce results. Keep `AGENTS.md` and `.agents/skills/zelavis-core-platform/SKILL.md` aligned for durable guidance. Preserve historical drill results and keep sensitive lab details out of Git. No other repository changes.
+Update distribution/README.md:565,606, website/pages/architecture/fabric/index.md:207–262 and website/pages/architecture/isolation/index.md:22–81. Document recovery order, exclusions and evidence needed to reproduce results. Keep `AGENTS.md` and `.agents/skills/zelavis-core-platform/SKILL.md` aligned for durable guidance. Preserve historical drill results and keep sensitive lab details out of Git. No other repository changes.
 
 ## 7. Verification
 

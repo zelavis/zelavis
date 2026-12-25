@@ -92,7 +92,7 @@ export const serveAgentEngineControl = Effect.fn("AgentEngineControl.serve")(fun
       // used. Do not create backends for hosting-only Projects during an update.
       // This is only a restoration hint: starting it still verifies the frozen
       // recipe, host journal, ownership and current placement through the manager.
-      integrations = (yield* Effect.forEach(serving.filter(project => project.recipe.managed), project =>
+      integrations = (yield* Effect.forEach(serving.filter(project => project.recipe?.managed), project =>
         integration(() => lstat(join(options.directory, "projects", project.id, ".zelavis", "integration", "runtime-handover.json"))).pipe(
           Effect.map(stats => stats.isFile() ? project.id : undefined),
           Effect.catchIf(error => (error.cause as NodeJS.ErrnoException)?.code === "ENOENT", () => Effect.succeed(undefined)),

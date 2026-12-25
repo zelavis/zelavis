@@ -1,10 +1,15 @@
 import { label, object } from "./api.ts";
 
-/** True when a Project is a managed third-party app (e.g. WordPress, DokuWiki, Drupal) rather than a native Zelavis App. */
+/** True when a Project is a managed third-party app (e.g. WordPress, DokuWiki, Drupal) rather than a native Zelavis Project. */
 export function isManagedProject(project: Record<string, unknown>): boolean {
-  const recipe = object(project.recipe);
+  const recipe = project.recipe ? object(project.recipe) : undefined;
   const capabilities = object(project.capabilities);
-  return Object.keys(object(recipe.managed)).length > 0 || capabilities.recipeUpdateMode === "integration";
+  return Boolean(recipe && Object.keys(object(recipe.managed)).length > 0) || capabilities.recipeUpdateMode === "integration";
+}
+
+/** True when a Project runs Zelavis directly without a recipe. */
+export function isNativeProject(project: Record<string, unknown>): boolean {
+  return project.kind === "zelavis" && project.recipe === undefined;
 }
 
 /**
@@ -20,6 +25,9 @@ export function shouldShowCardUpgradeNotice(project: Record<string, unknown>): b
   const layout = project.dataLayout ? object(project.dataLayout) : undefined;
   if (isManagedProject(project)) {
     return object(layout?.autoMigration).state === "failed";
+  }
+  if (isNativeProject(project)) {
+    return Boolean(layout);
   }
   const recipeStatus = project.recipeStatus ? object(project.recipeStatus) : undefined;
   return Boolean((recipeStatus && recipeStatus.state !== "current") || layout);

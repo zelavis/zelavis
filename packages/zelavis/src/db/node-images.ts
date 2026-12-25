@@ -4,8 +4,7 @@ import { join } from "node:path";
 import { Effect, Stream } from "effect";
 import type { DatabaseApi } from "./database.js";
 import { STORAGE_ENGINES, isStorageEngine, type EngineName } from "./storage-engine.js";
-import { makeNodeSqliteEngine } from "./engines/node-sqlite.js";
-import { makeRocksdbJsEngine } from "./engines/rocksdb-js.js";
+import { getLocalStorageEngine } from "./engines/registry.js";
 import { InvalidImage, StoreError } from "./errors.js";
 import type { KvEngine } from "./kv.js";
 import type { DatabaseImage, DatabaseImagesHost, DatabaseImageVerification } from "./runtime-api.js";
@@ -29,12 +28,9 @@ const METADATA = "image.json";
 
 const failed = (op: string) => (cause: unknown) => new StoreError({ op, cause });
 
-export const destinationEngine = (engine: EngineName, directory: string) => (shard: ShardId): Effect.Effect<KvEngine, StoreError, import("effect").Scope.Scope> => {
-  switch (engine) {
-    case "sqlite": return makeNodeSqliteEngine(shard, directory);
-    case "rocksdb": return makeRocksdbJsEngine(shard, directory);
-  }
-};
+export const destinationEngine = (engine: EngineName, directory: string) =>
+  (shard: ShardId): Effect.Effect<KvEngine, StoreError, import("effect").Scope.Scope> =>
+    getLocalStorageEngine(engine).openKv(shard, directory);
 
 /** Every key and value of one engine, in key order, hashed: what `verify` compares. */
 const digestOf = (engine: KvEngine) =>

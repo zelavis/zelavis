@@ -1,7 +1,10 @@
 import { parseJson, isJsonValue } from "../../core/json-validation.js";
-import { chmodSync, mkdirSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Effect } from "effect";
+import { evaluate, type TaggedFailure } from "../../core/runtime/effect-boundary.js";
 import {
   type ZelavisSystemStore,
   type ZelavisSystemStoreRecord,
@@ -29,6 +32,63 @@ function restrictFilePermissions(path: string): void {
     throw new Error("Could not restrict System Store file permissions", { cause });
   }
 }
+
+function exportVerifiedSqliteSnapshot(
+  database: DatabaseSync,
+  destinationPath: string,
+): { readonly recordCount: number } {
+  const destination = resolve(destinationPath);
+  mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+  const staged = `${destination}.snapshot-${randomUUID()}`;
+  try {
+    const countRow = database
+      .prepare("SELECT COUNT(*) AS total FROM zelavis_system_records")
+      .get() as { total: number };
+    const sourceCount = Number(countRow.total);
+    database.prepare("VACUUM INTO ?").run(staged);
+    restrictFilePermissions(staged);
+    const verified = new DatabaseSync(staged, { readOnly: true });
+    try {
+      const check = verified.prepare("PRAGMA quick_check").get() as { quick_check?: string } | undefined;
+      if (check?.quick_check !== "ok") {
+        throw new Error(`System Store SQLite integrity check failed: ${String(check?.quick_check ?? "unknown")}`);
+      }
+      const targetRow = verified
+        .prepare("SELECT COUNT(*) AS total FROM zelavis_system_records")
+        .get() as { total: number };
+      if (Number(targetRow.total) !== sourceCount) {
+        throw new Error(`System Store record count mismatch (${Number(targetRow.total)} !== ${sourceCount}).`);
+      }
+    } finally {
+      verified.close();
+    }
+    rmSync(`${destination}-wal`, { force: true });
+    rmSync(`${destination}-shm`, { force: true });
+    renameSync(staged, destination);
+    return { recordCount: sourceCount };
+  } finally {
+    rmSync(staged, { force: true });
+  }
+}
+
+/**
+ * Snapshot a closed local SQLite System Store file into `destinationPath`
+ * with `VACUUM INTO`, `PRAGMA quick_check`, and exact record-count verification.
+ */
+export const snapshotSqliteSystemStoreFile = Effect.fn("SqliteSystemStore.snapshotFile")(function* (
+  sourceFilename: string,
+  destinationFilename: string,
+): Effect.fn.Return<{ readonly recordCount: number }, TaggedFailure> {
+  return yield* Effect.acquireUseRelease(
+    evaluate(() => {
+      const db = new DatabaseSync(resolve(sourceFilename));
+      db.exec("PRAGMA busy_timeout = 5000");
+      return db;
+    }),
+    (db) => evaluate(() => exportVerifiedSqliteSnapshot(db, destinationFilename)),
+    (db) => Effect.sync(() => { db.close(); }),
+  );
+});
 
 export function createLocalSqliteSystemStore(
   options: LocalSqliteSystemStoreOptions,
@@ -181,6 +241,9 @@ export function createLocalSqliteSystemStore(
     },
     list(namespace) {
       return listStatement.all(namespace).map(toRecord);
+    },
+    exportSnapshot(destinationPath) {
+      return exportVerifiedSqliteSnapshot(database, destinationPath);
     },
     close() {
       // Idempotent: shutdown paths may call this more than once.

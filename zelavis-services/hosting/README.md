@@ -12,7 +12,8 @@ published package reaches installations through the Marketplace allow-list.
 
 Open **Extensions → Hosting Provider → Plans and settings** to configure the
 return origin, payment provider and grace period and to create a plan. The plan
-defines a price, billing interval, allowed Project recipes and at most 20
+defines a price, billing interval, whether native Zelavis Projects and which
+Project recipes are allowed, and at most 20
 Projects per subscription. Its Auth role grants access only to billed Projects.
 Customers use their Zelavis accounts with a verified email to subscribe, manage
 billing and create Projects.

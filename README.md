@@ -434,7 +434,7 @@ If you use `NPM_TOKEN`, set it in your local shell or CI secret store. Do not co
 
 ## License
 
-- **Zelavis Platform** (core, runtime, Fabric, Edge, `zelavis/db`, Agent, CLI, dashboard, `@zelavis/app`, Marketplace, Auth, cloud): **GNU AGPL-3.0-only** ([LICENSE](LICENSE)).
+- **Zelavis Platform** (core, runtime, Fabric, Edge, `zelavis/db`, Agent, CLI, dashboard, Marketplace, Auth, cloud): **GNU AGPL-3.0-only** ([LICENSE](LICENSE)).
 - **SDK, service/recipe contracts, official services (`zelavis-services/*`), and examples**: **MIT** ([LICENSE-MIT](LICENSE-MIT)).
 - **Plugin exception:** Independent services, plugins, recipes, and frontends using only the public MIT-licensed SDK, HTTP APIs, and manifest contracts may use any license (see [LICENSE-MIT](LICENSE-MIT)).
 - **Derived Auth files:** Third-party derived files in `packages/zelavis/src/auth/` remain under **Apache-2.0** ([packages/zelavis/LICENSE-APACHE](packages/zelavis/LICENSE-APACHE), [packages/zelavis/NOTICE](packages/zelavis/NOTICE)).

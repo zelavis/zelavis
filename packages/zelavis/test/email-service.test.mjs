@@ -365,8 +365,8 @@ test("an App's email settings, queue and server are its own", async (t) => {
   const password = "password for the app email owner";
   const bootstrapped = await client().auth.bootstrap.claim({ bootstrapToken, username: "owner", password });
   const owner = client(bootstrapped.tokens.accessToken);
-  const project = await owner.projects.create({ id: "mail-app", name: "Mail App", recipeName: "@zelavis/app" });
-  await owner.projects.create({ id: "other-app", name: "Other", recipeName: "@zelavis/app", start: false });
+  const project = await owner.projects.create({ id: "mail-app", name: "Mail App" });
+  await owner.projects.create({ id: "other-app", name: "Other", start: false });
 
   const appServer = await startSmtpServer(t, { tls: "implicit" });
   const platformServer = await startSmtpServer(t, { tls: "implicit" });

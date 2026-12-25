@@ -693,7 +693,7 @@ async function runLegs(config, environment, client, zone) {
     api = await platformApi(environment, config.bootstrapToken);
     await api("/runtime/projects", {
       method: "POST", statuses: [200, 201, 202], ms: 90_000,
-      body: { id: projectId, name: "Domain qualification", recipeName: "@zelavis/app", start: true },
+      body: { id: projectId, name: "Domain qualification", start: true },
     });
     projectCreated = true;
     const registrationPath = `/runtime/projects/${projectId}/auth/registration/settings`;

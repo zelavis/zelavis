@@ -31,10 +31,10 @@ test("a status refresh cannot overwrite a concurrent recipe upgrade", { timeout:
     }),
   };
   const manager = await createProjectManager({ autoReconcile: false, runtime, store,
-    projectRecipes: [{ service: { name: "@zelavis/app", kind: "app", version: "2.0.0", api: {}, service: {} }, specifier: "@zelavis/app", status: "available" }],
+    projectRecipes: [{ service: { name: "@acme/site", kind: "app", version: "2.0.0", api: {}, service: {} }, specifier: "@acme/site", status: "available" }],
   });
   try {
-    await manager.create({ id: "one", name: "One", start: false });
+    await manager.create({ id: "one", name: "One", recipeName: "@acme/site", start: false });
     const stored = await store.get("projects", "one");
     await store.set("projects", "one", { ...stored.value, recipe: { ...stored.value.recipe, version: "1.0.0" } });
     prepared = false; block = true;
@@ -150,7 +150,6 @@ test("interrupted deletion persists its tombstone and resumes only unfinished pa
     status: async () => ({ status: "stopped" }), logs: async () => [], destroy: async () => { destroys++; }, close: async () => {},
   };
   const manager = await createProjectManager({ autoReconcile: false, runtime, store: createMemorySystemStore(),
-    projectRecipes: [{ service: { name: "@zelavis/app", kind: "app", version: "1.0.0-test", api: {}, service: {} }, specifier: "@zelavis/app", status: "available" }],
     cleanupParticipants: [Object.assign(cleanup, { id: "test-cleanup" })],
   });
   try {
@@ -183,9 +182,10 @@ for (const kind of ["node", "frontend"]) test(`${kind} startup interruption stop
   try {
     if (kind === "node") {
       driver = createNodeProcessProjectRuntime({ directory: root, agent });
-      const manifest = JSON.parse(await (await import("node:fs/promises")).readFile(new URL("../services/zelavis-app/package.json", import.meta.url), "utf8"));
-      Object.assign(project, { kind: "zelavis", recipe: { name: manifest.name, version: manifest.version, specifier: manifest.name, runtimeKinds: ["native"] } });
-      await driver.prepare(project, project.recipe);
+      const { ZELAVIS_VERSION } = await import("../dist/version.js");
+      Object.assign(project, { kind: "zelavis", engineVersion: ZELAVIS_VERSION });
+      delete project.recipe;
+      await driver.prepare(project, undefined);
     } else {
       const frontend = join(root, "frontend"); await mkdir(frontend);
       await writeFile(join(frontend, "package.json"), JSON.stringify({ name: "@acme/frontend", version: "1.0.0", zelavis: { kind: "frontend", frontend: { runtime: "server", start: ["node", "server.mjs"] } } }));
@@ -212,7 +212,6 @@ test("manager close interrupts its in-flight reconciliation and still closes the
     logs: () => Effect.succeed([]), destroy: () => Effect.void, close: () => Effect.sync(() => { closed = true; }),
   }), { name: "test", runtimeKinds: ["native"], capabilities: () => ({}) });
   const manager = await createProjectManager({ autoReconcile: false, runtime, store,
-    projectRecipes: [{ service: { name: "@zelavis/app", kind: "app", version: "1.0.0-test", api: {}, service: {} }, specifier: "@zelavis/app", status: "available" }],
   });
   await manager.create({ id: "one", name: "One", start: false });
   const [record] = store.list("projects");
@@ -241,7 +240,7 @@ test("composition observes a restoration failure that completes during shutdown"
   }), { name: "test", runtimeKinds: ["native"], capabilities: () => ({}) });
   const now = new Date().toISOString();
   await store.set("projects", "broken", { id: "broken", name: "Broken", kind: "zelavis", runtimeKind: "native",
-    recipe: { name: "@zelavis/app", title: "Zelavis App", version: "0.0.1", specifier: "@zelavis/app", runtimeKinds: ["native"] },
+    engineVersion: "0.0.1",
     desiredState: "running", runtime: { status: "stopped" }, createdAt: now, updatedAt: now });
   const runtime = await zelavis({ systemStore: store, projectRuntime: driver, subsystems: { auth: false, database: false, fabric: false } });
   try {
@@ -268,7 +267,6 @@ test("reconciliation cannot provision or start a Project concurrently with its c
     logs: () => Effect.succeed([]), destroy: () => Effect.void, close: () => Effect.void,
   }), { name: "test", runtimeKinds: ["native"], capabilities: () => ({}) });
   const manager = await createProjectManager({ autoReconcile: false, runtime, store: createMemorySystemStore(),
-    projectRecipes: [{ service: { name: "@zelavis/app", kind: "app", version: "1.0.0-test", api: {}, service: {} }, specifier: "@zelavis/app", status: "available" }],
   });
   try {
     const creation = manager.create({ id: "one", name: "One" });

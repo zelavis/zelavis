@@ -7,6 +7,8 @@ import { evaluate, integration, unwrapFailure, type TaggedFailure } from "../../
 import type { RuntimeRelease } from "../../core/runtime/handover.js";
 import { ZELAVIS_VERSION } from "../../version.js";
 import { isExactVersion } from "../../updates.js";
+import { isNativeProjectDescriptor } from "../_node-project-role.js";
+import { isRecord, parseJson } from "../../core/json-validation.js";
 
 const flush = Effect.fn("ProjectRelease.flush")(function* (path: string, directory = false) {
   if (directory && process.platform === "win32") return;
@@ -37,9 +39,9 @@ export const nodeProjectReleaseDirectory = (directory: string, release: RuntimeR
   return join(directory, ".zelavis", "runtime-releases", release.digest.slice(7));
 };
 
-/** Derived, immutable recipe and descriptor copies. The Project lock remains
- * authority; keeping both copies lets a candidate prepare without replacing
- * files still served by the previous owner or needed for rollback.
+/** Derived, immutable descriptor (and recipe, for recipe-backed Projects) copies.
+ * The Project lock remains authority; keeping both copies lets a candidate prepare
+ * without replacing files still served by the previous owner or needed for rollback.
  */
 export const freezeNodeProjectRelease = Effect.fn("ProjectRelease.freeze")(function* (directory: string, source = directory, version = ZELAVIS_VERSION) {
   yield* evaluate(() => { if (!isExactVersion(version)) throw new Error("Project release requires an exact version."); });
@@ -48,8 +50,22 @@ export const freezeNodeProjectRelease = Effect.fn("ProjectRelease.freeze")(funct
   yield* integration(() => mkdir(incoming, { recursive: true, mode: 0o700 }));
   return yield* Effect.gen(function* () {
     const descriptor = yield* integration(() => readFile(join(source, "project.json"), "utf8"));
+    const native = yield* evaluate(() => {
+      const parsed = parseJson(descriptor, isRecord, "Project descriptor");
+      if (parsed.kind === "zelavis") {
+        if (!isNativeProjectDescriptor(parsed)) throw new Error("Native Project descriptor is invalid.");
+        return true;
+      }
+      const recipe = isRecord(parsed.recipe) ? parsed.recipe : undefined;
+      if (!recipe || typeof recipe.name !== "string" || typeof recipe.version !== "string") {
+        throw new Error("Recipe Project descriptor is missing its recipe lock.");
+      }
+      return false;
+    });
     yield* integration(() => writeFile(join(incoming, "project.json"), descriptor, { mode: 0o600 }));
-    yield* integration(() => cp(join(source, ".zelavis", "recipe", "package"), join(incoming, "recipe", "package"), { recursive: true, dereference: false, verbatimSymlinks: true }));
+    if (!native) {
+      yield* integration(() => cp(join(source, ".zelavis", "recipe", "package"), join(incoming, "recipe", "package"), { recursive: true, dereference: false, verbatimSymlinks: true }));
+    }
     const digest = yield* integration(() => digestArtifactDirectory(incoming));
     const release = { version, digest };
     const destination = yield* evaluate(() => nodeProjectReleaseDirectory(directory, release));
@@ -70,14 +86,37 @@ export const verifyNodeProjectRelease = Effect.fn("ProjectRelease.verify")(funct
   const digest = yield* integration(() => digestArtifactDirectory(snapshot));
   yield* evaluate(() => { if (digest !== release.digest) throw new Error("Project runtime snapshot no longer matches its locked digest."); });
   const source = yield* integration(() => readFile(join(snapshot, "project.json"), "utf8"));
-  const record = yield* evaluate(() => {
-    const value = JSON.parse(source);
-    if (value.id !== projectId || typeof value.recipe?.name !== "string" || typeof value.recipe?.version !== "string" || typeof value.recipe?.artifact?.digest !== "string") throw new Error("Project release has a mismatched identity or recipe lock.");
-    return value;
+  const { record, native } = yield* evaluate(() => {
+    const value = parseJson(source, isRecord, "Project release descriptor");
+    if (value.id !== projectId) throw new Error("Project release has a mismatched identity.");
+    if (value.kind === "zelavis") {
+      if (!isNativeProjectDescriptor(value) || value.engineVersion !== release.version) {
+        throw new Error("Native Project release has an invalid descriptor or mismatched engine version.");
+      }
+      return { record: value, native: true };
+    }
+    const recipe = isRecord(value.recipe) ? value.recipe : undefined;
+    const artifact = recipe && isRecord(recipe.artifact) ? recipe.artifact : undefined;
+    if (typeof recipe?.name !== "string" || typeof recipe?.version !== "string" || typeof artifact?.digest !== "string") {
+      throw new Error("Project release has a mismatched identity or recipe lock.");
+    }
+    return { record: value, native: false };
   });
+  if (native) {
+    const entries = yield* integration(() => readdir(snapshot));
+    if (entries.length !== 1 || entries[0] !== "project.json") {
+      return yield* evaluate(() => { throw new Error("Native Project runtime snapshot must contain only project.json."); });
+    }
+    const stat = yield* integration(() => lstat(join(snapshot, "project.json")));
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      return yield* evaluate(() => { throw new Error("Native Project snapshot descriptor must be a regular file."); });
+    }
+    return { snapshot, record };
+  }
   // Identity only: this runs in the persistent host, whose code may be older than the recipe. The engine
   // that loads the snapshot validates it.
-  yield* integration(() => verifyRecipeArtifact(snapshot, { name: record.recipe.name, version: record.recipe.version, digest: record.recipe.artifact.digest }));
+  const recipe = record.recipe as { name: string; version: string; artifact: { digest: string } };
+  yield* integration(() => verifyRecipeArtifact(snapshot, { name: recipe.name, version: recipe.version, digest: recipe.artifact.digest }));
   return { snapshot, record };
 });
 
@@ -87,6 +126,10 @@ export const verifyNodeProjectRelease = Effect.fn("ProjectRelease.verify")(funct
  */
 export const restoreNodeProjectRelease = Effect.fn("ProjectRelease.restore")(function* (directory: string, projectId: string, release: RuntimeRelease) {
   const { snapshot, record } = yield* verifyNodeProjectRelease(directory, projectId, release);
+  if (record.kind === "zelavis") {
+    yield* Effect.uninterruptible(writeDescriptor(directory, `${JSON.stringify(record)}\n`));
+    return record;
+  }
   const previousDescriptor = yield* integration(() => readFile(join(directory, "project.json"), "utf8"));
   const canonical = join(directory, ".zelavis", "recipe");
   const incoming = `${canonical}.incoming-${randomUUID()}`, backup = `${canonical}.previous-${randomUUID()}`;

@@ -146,7 +146,7 @@ test("everything `files` promises is actually in the tarball", async () => {
 test("the default services ship their manifest and built output, not their source", async () => {
   // `files: ["services"]` once published whole folders: the dashboard's React
   // source, its tests and test results, generated types and a node_modules.
-  const expected = ["zelavis-app", "zelavis-auth", "zelavis-marketplace", "zelavis-ui"];
+  const expected = ["zelavis-auth", "zelavis-marketplace", "zelavis-ui"];
   assert.deepEqual((await readdir(join(unpacked, "services"))).sort(), expected.sort());
   assert.equal(await shipped("dist/adapters/capacity/bundle.js"), true, "the capacity adapter bundle");
   for (const file of ["db/node-backup-upgrade.js", "adapters/storage/_node-data-migration.js", "adapters/storage/_data-export-worker.js"]) {

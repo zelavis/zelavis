@@ -116,7 +116,7 @@ test("the Project driver starts a Project with the lease environment the Platfor
   const { join } = await import("node:path");
   const { createNodeProcessProjectRuntime } = await import("../dist/adapters/projects/_node-project-runtime.js");
   const { effectOperations } = await import("../dist/core/runtime/effect-boundary.js");
-  const manifest = JSON.parse(await readFile(new URL("../services/zelavis-app/package.json", import.meta.url), "utf8"));
+  const { ZELAVIS_VERSION } = await import("../dist/version.js");
   for (const guarded of [true, false]) {
     const root = await mkdtemp(join(tmpdir(), "zv-lease-driver-"));
     let started;
@@ -124,9 +124,9 @@ test("the Project driver starts a Project with the lease environment the Platfor
     const agent = { start: async (command) => { started = command; throw new Error("stopped at the command"); } };
     const driver = createNodeProcessProjectRuntime({ directory: root, agent,
       ...(guarded ? { leaseEnvironment: async (projectId, role) => ({ ZELAVIS_LEASE_AUTHORITY: "http://platform/api", ZELAVIS_LEASE_NODE: "node-a", ZELAVIS_LEASE_TOKEN: `token-for-${projectId}`, ZELAVIS_LEASE_STANDBY: "node-b", ZELAVIS_LEASE_ROLE: "writer", ZELAVIS_LEASE_TTL_MILLIS: "30000" }) } : {}) });
-    const project = { id: "one", name: "One", runtimeKind: "native", kind: "zelavis", recipe: { name: manifest.name, version: manifest.version, specifier: manifest.name, runtimeKinds: ["native"] } };
+    const project = { id: "one", name: "One", runtimeKind: "native", kind: "zelavis", engineVersion: ZELAVIS_VERSION };
     try {
-      await driver.prepare(project, project.recipe);
+      await driver.prepare(project, undefined);
       await Effect.runPromiseExit(effectOperations(driver).start(project));
       assert.ok(started, "the driver issued its command");
       if (guarded) {

@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { ZelavisProjectDescriptor, ZelavisProjectRecipeLock, ZelavisProjectRuntimeDriver } from "../../project.js";
+import type { ZelavisProjectDescriptor, ZelavisProjectRecipeLock, ZelavisProjectRuntimeDriver, ZelavisProjectRuntimeUpdate } from "../../project.js";
 import { manifestProjectRecipe, validatePluginPackageManifest, type ZelavisProjectRecipeDefinition } from "../../service.js";
 import { ZelavisProjectRuntimeError } from "../../project.js";
 import { createNodeProcessProjectRuntime, type NodeProcessProjectRuntimeOptions, } from "./_node-project-runtime.js";
@@ -23,6 +23,7 @@ import { RECIPE_ARTIFACT_DIRECTORY, digestArtifactDirectory, materializeRecipeAr
 import { prepareManagedRecipeUpdate } from "../recipes/_managed-recipe-update.js";
 import { recipeCommands, restoreRecipeBackup } from "../recipes/_recipe-project-runtime.js";
 import { parseRecipeManifest } from "../../core/recipe/index.js";
+import { isNativeProjectDescriptor } from "../_node-project-role.js";
 import { restoreNodeProjectRelease } from "./_node-project-release.js";
 /**
  * Where a recipe that provides its own runtime comes from, and whether this host
@@ -306,6 +307,12 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
             runtimeKind?: unknown;
         };
         yield* evaluate(() => assertNative(record.runtimeKind));
+        if (record.kind === "zelavis") {
+            if (!isNativeProjectDescriptor({ ...record, id: projectId })) {
+                return yield* Effect.fail(new ZelavisProjectRuntimeError(`Project "${projectId}" has an invalid native descriptor.`));
+            }
+            return node;
+        }
         if (record.kind === SERVER_FRONTEND_KIND)
             return selectFrontend();
         const name = record.recipe?.name;
@@ -345,6 +352,7 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
     });
     const loaded = () => [...new Set([...recipeDrivers.values()])];
     const recipeDefinition = (project: Readonly<ZelavisProjectDescriptor>) => {
+        if (!project.recipe) return undefined;
         const selected = recipeDefinitions.get(project.id);
         return selected?.name === project.recipe.name && selected.version === project.recipe.version &&
             (!project.recipe.artifact || selected.digest === project.recipe.artifact.digest) ? selected.definition : undefined;
@@ -429,6 +437,7 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
             yield* (effectOperations(yield* forProjectId(id)).resumeIngress?.(id) ?? Effect.void);
         }),
         prefetchUpdate: Effect.fn("LocalProjects.prefetchUpdate")(function* (_previous, candidate) {
+            if (!candidate.recipe) return;
             const { name, version, install } = candidate.recipe;
             if (!install || version === undefined) return;
             yield* assertTrusted(name);
@@ -447,6 +456,7 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
         }),
         prepareUpdate: Effect.fn("LocalProjects.prepareUpdate")(function* (previous, candidate, placement) {
             if (managedIntegration(previous)) {
+                if (!candidate.recipe) return yield* Effect.fail(new ZelavisProjectRuntimeError("Managed recipe update requires a recipe lock."));
                 yield* assertTrusted(candidate.recipe.name);
                 const source = (yield* integration(() => options.recipeRuntimes?.packageDirectory?.(candidate.recipe.name, candidate.recipe.version))) ??
                     (yield* integration(() => options.recipePackageDirectory?.(candidate.recipe.name, candidate.recipe.version))) ??
@@ -459,11 +469,11 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
                     const workload = workloadOf(previous);
                     if (!workload) return refreshed;
                     const staged = yield* workload.prepareUpdate!(previous, candidate, placement);
-                    if (staged.target.digest !== refreshed.recipe.artifact?.digest) {
+                    if (!staged.recipe || !refreshed.recipe || staged.target.digest !== refreshed.recipe.artifact?.digest) {
                         yield* workload.settleUpdate!(previous.id, staged, "previous", placement);
                         return yield* Effect.fail(new ZelavisProjectRuntimeError("The workload and integration updates froze different recipes."));
                     }
-                    return { ...refreshed, workload: { ...staged, host: true as const } };
+                    return { ...refreshed, workload: { ...staged, host: true as const } } as ZelavisProjectRuntimeUpdate;
                 }
                 return yield* prepareManagedRecipeUpdate(join(directory, previous.id), previous, candidate, source);
             }
@@ -527,6 +537,13 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
         }),
         prepare: Effect.fn("LocalProjects.prepare")(function* (project: Parameters<NonNullable<ZelavisProjectRuntimeDriver["prepare"]>>[0], recipe: Parameters<NonNullable<ZelavisProjectRuntimeDriver["prepare"]>>[1]) {
             yield* evaluate(() => assertNative(project.runtimeKind));
+            if (project.kind === "zelavis") {
+                if (recipe !== undefined) return yield* Effect.fail(new ZelavisProjectRuntimeError("Native Zelavis Projects must not be prepared with a recipe."));
+                driverOfProject.delete(project.id);
+                recipeDefinitions.delete(project.id);
+                return yield* effectOperations(node).prepare(project, undefined);
+            }
+            if (!recipe) return yield* Effect.fail(new ZelavisProjectRuntimeError("Recipe-backed Projects require a recipe lock."));
             if (project.kind === SERVER_FRONTEND_KIND)
                 return yield* effectOperations(selectFrontend()).prepare(project, recipe);
             const data = join(directory, project.id, ".zelavis");
@@ -644,7 +661,7 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
             if (owner.removeRetainedData) yield* owner.removeRetainedData(id, name);
         }),
         cloneData: Effect.fn("LocalProjects.cloneData")(function* (input) {
-            const owner = effectOperations(input.source.recipe.managed ? integrationNode : node);
+            const owner = effectOperations(input.source.recipe?.managed ? integrationNode : node);
             if (!owner.cloneData) {
                 return {
                     verifiedBackup: true,

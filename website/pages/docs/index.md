@@ -23,6 +23,7 @@ Public documentation for Zelavis, the App Platform: backend primitives, native w
 - [Packages](/packages/)
 - [Adapters](/adapters/)
 - [Architecture](/architecture/)
+- [Advanced Architecture](/advanced-architecture/)
 - [Reference](/reference/)
 - [Versioning Strategy](/reference/versioning/)
 

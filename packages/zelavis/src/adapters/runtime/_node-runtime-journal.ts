@@ -101,9 +101,12 @@ export const createNodeRuntimeJournal = Effect.fn("RuntimeJournal.open")(functio
     commit: (target: RuntimeRelease, generation: number) => mutex.withPermit(Effect.gen(function* () {
       const current = yield* evaluate(selected);
       const transition = current.transition;
-      const permitted = transition && (sameRelease(transition.target, target)
-        ? transition.phase === "committing" && generation === transition.generation && generation === current.generation
-        : sameRelease(transition.previous, target) && ["releasing", "activating", "committing", "ready"].includes(transition.phase) && generation === transition.generation + 1 && generation >= current.generation);
+      const forward = Boolean(transition) && sameRelease(transition!.target, target) &&
+        transition!.phase === "committing" && generation === transition!.generation && generation === current.generation;
+      const rollback = Boolean(transition) && sameRelease(transition!.previous, target) &&
+        ["releasing", "activating", "committing", "ready"].includes(transition!.phase) &&
+        generation === transition!.generation + 1 && generation >= current.generation;
+      const permitted = forward || rollback;
       if (!permitted) return yield* new IntegrationFailure(new Error("Release selection has no current handover authority."));
       yield* write({ ...current, generation, selected: target });
     })),

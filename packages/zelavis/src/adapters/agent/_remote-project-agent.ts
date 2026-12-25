@@ -87,6 +87,7 @@ export function createRemoteProjectAgent(options: {
   let ready = false;
   // Grants and KV wait for adoption like every other command, so a shard is never served half-started.
   const shards: typeof hosted = {
+    storageEngines: hosted.storageEngines,
     rocksdb: hosted.rocksdb,
     applyGrant: (token, cache) => present(Effect.gen(function* () {
       if (!ready) throw new Error("Project Agent is still starting.");

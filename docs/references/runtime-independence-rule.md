@@ -56,8 +56,8 @@ version** / **Manage version**, `client.projects.versions(id?)` /
 `switchVersion(id, version)`, `/runtime/project-versions` /
 `/runtime/projects/:id/versions` / POST `/runtime/projects/:id/version`, and
 `zelavis projects versions` / `switch-version --engine-version`. Select only
-qualified installed exact versions and freeze that engine's matching bundled
-App recipe. Parent updates preserve App selections. Source copies and drivers
-without independent engines report why selection is unavailable. Preserve
-Project grants, durable update recovery, deletion precedence and data-format
-checks before writable ownership.
+qualified installed exact versions carrying the Project-role capability; native
+Projects pin one `engineVersion` and carry no recipe lock. Parent updates
+preserve App selections. Source copies and drivers without independent engines
+report why selection is unavailable. Preserve Project grants, durable update
+recovery, deletion precedence and data-format checks before writable ownership.

@@ -98,15 +98,26 @@ export const projectsOverviewScreen = Effect.fn("ui.projectsOverview")(function*
   const sections: (Node | undefined)[] = [flash];
 
   if (showCreate && canCreate) {
-    const selected = recipes.find(recipe => recipe.name === params.get("recipe")) ?? recipes.find(recipe => recipe.name === "@zelavis/app") ?? recipes[0];
-    const versions = selected?.name === "@zelavis/app"
+    const requestedRecipe = params.get("recipe");
+    const isUnknownRecipe = requestedRecipe !== null && requestedRecipe !== "" && !recipes.some(recipe => recipe.name === requestedRecipe);
+    const selected = requestedRecipe ? recipes.find(recipe => recipe.name === requestedRecipe) : undefined;
+    const isNativeChoice = !requestedRecipe;
+    const versions = isNativeChoice
       ? object(yield* request(`${api}/runtime/project-versions`).pipe(Effect.catch(error => Effect.succeed({ selectable: false, reason: error.message, versions: [] }))))
       : undefined;
     const name = node("input", { name: "name", placeholder: "My application", required: "", value: params.get("name") ?? "", "aria-label": "Name", autocomplete: "off" });
     const keep = (values: Record<string, string | undefined>) => context.setSearch({ name: name.value || undefined, ...values });
-    const recipeSelect = select("recipeName", "Project recipe", recipes.map(recipe => [recipe.name, recipe.title] as const), selected?.name ?? "");
+    const recipeOptions: (readonly [string, string, boolean?])[] = [
+      ["", "Zelavis"],
+      ...recipes.map(recipe => [recipe.name, recipe.title] as const),
+      ...(isUnknownRecipe ? [[requestedRecipe!, `${requestedRecipe} (unavailable)`, true] as const] : []),
+    ];
+    const recipeSelect = select("recipeName", "Project type", recipeOptions, requestedRecipe ?? "");
     recipeSelect.addEventListener("change", () => keep({ recipe: recipeSelect.value || undefined, engineVersion: undefined, method: undefined, software: undefined }));
-    const fields: HTMLElement[] = [node("label", {}, node("span", {}, "Name"), name), node("label", {}, node("span", {}, "Project recipe"), recipeSelect)];
+    const fields: HTMLElement[] = [node("label", {}, node("span", {}, "Name"), name), node("label", {}, node("span", {}, "Project type"), recipeSelect)];
+    if (isUnknownRecipe) {
+      fields.push(node("p", { class: "danger" }, `Recipe "${requestedRecipe}" is unavailable. Choose Zelavis or an installed recipe.`));
+    }
     if (versions) {
       const engine = select("engineVersion", "Zelavis version", [["", `Latest available${typeof versions.latest === "string" ? ` (${versions.latest})` : ""}`], ...array(versions.versions).map(object).map(entry => [label(entry.version, ""), `${label(entry.version)}${entry.status !== "available" ? " (unavailable)" : ""}`, entry.status !== "available"] as const)], params.get("engineVersion") ?? "");
       if (versions.selectable !== true) engine.setAttribute("disabled", "");
@@ -123,19 +134,26 @@ export const projectsOverviewScreen = Effect.fn("ui.projectsOverview")(function*
     const packages = node("input", { type: "checkbox", name: "installHostPackages" });
     if (selected?.hostPackages.length) fields.push(node("label", {}, node("span", {}, `Install required host packages (${selected.hostPackages.join(", ")}) if missing. This changes the server and requires host package installation permission. Existing host services keep their configuration.`), packages));
     const submit = node("button", { type: "submit", class: "primary" }, "Create");
-    if (recipes.length === 0) submit.setAttribute("disabled", "");
+    if (isUnknownRecipe) submit.setAttribute("disabled", "");
     const form = node("form", { class: "form" }, ...fields, node("div", { class: "actions" }, submit, button("Cancel", () => context.setSearch({ new: undefined, name: undefined, recipe: undefined, engineVersion: undefined, method: undefined, software: undefined }))));
     form.addEventListener("submit", event => {
       event.preventDefault();
-      if (submit.hasAttribute("disabled")) return;
+      if (submit.hasAttribute("disabled") || isUnknownRecipe) return;
       submit.setAttribute("disabled", "");
-      const body = {
-        name: name.value.trim(), recipeName: selected?.name ?? "", start: true,
-        ...(selected?.name === "@zelavis/app" && params.get("engineVersion") ? { engineVersion: params.get("engineVersion") } : {}),
-        ...(selected?.hasInstall && params.get("method") ? { method: params.get("method") } : {}),
-        ...(selected?.hasInstall && params.get("software") ? { softwareVersion: params.get("software") } : {}),
-        ...(packages.checked ? { installHostPackages: true } : {})
-      };
+      const body = isNativeChoice
+        ? {
+            name: name.value.trim(),
+            start: true,
+            ...(params.get("engineVersion") ? { engineVersion: params.get("engineVersion") } : {}),
+          }
+        : {
+            name: name.value.trim(),
+            recipeName: selected!.name,
+            start: true,
+            ...(selected!.hasInstall && params.get("method") ? { method: params.get("method") } : {}),
+            ...(selected!.hasInstall && params.get("software") ? { softwareVersion: params.get("software") } : {}),
+            ...(packages.checked ? { installHostPackages: true } : {}),
+          };
       context.run(request(`${api}/runtime/projects`, "POST", body, undefined, 120).pipe(Effect.ensuring(Effect.sync(() => submit.removeAttribute("disabled")))), result => {
         say(`${label(object(object(result).project).name)} is running in its own project runtime.`);
         context.setSearch({ new: undefined, name: undefined, recipe: undefined, engineVersion: undefined, method: undefined, software: undefined });
@@ -247,7 +265,9 @@ function projectCard(context: ScreenContext, project: Record<string, unknown>, r
   const body: Node[] = [
     header,
     facts([
-      ["Recipe", `${label(recipe.title, label(recipe.name))}${recipe.version ? ` ${label(recipe.version)}` : ""}`],
+      project.kind === "zelavis" && project.recipe === undefined
+        ? ["Zelavis", label(project.engineVersion, "Unavailable")]
+        : ["Recipe", `${label(recipe.title, label(recipe.name))}${recipe.version ? ` ${label(recipe.version)}` : ""}`],
       ["Runtime", `${label(project.runtimeKind, "native")} · ${label(runtime.driver)}`],
       ...(typeof project.isolationMode === "string" ? [["Isolation", project.isolationMode] as const] : []),
       ["Site", site ?? (preview.status === "unavailable" ? "Preview unavailable" : "Not published")],
@@ -270,7 +290,7 @@ function projectCard(context: ScreenContext, project: Record<string, unknown>, r
   if (versions) body.push(versionPanel(context, project, path, act, versions));
 
   const actions: HTMLElement[] = [];
-  if (managesRuntime && recipe.name === "@zelavis/app" && capabilities.independentRuntimeVersion) {
+  if (managesRuntime && project.kind === "zelavis" && project.recipe === undefined && capabilities.independentRuntimeVersion) {
     actions.push(button("Manage version", () => context.setSearch({ versionProject: id, engineVersion: undefined, new: undefined }), blocked ? { disabled: "" } : {}));
   }
   if (allowed("project.view")) actions.push(running ? link("Open", `/projects/${encodeURIComponent(id)}`, { class: "primary" }) : button("Open", () => {}, { disabled: "", title: "Start the Project to open it" }));
@@ -375,24 +395,29 @@ function upgradeNotice(project: Record<string, unknown>, recipes: readonly Recip
     }
     return node("div");
   }
-  const needsAction = layout.state === "upgradeRequired" || status.state === "upgradeAvailable" || status.state === "unavailable";
+  const nativeProject = project.kind === "zelavis" && project.recipe === undefined;
+  const needsAction = layout.state === "upgradeRequired" || (!nativeProject && (status.state === "upgradeAvailable" || status.state === "unavailable"));
   if (!needsAction && failedUpgrade) {
-    return node("div", { class: "notice error", "aria-label": "Recipe upgrade failed" },
+    return node("div", { class: "notice error", "aria-label": nativeProject ? "Upgrade failed" : "Recipe upgrade failed" },
       node("strong", {}, "Upgrade failed"),
       node("p", {}, failedUpgrade));
   }
-  const copy = layout.state === "upgradeRequired"
+  const copy = nativeProject
+    ? `This Project's data uses an older layout (format ${label(layout.from)}), so it stays on Zelavis ${label(project.engineVersion)}. Select a newer version to migrate it to format ${label(layout.to)}.`
+    : layout.state === "upgradeRequired"
     ? `This app's Zelavis data uses an older layout (format ${label(layout.from)}), so it stays on its current Zelavis version. Updating migrates it to format ${label(layout.to)}, preserving your data and keeping a pre-upgrade backup under Project Settings if any data was present.${status.state === "upgradeAvailable" ? ` A newer recipe (${label(status.version)}) is applied with it.` : ""}`
     : status.state === "upgradeAvailable"
     ? `A newer recipe is available: ${label(status.version)}. Upgrading keeps this Project's data${restarts ? " and restarts it, so it is unavailable for a short while" : ""}. The application's own software is not changed.`
     : `${label(status.reason, "")} Choose a recipe to move this Project to; its data is kept${restarts ? ", and it is restarted for the move" : ""}.`;
   const target = dropdown({ label: "Recipe to move to" }, recipes.map(recipe => ({ value: recipe.name, label: recipe.title })));
-  const go = button(failedUpgrade ? "Retry update" : "Upgrade recipe", () => upgrade(status.state === "unavailable" ? target.value : undefined));
-  if (!canUpgrade || status.state === "unavailable" && recipes.length === 0) go.setAttribute("disabled", "");
-  return node("div", { class: failedUpgrade ? "notice error" : "notice", "aria-label": "Recipe upgrade" },
+  const go = nativeProject
+    ? undefined
+    : button(failedUpgrade ? "Retry update" : "Upgrade recipe", () => upgrade(status.state === "unavailable" ? target.value : undefined));
+  if (go && (!canUpgrade || status.state === "unavailable" && recipes.length === 0)) go.setAttribute("disabled", "");
+  return node("div", { class: failedUpgrade ? "notice error" : "notice", "aria-label": nativeProject ? "Project upgrade" : "Recipe upgrade" },
     ...(failedUpgrade ? [node("strong", {}, "Last upgrade failed"), node("p", {}, failedUpgrade)] : []),
-    node("p", {}, copy), ...(status.state === "unavailable" ? [target] : []), go,
-    ...(canUpgrade ? [] : [node("span", { class: "muted" }, "Wait for the Project to finish starting or stopping.")]));
+    node("p", {}, copy), ...(!nativeProject && status.state === "unavailable" ? [target] : []), ...(go ? [go] : []),
+    ...(canUpgrade || !go ? [] : [node("span", { class: "muted" }, "Wait for the Project to finish starting or stopping.")]));
 }
 
 function versionPanel(context: ScreenContext, project: Record<string, unknown>, path: string, act: (effect: Effect.Effect<unknown, ApiError>, done: (result: Record<string, unknown>) => string | undefined) => void, versions: Record<string, unknown>) {
@@ -429,7 +454,7 @@ function versionPanel(context: ScreenContext, project: Record<string, unknown>, 
     node("p", {}, `Current Zelavis version: ${current || label(project.engineVersion, "Unavailable")}`),
     node("p", { class: "muted" }, crossesLayout
       ? `Zelavis ${choice} writes data layout ${label(chosen?.dataFormat)}, and this App's data is in layout ${label(versions.currentDataFormat)}. Switching stops the App, migrates its data (document versions and change history are kept) and starts it again.`
-      : "Select an installed version and its matching App recipe. Project data is preserved."),
+      : "Select an installed Zelavis version. Project data is preserved."),
     ...(typeof versions.reason === "string" ? [node("p", {}, versions.reason)] : []), pick,
     node("div", { class: "actions" }, apply, button("Cancel", () => context.setSearch({ versionProject: undefined, engineVersion: undefined }))));
 }

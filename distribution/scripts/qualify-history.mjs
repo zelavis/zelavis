@@ -6,9 +6,10 @@
  */
 import assert from 'node:assert/strict';
 import { readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { refreshQualificationOwner } from './lib/qualification-auth.mjs';
+import { releaseHasProjectRole } from './lib/native-release.mjs';
 import { installRecipeIfAvailable } from './lib/install-recipe.mjs';
 
 if (process.env.ZELAVIS_PROVISIONING_DISPOSABLE !== '1') throw Error('Disposable qualification only');
@@ -18,7 +19,7 @@ const baseUrl = 'http://127.0.0.1:3000';
 const stateFile = '/var/lib/zelavis/history-state.json';
 const projects = '/var/lib/zelavis/projects';
 const password = 'Disposable History Password 2026!';
-const readState = async () => JSON.parse(await readFile(stateFile, 'utf8').catch(() => '{}'));
+const readState = async () => JSON.parse(await readFile(stateFile, 'utf8'));
 const saveState = async (state) => writeFile(stateFile, JSON.stringify(state));
 
 async function sdk() {
@@ -92,8 +93,10 @@ async function bound(id) {
 }
 
 const releaseFormat = async (version) => JSON.parse(await readFile(`/opt/zelavis/releases/${version}/runtime-artifact.json`, 'utf8')).metadata?.dataFormat ?? 2;
-
-const sites = (state) => Object.values(state.sites ?? {});
+const sites = (state) => {
+  assert.deepEqual(Object.keys(state.sites).sort(), ['blogger', 'wiki']);
+  return Object.values(state.sites);
+};
 
 if (phase === 'create-wordpress') {
   const { cookie, client } = await sdk();
@@ -127,7 +130,9 @@ if (phase === 'create-wordpress') {
   for (const site of sites(await readState())) await open(cookie, site.id);
 } else if (phase === 'serving') {
   const { client } = await sdk();
-  for (const site of sites(await readState())) {
+  const state = await readState();
+  assert.ok(state.sites.blogger);
+  for (const site of Object.values(state.sites)) {
     const project = await running(client, site.id);
     assert.equal(project.runtimeUpdate, undefined, `${site.id} has no unfinished update`);
     // Right after a Platform start a preview may still be opening; within a minute every site answers.
@@ -140,8 +145,18 @@ if (phase === 'create-wordpress') {
     assert.ok([200, 302, 303].includes(status), `${site.id} serves: ${status}`);
   }
 } else if (phase === 'candidate') {
+  const state = await readState();
+  const receipt = JSON.parse(await readFile('/input/native-completed.json', 'utf8'));
+  assert.deepEqual(receipt, { nativeCompletedOnPredecessor: true, nativePredecessorVersion: '2.0.0-alpha.46' });
+  assert.deepEqual(sites(state).map(site => site.id).sort(), ['blogger', 'wiki']);
+  const before = await sdk();
+  assert.deepEqual((await before.client.projects.list()).projects.map(project => project.id).sort(), ['blogger', 'wiki']);
+  assert.equal(state.native, undefined, 'No historical native Project state may cross onto the candidate');
   const { updateToLocalCandidate } = await import('./lib/candidate-update.mjs');
   await updateToLocalCandidate({ previous: await realpath('/opt/zelavis/current'), to: process.env.ZELAVIS_HISTORY_TO, baseUrl });
+  const target = process.env.ZELAVIS_HISTORY_TO;
+  const artifact = JSON.parse(await readFile(`/opt/zelavis/releases/${target}/runtime-artifact.json`, 'utf8'));
+  assert.equal(releaseHasProjectRole(artifact, target), true, 'Candidate release must advertise the direct native Project-role module');
   const agent = JSON.parse(await readFile('/var/lib/zelavis/agent/agent.json', 'utf8'));
   assert.equal(agent.release, process.env.ZELAVIS_HISTORY_TO);
   assert.equal(agent.survivable, true);
@@ -197,9 +212,9 @@ if (phase === 'create-wordpress') {
   const notes = { n1: { text: 'written by the previous release', n: 1 }, n2: { text: 'second note', n: 2 }, n3: { text: 'third note', n: 3 } };
   for (const [id, body] of Object.entries(notes)) await data.documents.insert('notes', { id, data: body });
   const versions = await client.projects.versions('nexus');
-  const state = await readState();
-  state.native = { id: 'nexus', notes, engine: versions.current };
-  await saveState(state);
+  assert.equal(versions.current, '2.0.0-alpha.42');
+  assert.equal(await releaseFormat(versions.current), 2);
+  await saveState({ native: { id: 'nexus', notes, engine: versions.current } });
   console.log(`PASS: ${versions.current} made a native App with ${Object.keys(notes).length} documents.`);
 } else if (phase === 'native-held') {
   // The Platform moved on. The native App keeps the engine that wrote its data and every document, and says an upgrade is available.
@@ -214,41 +229,43 @@ if (phase === 'create-wordpress') {
 } else if (phase === 'native-upgrade') {
   const { client } = await sdk();
   const { native } = await readState();
-  const before = await client.projects.get(native.id);
   const upgraded = await client.projects.upgrade(native.id, { restart: true });
   assert.equal(upgraded.runtime.status, 'running');
-  assert.notEqual(upgraded.engineVersion, before.engineVersion, 'it moved to the newer engine');
+  const targetEngine = upgraded.engineVersion ?? (await client.projects.versions(native.id)).current;
+  assert.equal(targetEngine, '2.0.0-alpha.46');
   assert.ok(upgraded.dataMigration, `the response reports the migration: ${JSON.stringify(upgraded).slice(0, 400)}`);
   assert.equal(upgraded.dataMigration.from, 2);
-  assert.equal(upgraded.dataMigration.to, await releaseFormat(upgraded.engineVersion));
+  assert.equal(upgraded.dataMigration.to, await releaseFormat(targetEngine));
   assert.equal(upgraded.dataMigration.documents, Object.keys(native.notes).length);
   assert.ok(upgraded.dataMigration.eventsCarried >= Object.keys(native.notes).length, "every note's history is carried");
   assert.equal(upgraded.dataMigration.tenantsWithoutHistory, 0, "the App's log was whole");
-  console.log(`PASS: native App upgraded ${native.engine} -> ${upgraded.engineVersion}; migration ${JSON.stringify(upgraded.dataMigration)}.`);
+  console.log(`PASS: predecessor native App upgraded ${native.engine} -> ${targetEngine}; migration ${JSON.stringify(upgraded.dataMigration)}.`);
 } else if (phase === 'native-migrated') {
   const { client } = await sdk();
-  const { native } = await readState();
+  const state = await readState();
+  const { native } = state;
   const project = await running(client, native.id);
-  assert.notEqual(project.engineVersion, native.engine);
+  const currentEngine = project.engineVersion ?? (await client.projects.versions(native.id)).current;
+  assert.equal(currentEngine, '2.0.0-alpha.46');
   assert.equal(project.dataMigration, undefined, 'the report is not stored');
   for (const [id, body] of Object.entries(native.notes)) assert.deepEqual((await client.data(native.id).documents.get('notes', id)).data, body, `document ${id} survived the migration`);
   // Writes work on the migrated data.
-  await client.data(native.id).documents.insert('notes', { id: `after-${Date.now()}`, data: { text: 'written on the new engine' } });
+  const id = `after-${Date.now()}`;
+  native.notes[id] = { text: 'written on the new predecessor engine' };
+  await client.data(native.id).documents.insert('notes', { id, data: native.notes[id] });
+  await saveState(state);
   const root = join(projects, native.id, '.zelavis');
-  assert.deepEqual(JSON.parse(await readFile(join(root, 'data-layout.json'), 'utf8')), { format: await releaseFormat(project.engineVersion) });
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'data-layout.json'), 'utf8')), { format: await releaseFormat(currentEngine) });
   const kept = (await readdir(root)).filter((name) => name.startsWith('data.format-2-'));
   assert.equal(kept.length, 1, `the format-2 data is kept (${kept})`);
   const shards = await readdir(join(root, kept[0], 'primary', 'shards'));
   assert.ok(shards.some((name) => name.endsWith('.sqlite')), 'the kept data is the original shards');
   assert.ok((await readdir(root)).every((name) => name !== 'data-migration.json'), 'the swap is settled');
-  console.log(`PASS: the native App runs on ${project.engineVersion} with its documents; the format-2 data is kept in ${kept[0]}.`);
-} else if (phase === 'retained-cleanup') {
-  // Non-empty migrated data is listed with its size and removed by exact name; empty migrated integration stores already cleaned up.
-  const { cookie, client } = await sdk();
+  console.log(`PASS: the predecessor native App runs on ${currentEngine} with its documents; the format-2 data is kept in ${kept[0]}.`);
+} else if (phase === 'native-retained-cleanup') {
+  // Completed on the compatible predecessor before removing the historical native Project.
+  const { client } = await sdk();
   const state = await readState();
-  for (const site of sites(state)) {
-    assert.deepEqual(await client.projects.retainedData(site.id), [], `${site.id}: empty integration store has no leftover backup`);
-  }
   const id = state.native.id;
   const listed = await client.projects.retainedData(id);
   assert.equal(listed.length, 1, `${id}: one retained directory (${JSON.stringify(listed)})`);
@@ -260,10 +277,34 @@ if (phase === 'create-wordpress') {
   await client.projects.removeRetainedData(id, listed[0].name);
   assert.deepEqual(await client.projects.retainedData(id), [], `${id}: nothing retained any more`);
   assert.ok(!(await readdir(root)).includes(listed[0].name), `${id}: the directory is gone`);
-  console.log(`PASS: ${id}: ${listed[0].name} (${listed[0].bytes} bytes) listed and removed; wrong names refused.`);
-  for (const [docId, body] of Object.entries(state.native.notes)) assert.deepEqual((await client.data(state.native.id).documents.get('notes', docId)).data, body, `document ${docId} still reads`);
-  for (const site of sites(state)) await open(cookie, site.id);
-  console.log('PASS: removing the retained data left every live database and site working.');
+  for (const [docId, body] of Object.entries(state.native.notes)) assert.deepEqual((await client.data(id).documents.get('notes', docId)).data, body, `document ${docId} still reads`);
+  console.log(`PASS: predecessor ${id}: ${listed[0].name} (${listed[0].bytes} bytes) listed and removed; wrong names refused.`);
+} else if (phase === 'native-remove') {
+  const { client } = await sdk();
+  const state = await readState();
+  const id = state.native.id;
+  // installation.json is root-only; the active release link is what this unprivileged check may read.
+  const version = basename(await realpath('/opt/zelavis/current'));
+  assert.equal(version, '2.0.0-alpha.46');
+  await client.projects.remove(id);
+  const listed = await client.projects.list();
+  assert.equal(listed.projects.some((project) => project.id === id), false, `${id} must be removed before the incompatible hop`);
+  await assert.rejects(stat(join(projects, id)), (error) => error?.code === 'ENOENT', `${id} directory must be removed`);
+  delete state.native;
+  state.nativeCompletedOnPredecessor = true;
+  state.nativePredecessorVersion = version;
+  await saveState(state);
+  console.log(`PASS: removed historical native App ${id} via ${version} SDK before the incompatible hop.`);
+} else if (phase === 'retained-cleanup') {
+  // Empty migrated integration stores already cleaned up; historical native exercise completed on predecessor.
+  const { cookie, client } = await sdk();
+  const state = await readState();
+  assert.equal(state.native, undefined, 'No historical native Project exists on the candidate');
+  for (const site of sites(state)) {
+    assert.deepEqual(await client.projects.retainedData(site.id), [], `${site.id}: empty integration store has no leftover backup`);
+    await open(cookie, site.id);
+  }
+  console.log('PASS: managed integration stores have no leftover backups and every site still opens on the candidate.');
 } else if (phase === 'unlist') {
   // Run as root with the Platform stopped: the server forgets it installed WordPress, as one whose WordPress
   // came with an earlier Platform never had it installed.

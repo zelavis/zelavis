@@ -18,8 +18,7 @@
   and Git history.
 - `packages/zelavis/src/app` owns the built-in App stack exported as `zelavis/app`
   (Project-scoped workloads and email; authentication is `zelavis/auth` in
-  `packages/zelavis/src/auth`, and the document-first database is `zelavis/db`). The official Project recipe itself is the `@zelavis/app`
-  package in `packages/zelavis/services/zelavis-app`. The stack consumes the same core implementation and must never grow private server
+  `packages/zelavis/src/auth`, and the document-first database is `zelavis/db`). Native Zelavis Projects run the same `zelavis` engine directly in the Project role (`kind: "zelavis"`, exact `engineVersion`, no bundled recipe package). The stack consumes the same core implementation and must never grow private server
   contracts or a private dispatcher.
 - `packages/zelavis/src/platform` owns trusted product-specific control-plane
   and Marketplace services.
@@ -39,6 +38,10 @@
   `pnpm dev` offers them from this folder instead of npm. Do not place installable service packages inside
   `packages/zelavis`; the unified package exports contracts and the built-in App
   services, not installable package source.
+- `apps/*` contains official Zelavis client apps built with Fuzor for web,
+  desktop, iOS, and Android (`apps/zelavis` is `@zelavis/client`). This
+  repository folder is distinct from the Platform's `/apps/<name>` URL prefix
+  for extension and folder frontends.
 - `examples/*` contains runnable example workspace packages.
 - `website/` contains the public documentation site (`website/pages/`).
 - `distribution/` owns the bootstrap installer, release staging for the deferred

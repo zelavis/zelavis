@@ -503,7 +503,7 @@ test("authority, security hardening, raw file upload, and MCP resources over Str
       method: "tools/call",
       params: {
         name: "createProject",
-        arguments: { id: "forged-app", name: "Forged", recipeName: "@zelavis/app" },
+        arguments: { id: "forged-app", name: "Forged" },
         _meta: {
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
           "io.modelcontextprotocol/clientCapabilities": {},
@@ -519,7 +519,6 @@ test("authority, security hardening, raw file upload, and MCP resources over Str
   const forbiddenToolRes = await p.client.mcp.callTool("createProject", {
     id: "forged-app",
     name: "Forged",
-    recipeName: "@zelavis/app",
   });
   assert.equal(forbiddenToolRes.isError, true);
   assert.equal(JSON.parse(forbiddenToolRes.content[0].text).status, 403);

@@ -14,6 +14,7 @@ import { isExactVersion } from "../../updates.js";
 import { prepareInstalledProjectAgentUpdate } from "../agent/_agent-update.js";
 import { requestNodeRuntimeControl } from "./_node-runtime-control.js";
 import { applyUnitOomScores, unitsWithOomScores } from "../installation/_systemd-oom-score.js";
+import { upgradeLegacyIsolationStateIfCrossing } from "./_isolation-state-upgrade.js";
 
 const flushDirectory = (path: string) => process.platform === "win32" ? Effect.void : Effect.acquireUseRelease(
   integration(() => open(path, "r")), handle => integration(() => handle.sync()), handle => integration(() => handle.close()).pipe(Effect.orDie));
@@ -72,6 +73,11 @@ export const selectNodeInstallationRuntime = Effect.fn("RuntimeSelection.select"
     yield* assertProductionEdgePortsProgram({ host, paths, port: Number(receipt.port), edge: true });
     for (const step of planZelavisProductionEdgeDirectories(paths)) yield* integration(() => host.execute(step.action));
   }
+  const targetRelease = yield* integration(() => realpath(join(options.prefix, "releases", options.version)));
+  yield* evaluate(() => {
+    if (targetRelease !== join(releases, options.version)) throw new Error("Runtime inventory cannot select a linked or external release.");
+  });
+  yield* upgradeLegacyIsolationStateIfCrossing({ previousRelease: previous, targetRelease, dataDirectory: options.dataDirectory });
   const completed = Deferred.makeUnsafe<Readonly<Record<string, unknown>>, TaggedFailure>();
   let agentUpdate: Effect.Effect<void, TaggedFailure> | undefined;
   const result = yield* Effect.scoped(Effect.gen(function* () {

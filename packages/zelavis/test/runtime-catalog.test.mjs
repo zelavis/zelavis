@@ -12,13 +12,13 @@ import { sealNodeRuntimeArtifact, verifyNodeRuntimeArtifact } from "../dist/adap
 
 // Integrity/selection fixture, not a executable release qualification. Real
 // process handovers and staged installed distributions have separate tests.
-async function release(directory, version) {
+async function release(directory, version, { includeRoleValidator = true } = {}) {
   const root = join(directory, version);
   const files = { "manifest.json": JSON.stringify({ name: "zelavis", version, platform: process.platform, architecture: process.arch, nodeVersion: process.versions.node }),
     "platform/package.json": JSON.stringify({ name: "zelavis", version }),
-    "platform/services/zelavis-app/package.json": JSON.stringify({ name: "@zelavis/app", version, type: "module", exports: "./dist/index.js", zelavis: { kind: "app", namespace: "app", project: { runtimeKinds: ["native"] } } }), "bin/zelavis": "launcher", "runtime/node/bin/node": "private Node fixture",
+    "bin/zelavis": "launcher", "runtime/node/bin/node": "private Node fixture",
     "platform/node_modules/v1/index.js": "dependency one", "platform/node_modules/v2/index.js": "dependency two" };
-  for (const name of ["_node-runtime-worker", "_node-runtime-protocol", "_node-platform-engine", "_node-project-engine"]) files[`platform/dist/adapters/${name}.js`] = `// ${version} ${name}`;
+  for (const name of ["_node-runtime-worker", "_node-runtime-protocol", "_node-platform-engine", "_node-project-engine", ...(includeRoleValidator ? ["_node-project-role"] : [])]) files[`platform/dist/adapters/${name}.js`] = `// ${version} ${name}`;
   for (const [path, bytes] of Object.entries(files)) {
     await mkdir(join(root, path, ".."), { recursive: true });
     await writeFile(join(root, path), bytes);
@@ -75,11 +75,16 @@ test("the Project verifier exits with only execution paths and checks the next s
     const expected = { executable: join(root, "runtime/node/bin/node"),
       worker: join(root, "platform/dist/adapters/_node-runtime-worker.js"),
       module: join(root, "platform/dist/adapters/_node-project-engine.js"), cwd: root };
-    assert.deepEqual(JSON.parse((await verify(selected.version)).stdout), expected);
-    assert.deepEqual(JSON.parse((await verify(selected.version, selected.digest)).stdout), expected);
-    await assert.rejects(verify(selected.version, `sha256:${"0".repeat(64)}`), /differs from its exact engine lock/);
+    assert.deepEqual(JSON.parse((await verify("integration", selected.version)).stdout), expected);
+    assert.deepEqual(JSON.parse((await verify("native", selected.version, selected.digest)).stdout), expected);
+    assert.deepEqual(JSON.parse((await verify("recipe", selected.version, selected.digest)).stdout), expected);
+    await assert.rejects(verify("native", selected.version), /Project engine verification requires/);
+    await assert.rejects(verify("recipe", selected.version), /Project engine verification requires/);
+    await assert.rejects(verify("integration", selected.version, selected.digest), /Project engine verification requires/);
+    await assert.rejects(verify("unknown", selected.version, selected.digest), /Project engine verification requires/);
+    await assert.rejects(verify("native", selected.version, `sha256:${"0".repeat(64)}`), /differs from its exact engine lock/);
     await writeFile(expected.module, "modified engine");
-    await assert.rejects(verify(selected.version, selected.digest), /file digest mismatch/);
+    await assert.rejects(verify("native", selected.version, selected.digest), /file digest mismatch/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -103,16 +108,28 @@ test("unqualified protocols, redirected release directories and escaping depende
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("an exact engine selects its own verified App recipe and refuses altered recipe bytes", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "zelavis-engine-recipe-"));
+test("native Project catalog filters out releases lacking the Project role validator even with a shared advertisement cache", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "zelavis-engine-role-"));
   try {
-    const old = await release(directory, "1.0.0"); await release(directory, "2.0.0");
-    const catalog = createNodeRuntimeCatalog({ directory, rootOwned: false });
-    const app = await Effect.runPromise(catalog.app("1.0.0"));
-    assert.equal(app.engine.version, "1.0.0"); assert.equal(app.recipe.version, "1.0.0");
-    assert.equal(app.packageDirectory, join(old.root, "platform/services/zelavis-app"));
-    await writeFile(join(app.packageDirectory, "package.json"), "{}");
-    await assert.rejects(Effect.runPromise(catalog.app("1.0.0")), /file digest mismatch/);
+    const qualified = await release(directory, "1.0.0", { includeRoleValidator: true });
+    const unqualified = await release(directory, "2.0.0", { includeRoleValidator: false });
+    const general = createNodeRuntimeCatalog({ directory, rootOwned: false });
+    const native = createNodeRuntimeCatalog({ directory, rootOwned: false, requireProjectRole: true });
+    assert.deepEqual(await Effect.runPromise(general.latest()), unqualified.selected);
+    const listed = await Effect.runPromise(native.list());
+    assert.deepEqual(listed.map(value => [value.version, value.status]), [["2.0.0", "unavailable"], ["1.0.0", "available"]]);
+    assert.deepEqual(await Effect.runPromise(native.latest()), qualified.selected);
+    await assert.rejects(Effect.runPromise(native.select("2.0.0")), /direct native Project role/);
+    await assert.rejects(Effect.runPromise(native.resolve(unqualified.selected, "project", {}, {})), /direct native Project role/);
+    // A recipe workload can still execute the unqualified release through the shared Node runner.
+    const exec = await Effect.runPromise(general.resolve(unqualified.selected, "project", {}, {}));
+    assert.equal(exec.cwd, unqualified.root);
+    // Forging projectRole in the manifest without the validator file must never grant the capability.
+    const manifestPath = join(unqualified.root, "runtime-artifact.json");
+    const forged = JSON.parse(await readFile(manifestPath, "utf8"));
+    forged.metadata.projectRole = true;
+    await writeFile(manifestPath, JSON.stringify(forged));
+    await assert.rejects(Effect.runPromise(native.select("2.0.0")), /manifest digest mismatch/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

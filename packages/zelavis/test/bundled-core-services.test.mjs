@@ -18,7 +18,6 @@ function bundledNames() {
 
 test("a bundled package is found in the distribution's own services folder", () => {
   for (const name of [
-    "@zelavis/app",
     "@zelavis/auth",
     "@zelavis/marketplace",
     "@zelavis/ui",
@@ -37,16 +36,16 @@ test("a bundled package is found in the distribution's own services folder", () 
   }
 });
 
-test("a name that does not ship here resolves to nothing", () => {
-  assert.equal(resolveBundledServiceDirectory("@acme/not-bundled"), undefined);
-  assert.equal(resolveBundledServiceDirectory(""), undefined);
+test("the removed native recipe package does not exist in services/", () => {
+  assert.equal(resolveBundledServiceDirectory("@zelavis/app"), undefined);
+  assert.equal(resolveLocalPackageManifest("@zelavis/app"), undefined);
 });
 
 test("a bundled package's manifest resolves without being installed", () => {
   // The point of the bundled lookup: these names are no longer declared as
   // dependencies, so import.meta.resolve cannot find them in node_modules.
   // Resolution has to come from the folder that ships beside the code.
-  for (const name of ["@zelavis/app", "@zelavis/marketplace"]) {
+  for (const name of ["@zelavis/auth", "@zelavis/marketplace"]) {
     const manifest = resolveLocalPackageManifest(name);
 
     assert.ok(manifest, `${name} did not resolve from the distribution`);
@@ -65,7 +64,6 @@ test("the distribution does not depend on its own bundled services", () => {
   };
 
   for (const name of [
-    "@zelavis/app",
     "@zelavis/auth",
     "@zelavis/marketplace",
     "@zelavis/ui",

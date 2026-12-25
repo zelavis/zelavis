@@ -48,12 +48,20 @@ long steps in the background, and keep the machine awake (lid open) while they r
 5. **Qualify:** `ZELAVIS_FUZOR=npm pnpm release:check` in the worktree, from its root, with no
    other build running in that checkout (`ZELAVIS_FUZOR=npm` builds against the pinned npm Fuzor
    the release ships, never a local checkout). It takes about 40 minutes: workspace checks,
-   then Docker qualification: the update gate from the actual previous npm release,
+   then Docker qualification: the fresh native Project engine handover gate
+   (`release:qualify:native`: two pinned native Projects, a verified sibling release,
+   dual worker proofs, isolation, tamper/missing refusal, parent rollback, child rollback,
+   and third-party recipe provisioning with no override flags), the update gate from the
+   actual previous npm release (classifying the source by immutable `runtime-artifact.json`
+   inventory and reporting `nativeEvidence: "current-pair"` or `"separate-current-install"`),
    the direct alpha.39 Agent conversion gate (`release:qualify:conversion`, retained
    until that conversion is retired), both on 2 CPUs / 4 GiB, the
    Agent survival gate (`release:qualify:agent`: Linux recovery and systemd restart/cgroup proofs), the
    long-history gate (`release:qualify:history`: apps made by old releases, carried by live
-   updates onto the candidate, every recipe upgrade with zero failed requests), the backup
+   updates onto the candidate, every recipe upgrade with zero failed requests). The history
+   gate first runs the layout-2 native migration from `2.0.0-alpha.42` to `2.0.0-alpha.46`
+   in a separate container. Only the removal receipt passes to the managed history.
+   Next run the backup
    gate (`release:qualify:backups`: a serving WordPress Project backed up, drilled and restored,
    then the same run drilled on a second fresh machine from the target and recovery key), the
    failover gate (`release:qualify:failover`: a writer and a follower in separate containers with a
@@ -144,6 +152,10 @@ Follow the [upgrade policy](../../../AGENTS.md#upgrade-policy). Inventory publis
 and formats affected by the candidate, including prereleases. Cover earlier releases of the
 target major plus the last ten preceding published Zelavis majors (all if fewer). Retain
 converters while their sources remain covered. Never carry old shapes into normal runtime paths.
+(One-time owner exception, 2026-12-23: removing `@zelavis/app` and switching native Projects to a
+direct `engineVersion` pin is a deliberate clean break; automatic upgraders are waived only for
+that removal and its directly affected contracts. Existing database layout checks and rollback
+between current-format releases remain required.)
 
 For each distinct affected source shape, record its published versions and a representative
 fixture from a published package. Check that the packed candidate contains the executable
@@ -205,8 +217,10 @@ are in `distribution/README.md` ("Release gates in disposable guests"): the upda
 on the Traefik or Caddy download fails the gate with no retry. Read the log: such a failure is a
 network failure to rerun, and only a complete pass counts.
 
-`pnpm release:check` includes `release:qualify:update` against the actual previous
-npm release in disposable Linux/systemd. Docker is required for this release gate,
+`pnpm release:check` includes `release:qualify:native` (clean candidate, no source
+package or overrides, two pinned native Projects across a disposable sibling release)
+and `release:qualify:update` against the actual previous npm release in disposable
+Linux/systemd. Docker is required for these release gates,
 not for ordinary workspace verification. Before publication, the disposable
 update and history guests use the packed Platform candidate. They serve each
 unpublished service from its exact local pack after checking its digest against
@@ -214,9 +228,14 @@ the shipped allow-list. Published versions still come from npm, and the normal
 package acquisition and allow-list checks run for both. After publication qualify
 the ordinary authenticated API/systemd action with real npm acquisition using
 `ZELAVIS_QUALIFY_UPDATE=npm`
-and `ZELAVIS_PROVISIONING_FROM_NPM=<previous exact version>`. Preserve continuous
-HTTP traffic, Project process custody, preview URLs, locks and data; prove App
-selection in both directions across real distinct published engine versions.
+and `ZELAVIS_PROVISIONING_FROM_NPM=<previous exact version>`. The update harness
+classifies the installed source from its immutable `runtime-artifact.json` inventory
+(`metadata.projectRole` and `platform/dist/adapters/_node-project-role.js`) and emits
+`nativeEvidence: "current-pair"` for two current-format releases or
+`"separate-current-install"` when the source is a known pre-cut historical release.
+Preserve continuous HTTP traffic, Project process custody, preview URLs, locks and data;
+when both releases support the direct native Project role, prove native engine selection
+in both directions across real distinct published engine versions.
 A plugin inside each running engine must report its executing Zelavis version;
 descriptor fields alone do not qualify a version switch.
 
@@ -224,8 +243,9 @@ Qualify managed app integration recipe updates under continuous traffic. Preserv
 process identities, preview ports, app files, database and runtime configuration;
 prove actual SDK menu, REST/setup endpoint, discovery and disk-page activation,
 removal, permissions, commit rollback/recovery and Agent adoption without app
-provisioning or lifecycle commands. A menu metadata change alone is insufficient. Native
-App upgrades/version switches must retain the full Platform/App engine handover.
+provisioning or lifecycle commands. A menu metadata change alone is insufficient.
+Compatible native Project upgrades/version switches must retain the full
+Platform/Project engine handover.
 
 For bound managed Apps, open the previous release's private runtime before the
 parent update. Prove adoption and engine convergence under traffic with unchanged

@@ -152,7 +152,7 @@ test("POST acquisition and listed updates gate the actual fetched manifest; disa
   });
 });
 
-const projectDriver = () => ({ name: "fixture", runtimeKinds: ["app"], capabilities: () => ({}),
+const projectDriver = () => ({ name: "fixture", runtimeKinds: ["native"], capabilities: () => ({}),
   async prepare() {}, async start() { return { status: "running" }; }, async stop() { return { status: "stopped" }; },
   async status() { return { status: "stopped" }; }, async destroy() {}, async close() {}, async logs() { return []; } });
 
@@ -172,7 +172,6 @@ test("core.fetch uses only the service account, strips cookies and bearer creden
     // Even a host resolver that supplies an owner must not elevate core.fetch.
     resolvePrincipal: () => OWNER_CONTEXT.principal,
     serviceRegistry: { store: registryStore, catalog: [{ service: serviceWithSetup, status: "available" },
-      { service: { name: "@zelavis/app", kind: "app", version: "1.0.0", project: { runtimeKinds: ["app"] }, service: {} }, status: "installed" },
       { service: { name: "@acme/echo", kind: "plugin", basePath: "/plugins/echo", service: {}, api: { v1: [
         { id: "echo", method: "GET", path: "/headers", handler: ({ request, principal }) => ({ body: {
           authorization: request.headers.get("authorization"), cookie: request.headers.get("cookie"), principalId: principal?.id,

@@ -110,6 +110,7 @@ function operatorPlans() {
     field(form, "currency").value = plan?.price.currency ?? "usd";
     field(form, "interval").value = plan?.price.interval ?? "month";
     maximum.value = String(plan?.limits.projects ?? 1);
+    field<HTMLInputElement>(form, "zelavis").checked = plan?.limits.zelavis ?? true;
     field(form, "recipes").value = plan?.limits.recipes?.join(", ") ?? "";
     field<HTMLInputElement>(form, "active").checked = plan?.active ?? true;
     element("permissions").replaceChildren(...permissions.map(permission => {
@@ -151,7 +152,7 @@ function operatorPlans() {
       const { plan } = yield* api<{ plan: HostingPlan }>(`plans/${encodeURIComponent(id.value)}`, { method: "PUT", body: {
         title: data.get("title"), ...(description ? { description } : {}),
         price: { amount: Number(data.get("amount")), currency: String(data.get("currency")).toLowerCase(), interval: data.get("interval") },
-        limits: { projects: Number(data.get("projects")), ...(recipes.length ? { recipes } : {}) },
+        limits: { projects: Number(data.get("projects")), zelavis: data.has("zelavis"), ...(recipes.length ? { recipes } : {}) },
         projectPermissions: data.getAll("permission"), active: data.has("active"),
         ...(current ? { updatedAt: current.updatedAt } : {}),
       } });
@@ -249,8 +250,11 @@ function customerPage() {
     element("projects").replaceChildren(...projects.map(project => text("li", `${project.name} · ${project.status}`)));
     form.hidden = subscription.state !== "active" || projects.length + reserved >= limit;
     const recipe = field<HTMLSelectElement>(form, "recipeName");
-    const recipes = plan.limits.recipes ?? ["@zelavis/app"];
-    recipe.replaceChildren(...recipes.map(value => option(value, value === "@zelavis/app" ? "Zelavis App" : value)));
+    const choices: [string, string][] = [
+      ...(plan.limits.zelavis ? [["", "Zelavis"] as [string, string]] : []),
+      ...(plan.limits.recipes ?? []).map(value => [value, value] as [string, string]),
+    ];
+    recipe.replaceChildren(...choices.map(([value, title]) => option(value, title)));
   });
 
   element<HTMLButtonElement>("refresh").addEventListener("click", event =>
@@ -258,9 +262,10 @@ function customerPage() {
   form.addEventListener("submit", event => {
     event.preventDefault();
     const data = new FormData(form);
+    const chosenRecipe = String(data.get("recipeName") ?? "").trim();
     action("customer-status", event.submitter as HTMLButtonElement, Effect.gen(function* () {
       const { projectId } = yield* api<{ projectId: string }>("projects", {
-        method: "POST", body: { name: data.get("name"), recipeName: data.get("recipeName") },
+        method: "POST", body: { name: data.get("name"), ...(chosenRecipe ? { recipeName: chosenRecipe } : {}) },
       });
       form.hidden = true;
       show("customer-status", `Project ${projectId} created. Sign in again to use your new access.`);

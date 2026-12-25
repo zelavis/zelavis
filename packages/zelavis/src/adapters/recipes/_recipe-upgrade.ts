@@ -127,14 +127,16 @@ const exists = present;
 export const prepareRecipeUpdate = Effect.fn("RecipeUpgrade.prepare")(function* (previous: ZelavisProjectRecord, candidate: ZelavisProjectRecord) {
   const kit = yield* UpgradeKit;
   const layout = kit.layout(previous.id);
-  const install = previous.recipe.install;
-  if (!install) return yield* Effect.fail(fail("Only a Project made from a recipe with install methods can be upgraded while it runs."));
+  const previousRecipe = previous.recipe;
+  const candidateRecipe = candidate.recipe;
+  const install = previousRecipe?.install;
+  if (!previousRecipe || !candidateRecipe || !install) return yield* Effect.fail(fail("Only a Project made from a recipe with install methods can be upgraded while it runs."));
   const before = yield* kit.frozenDigest(previous.id);
-  if (candidate.recipe.version === undefined) return yield* Effect.fail(fail("The new recipe has no exact version."));
+  if (candidateRecipe.version === undefined) return yield* Effect.fail(fail("The new recipe has no exact version."));
   if ((yield* readJournal(layout)) !== undefined) return yield* Effect.fail(fail("An earlier upgrade of this Project is unfinished; it must be recovered first."));
 
-  const source = yield* kit.recipeSource(candidate.recipe.name, candidate.recipe.version);
-  if (!source) return yield* Effect.fail(fail(`Recipe ${candidate.recipe.name}@${candidate.recipe.version} is not available on this host.`));
+  const source = yield* kit.recipeSource(candidateRecipe.name, candidateRecipe.version);
+  if (!source) return yield* Effect.fail(fail(`Recipe ${candidateRecipe.name}@${candidateRecipe.version} is not available on this host.`));
   const stage = join(upgradeDirectory(layout), "stage");
   yield* io("The upgrade area could not be cleared.", () => rm(upgradeDirectory(layout), { recursive: true, force: true }));
   yield* io("The upgrade area could not be created.", () => mkdir(stage, { recursive: true }));
@@ -148,11 +150,11 @@ export const prepareRecipeUpdate = Effect.fn("RecipeUpgrade.prepare")(function* 
   if (!method || method.driver !== "js" || !manifest.software.some((offered) => offered.version === install.software)) {
     return yield* Effect.fail(fail(`The new recipe no longer offers the "${install.method}" method with software ${install.software}.`));
   }
-  const lock: ZelavisProjectRecipeLock = { ...candidate.recipe, install, artifact: { digest } };
+  const lock: ZelavisProjectRecipeLock = { ...candidateRecipe, install, artifact: { digest } };
   const execution: ZelavisProjectRuntimeUpdate = {
     mode: "recipe",
-    previous: { version: previous.recipe.version, digest: before } satisfies RuntimeRelease,
-    target: { version: candidate.recipe.version, digest } satisfies RuntimeRelease,
+    previous: { version: previousRecipe.version, digest: before } satisfies RuntimeRelease,
+    target: { version: candidateRecipe.version, digest } satisfies RuntimeRelease,
     recipe: lock,
   };
   const previousCommands = yield* kit.currentCommands(previous.id);
@@ -280,6 +282,7 @@ export const applyRecipeUpdate = Effect.fn("RecipeUpgrade.apply")(function* (
       // With an integration host in the transaction, the host's handover swaps the recipe directory and
       // descriptor itself, as part of the one commit; this side only owns the processes and their plan.
       if (!external) {
+        if (!update.recipe) return yield* Effect.fail(fail("Recipe upgrade is missing its recipe lock."));
         yield* io("The previous descriptor could not be kept.", () => copyFile(layout.descriptor, join(upgradeDirectory(layout), "descriptor.previous.json")));
         yield* swapIn(layout);
         yield* kit.writeDescriptor(id, update.recipe);

@@ -5,16 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createLocalProjectRuntime } from "../dist/adapters/projects/_local-project-runtime.js";
+import { ZELAVIS_VERSION } from "../dist/version.js";
 
 test("local Project router forwards committed placement to its Agent", async () => {
   const root = await mkdtemp(join(tmpdir(), "zelavis-placement-router-"));
   const projects = join(root, "projects");
   const project = {
     id: "shop", name: "Shop", kind: "zelavis", runtimeKind: "native",
-    recipe: { name: "@zelavis/app", version: "1.0.0", specifier: "@zelavis/app" },
+    engineVersion: ZELAVIS_VERSION,
   };
-  project.recipe.version = JSON.parse(await readFile(new URL("../services/zelavis-app/package.json", import.meta.url), "utf8")).version;
-  project.recipe.runtimeKinds = ["native"];
   const placement = {
     projectId: "shop", nodeId: "node-a", ownerSession: "session-a", epoch: 2,
   };
@@ -38,7 +37,7 @@ test("local Project router forwards committed placement to its Agent", async () 
   try {
     const runtime = createLocalProjectRuntime({ directory: projects, agent });
     try {
-      await runtime.prepare(project, project.recipe);
+      await runtime.prepare(project, undefined);
       assert.equal((await runtime.start(project, placement)).status, "running");
       assert.deepEqual(commands[0].placement, placement);
     } finally {

@@ -46,6 +46,8 @@ export interface RuntimeHandoverHost<Candidate, Owner> {
   /** Recheck live workload continuity after admission has drained. */
   qualify?(owner: Owner): Effect.Effect<void, TaggedFailure>;
   deactivate(owner: Owner): Effect.Effect<void, TaggedFailure>;
+  /** Optional host-side state transfer executed only after deactivate has released all stores and before activate. */
+  beforeActivate?(target: RuntimeRelease, generation: number): Effect.Effect<void, TaggedFailure>;
   activate(candidate: Candidate, generation: number): Effect.Effect<Owner, TaggedFailure>;
   restore(release: RuntimeRelease, generation: number): Effect.Effect<Owner, TaggedFailure>;
   probe(owner: Owner): Effect.Effect<void, TaggedFailure>;
@@ -104,6 +106,7 @@ export function createRuntimeHandover<Candidate, Owner>(options: {
               // A failed deactivation can have partially released stores. Always restore.
               released = true;
               yield* host.deactivate(previous.owner);
+              if (host.beforeActivate) yield* host.beforeActivate(target, generation);
               yield* record("activating");
               const owner = yield* host.activate(candidate, generation);
               yield* host.probe(owner);

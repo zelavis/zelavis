@@ -1181,7 +1181,7 @@ export function createProjectLifecycleTools(
     }),
     lifecycle({
       name: "upgrade_project",
-      description: "Ask to upgrade a Project to its current recipe and engine version. A person must approve it.",
+      description: "Ask to upgrade a Project to its latest eligible Zelavis engine version or recipe version. A person must approve it.",
       permission: "project.runtime.manage",
       verb: "Upgrade",
       run: (id) => manager().upgrade(id),

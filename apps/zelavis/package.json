@@ -1,0 +1,33 @@
+{
+  "name": "@zelavis/client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Official Zelavis client app built with Fuzor for web, desktop, iOS, and Android.",
+  "scripts": {
+    "dev": "node scripts/fuzor.mjs dev",
+    "dev:desktop": "node scripts/fuzor.mjs dev --target desktop",
+    "build": "node scripts/fuzor.mjs build",
+    "build:desktop": "node scripts/fuzor.mjs build --target desktop",
+    "build:mobile": "node scripts/fuzor.mjs build --target mobile",
+    "mobile:android": "node scripts/fuzor.mjs mobile sync --platform android",
+    "mobile:ios": "node scripts/fuzor.mjs mobile sync --platform ios",
+    "mobile:android:build": "node scripts/fuzor.mjs mobile build --platform android",
+    "mobile:ios:build": "node scripts/fuzor.mjs mobile build --platform ios",
+    "preview": "node scripts/fuzor.mjs preview",
+    "routes": "node scripts/fuzor.mjs routes",
+    "typecheck": "node scripts/typecheck.mjs"
+  },
+  "dependencies": {
+    "fuzor": "0.10.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "fuzor-language-tools": "0.10.0",
+    "typescript": "^6.0.3",
+    "vite": "^6.4.5"
+  },
+  "engines": {
+    "node": "^22.15.0 || >=24.0.0"
+  }
+}

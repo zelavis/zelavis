@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { Zelavis, createMemorySystemStore, zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { resolveBundledServiceDirectory } from "../dist/adapters/services/local-services.js";
+import { createLocalProjectRuntime } from "../dist/adapters/projects/_local-project-runtime.js";
 import { materializeRecipeArtifact, digestArtifactDirectory } from "../dist/adapters/recipes/_recipe-artifact.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { runCli } from "../dist/cli/commands.js";
@@ -212,11 +212,28 @@ test("the recipe artifact is replaced only when the new one is complete", async 
 
 test("a real Project created before recipes were frozen is upgraded, keeps its data, and starts", async (t) => {
   const data = await mkdtemp(join(tmpdir(), "zv-upg-"));
-  const zv = new Zelavis({ adapter: nodeAdapter({ dataDirectory: data }) });
+  const recipeDir = join(data, "recipes", "acme-legacy");
+  await mkdir(join(recipeDir, "dist"), { recursive: true });
+  await writeFile(join(recipeDir, "package.json"), JSON.stringify({
+    name: "@acme/legacy", version: "1.0.0", type: "module", exports: { ".": "./dist/index.js" },
+    zelavis: { kind: "app", namespace: "legacy", project: { runtimeKinds: ["native"] } },
+  }));
+  await writeFile(join(recipeDir, "dist", "index.js"), "export function register() {}\n");
+  const systemStore = createMemorySystemStore();
+  const driver = createLocalProjectRuntime({
+    directory: join(data, "projects"),
+    recipeRuntimes: { trusted: () => true },
+    recipePackageDirectory: (name, version) => name === "@acme/legacy" && (!version || version === "1.0.0") ? recipeDir : undefined,
+  });
+  const zv = await zelavis({
+    systemStore,
+    projectRuntime: driver,
+    serviceRegistry: { catalog: [{ service: { name: "@acme/legacy", version: "1.0.0", kind: "app", project: { runtimeKinds: ["native"] } }, specifier: "@acme/legacy", status: "available", source: "community" }] },
+  });
   t.after(async () => { await zv.close(); await rm(data, { recursive: true, force: true }); });
   const call = (path, init) => zv.fetch(new Request(`http://localhost/zelavis/api/v1/runtime/projects${path}`, init), OWNER);
   const json = { "content-type": "application/json" };
-  assert.equal((await call("", { method: "POST", headers: json, body: JSON.stringify({ id: "legacy", name: "Legacy", recipeName: "@zelavis/app", start: true }) })).status, 201);
+  assert.equal((await call("", { method: "POST", headers: json, body: JSON.stringify({ id: "legacy", name: "Legacy", recipeName: "@acme/legacy", start: true }) })).status, 201);
   await call("/legacy/stop", { method: "POST", headers: json, body: "{}" });
 
   // What the dashboard's fluxgent looked like: an old lock, no frozen copy, real data.
@@ -227,7 +244,6 @@ test("a real Project created before recipes were frozen is upgraded, keeps its d
   await writeFile(join(directory, "project.json"), JSON.stringify(descriptor, null, 2));
   await rm(join(directory, ".zelavis", "recipe"), { recursive: true, force: true });
   await writeFile(join(directory, ".zelavis", "data", "keepme.txt"), "user data");
-  const systemStore = zv.platform.resources.systemStore;
   const stored = await systemStore.get("projects", "legacy");
   const lock = { ...stored.value.recipe, version: "0.0.1-old" };
   delete lock.artifact;
@@ -249,7 +265,7 @@ test("a real Project created before recipes were frozen is upgraded, keeps its d
   assert.equal(await readFile(join(directory, ".zelavis", "data", "keepme.txt"), "utf8"), "user data");
   const frozen = JSON.parse(await readFile(join(directory, "project.json"), "utf8"));
   assert.match(frozen.recipe.artifact.digest, /^sha256:[0-9a-f]{64}$/);
-  assert.equal(frozen.recipe.version, JSON.parse(await readFile(join(resolveBundledServiceDirectory("@zelavis/app"), "package.json"), "utf8")).version);
+  assert.equal(frozen.recipe.version, "1.0.0");
 
   const started = await call("/legacy/start", { method: "POST", headers: json, body: "{}" });
   assert.equal(started.status, 200, await started.clone().text());

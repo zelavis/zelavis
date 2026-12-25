@@ -212,8 +212,8 @@ test("the exact Project account access route delegates only held child permissio
   const password = "password for project account access";
   const bootstrapped = await client().auth.bootstrap.claim({ bootstrapToken, username: "owner", password });
   const owner = client(bootstrapped.tokens.accessToken);
-  const project = await owner.projects.create({ id: "access-app", name: "App", recipeName: "@zelavis/app" });
-  await owner.projects.create({ id: "second-app", name: "Second", recipeName: "@zelavis/app", start: false });
+  const project = await owner.projects.create({ id: "access-app", name: "App" });
+  await owner.projects.create({ id: "second-app", name: "Second", start: false });
   await owner.projects.setRegistrationSettings(project.id, { enabled: true, expectedRevision: 0 });
   const app = createZelavisClient({ baseUrl: project.runtime.url });
   const { userId, tokens } = await app.auth.usernamePassword.signUp({ username: "person", password });

@@ -50,7 +50,7 @@ there, a rebalance of the old shard's ranges onto it, and releasing the old one.
   is unreachable) before the ledger and the Project's data go.
 
 Proof: `test/app-shard-remote.test.mjs` runs a real Platform, a real remote Agent behind a TCP proxy that can be cut,
-and a real `@zelavis/app` Project; `test/db-shard-placement.test.mjs` crashes every phase over 20 seeds;
+and a real native Zelavis Project; `test/db-shard-placement.test.mjs` crashes every phase over 20 seeds;
 `test/app-shard-activation.test.mjs` and `test/remote-shard-host.test.mjs` hold the Platform and Agent sides.
 
 **Decided, not built** (decisions of 2026-11-08; each is closed unless the reason stops holding):

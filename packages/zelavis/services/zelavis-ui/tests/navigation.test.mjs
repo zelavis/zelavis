@@ -335,10 +335,10 @@ test("the Marketplace lists an extension under Plugins and keeps trusted service
     { name: "@zelavis/auth", kind: "plugin", scope: "system", status: "installed" },
     { name: "@example/ext-page", kind: "plugin", scope: "extension", status: "installed" },
     { name: "@example/available", kind: "plugin", scope: "extension", status: "available" },
-    { name: "@zelavis/app", kind: "app", scope: "system", status: "installed" },
+    { name: "@acme/site", kind: "app", scope: "system", status: "installed" },
   ];
   assert.deepEqual(selectItems(registry, "plugins").map(item => item.name), ["@example/ext-page", "@example/available"]);
-  assert.deepEqual(selectItems(registry, "apps").map(item => item.name), ["@zelavis/app"]);
+  assert.deepEqual(selectItems(registry, "apps").map(item => item.name), ["@acme/site"]);
 });
 
 test("Projects links to the overview in Platform and Project navigation", () => {

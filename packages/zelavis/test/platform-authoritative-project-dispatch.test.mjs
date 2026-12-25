@@ -9,10 +9,7 @@ import {
   verifyProjectDispatchAuthority,
 } from "../dist/index.js";
 
-const recipes = [{
-  service: { name: "@zelavis/app", kind: "app", version: "1.0.0-test", api: {}, service: {} },
-  specifier: "@zelavis/app", status: "available", source: "official", order: 0,
-}];
+const recipes = [];
 
 function driver() {
   const starts = [];

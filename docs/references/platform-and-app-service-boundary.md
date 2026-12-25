@@ -5,10 +5,10 @@
   registry, server management, System Store, service registry, and lifecycle
   orchestration.
 - **Zelavis App** is the official Firebase/Supabase-style project stack made
-  from app-facing database, auth, storage, and workload services. It is an
-  official Project recipe implemented as a `kind: "app"` service in
-  `packages/zelavis/services/zelavis-app` (`@zelavis/app`), bundled and shipped
-  with the Platform OS release at the same version.
+  from app-facing database, auth, storage, and workload services. Native Zelavis
+  Projects (`kind: "zelavis"`, `runtimeKind: "native"`) run the `zelavis` engine
+  directly in the Project role with one exact `engineVersion` and no bundled
+  recipe package or separate recipe version.
 - **Project recipes** are the versioned create-project definitions and runtime
   entrypoints behind Marketplace apps and starters. They are services with
   `kind: "app"`; optional Project recipe metadata declares runtime
@@ -18,32 +18,30 @@
   rewriting them. Project recipes own setup/provisioning behavior, default
   files, menu metadata, and the runtime services mounted in the created
   Project.
-- **Multi-Version Recipe Support**: The Platform must architecturally support
-  multiple installed/available versions of any Project recipe (e.g. 50 distinct
-  WordPress versions, multiple Laravel or Drupal versions, or historical and
-  newer `@zelavis/app` versions). While the Platform distribution always ships
-  with the current `@zelavis/app` version built-in under `packages/zelavis/services/zelavis-app`,
-  operators and projects can install and lock alternative recipe versions via
-  marketplaces. Runtime drivers execute the exact version locked in the
-  Project's runtime database. Preparation keeps a verified frozen recipe, or
-  takes the exact recipe from its selected installed engine or trusted catalogue.
-  A lock with no exact source fails to prepare with that reason. The way out is
-  an explicit **recipe upgrade** (`POST /projects/:id/upgrade`,
-  `client.projects.upgrade`, `zelavis projects upgrade`): a stopped or failed
-  Project, or a running App whose driver advertises `zeroDowntimeUpdates`, is
-  re-locked to a qualified engine's matching App recipe, or another available
-  Project recipe (naming it when the locked name is no longer shipped) and its new artifact is frozen first, swapped in
-  only when complete, so a failed upgrade leaves the Project as it was. Data is
-  untouched, because the recipe carries identity, menu and defaults while the
-  Project's selected engine reads its own data. Each read reports `recipeStatus` (`current`,
-  `upgradeAvailable`, `unavailable`); the Platform never upgrades a Project on its
-  own.
+- **Multi-Version Recipe Support**: The Platform supports multiple
+  installed/available versions of third-party Project recipes (e.g. WordPress,
+  Drupal, Laravel). Operators and projects install and lock alternative recipe
+  versions via marketplaces. Runtime drivers execute the exact version locked in
+  the Project's runtime database. Preparation keeps a verified frozen recipe, or
+  takes the exact recipe from its trusted catalogue. A lock with no exact source
+  fails to prepare with that reason. The way out is an explicit **recipe
+  upgrade** (`POST /projects/:id/upgrade`, `client.projects.upgrade`,
+  `zelavis projects upgrade`): a stopped or failed Project, or a running Project
+  whose driver advertises `zeroDowntimeUpdates` or `recipeUpdateMode: "integration"`,
+  is re-locked to another available Project recipe (naming it when the locked
+  name is no longer shipped) and its new artifact is frozen first, swapped in
+  only when complete, so a failed upgrade leaves the Project as it was. Each
+  read reports `recipeStatus` (`current`, `upgradeAvailable`, `unavailable`);
+  the Platform never upgrades a third-party recipe on its own. Native Zelavis
+  Projects have no recipe lock or `recipeStatus`: they pin a single exact
+  `engineVersion` and manage updates through the versions endpoint and opt-in
+  auto-update policy.
 - **Frontends (The WordPress Theme Analogy)**: Services with `kind: "frontend"`
   are the visual "face" of an installation or a Project, functioning exactly
   like themes and templates do in WordPress, but for headless, modern web apps.
   - The Platform itself uses `@zelavis/ui` (`kind: "frontend"`) as its face (the dashboard).
-  - A blog project uses the `@zelavis/app` recipe for backend infrastructure + a Blog Frontend theme (`kind: "frontend"`).
-  - An ecommerce project uses `@zelavis/app` + `@zelavis/ecommerce` plugin + a Storefront theme (`kind: "frontend"`).
+  - A blog project runs a native Zelavis Project for backend infrastructure + a Blog Frontend theme (`kind: "frontend"`).
+  - An ecommerce project runs a native Zelavis Project + `@zelavis/ecommerce` plugin + a Storefront theme (`kind: "frontend"`).
   - Swapping a frontend (e.g. from an Astro blog to a Next.js blog) leaves all project data, auth accounts, and schemas untouched.
 - **Standardized Nested Child Marketplaces**: The marketplace architecture is
   strictly hierarchical and standardized across CLI, REST API, and UI for all
@@ -91,9 +89,8 @@
   `role: "project"`, not a different system. It composes Auth, Database and
   Workloads itself as native subsystems; only where Auth keeps its accounts
   differs (the Project's own database instead of the Platform's identity
-  database). The `@zelavis/app`
-  recipe carries identity, menu and defaults, and mounts no subsystem through a
-  package `setup`. Every runtime has its own services folder: the Platform's is
+  database). Native Zelavis Projects carry no recipe lock and mount no
+  subsystem through a package `setup`. Every runtime has its own services folder: the Platform's is
   `<data>/services`, and a Project's is `services` inside its own `.zelavis`
   data root, so what a Project installs belongs to that Project only. Do not
   reintroduce a separate Project composition or a recipe-mounted backend stack.
@@ -191,28 +188,30 @@ let services add arbitrary top-level keys to that namespace; use a stable
 namespaced contribution map when the generic extension-point mechanism is
 introduced.
 
-The Platform OS can create multiple Zelavis App Projects from the official
-`@zelavis/app` Project recipe. The default Node adapter prepares each Project
-under `.zelavis/projects/<id>`, locks the exact Zelavis App recipe/runtime
-version, and runs it in a separate Node process. A parent Platform update must
-never rewrite that lock. Preparing a Project materializes its recipe package
-into `<project>/.zelavis/recipe/package` and records a content digest in the
-lock (`recipe.artifact.digest`); the runner loads that artifact, verifies the
-digest, name and version, and refuses modified or mismatched code. A Platform
-upgrade therefore cannot change or break the recipe an existing Project runs.
-Preparation runs on every start and keeps a verified artifact rather than
-re-taking it from the Platform's copy. Installed native Apps also pin the
-complete engine artifact in their host descriptor and execute its private Node
-through the verified installed release catalog; parent updates never rewrite
-that selection. Verification precedes every execution, but a process hashes an
-unchanged file once (stat fingerprint, ctime included) and one operation verifies a
-release once; the guarantee and its limits are in `website/pages/architecture/updates/index.md`
-("Integrity and recovery"). Never keep a release's verification beyond one operation,
-and never share any of it across processes or persist it. Checkout execution supports only its current development
-engine. Public controls select exact qualified installed engines and freeze
-that engine's matching App recipe, including older versions. A recipe lock with
-no verified frozen copy or exact trusted source is refused, never run with the
-parent's recipe.
+The Platform OS can create multiple native Zelavis App Projects directly in
+the Project role (`kind: "zelavis"`, `runtimeKind: "native"`, exact
+`engineVersion`, no recipe). The default Node adapter prepares each Project
+under `.zelavis/projects/<id>`, pins the exact engine version, and runs it in a
+separate Node process. A parent Platform update must never rewrite that pin.
+For third-party recipe Projects, preparing a Project materializes its recipe
+package into `<project>/.zelavis/recipe/package` and records a content digest
+in the lock (`recipe.artifact.digest`); the runner loads that artifact,
+verifies the digest, name and version, and refuses modified or mismatched code.
+A Platform upgrade therefore cannot change or break the recipe an existing
+Project runs. Preparation runs on every start and keeps a verified artifact
+rather than re-taking it from the Platform's copy. Installed native Apps pin
+the complete engine artifact in their host descriptor and execute its private
+Node through the verified installed release catalog; parent updates never
+rewrite that selection. Verification precedes every execution, but a process
+hashes an unchanged file once (stat fingerprint, ctime included) and one
+operation verifies a release once; the guarantee and its limits are in
+`website/pages/architecture/updates/index.md` ("Integrity and recovery"). Never
+keep a release's verification beyond one operation, and never share any of it
+across processes or persist it. Checkout execution supports only its current
+development engine. Public controls select exact qualified installed engines
+carrying the Project-role capability, including older versions. A recipe lock
+with no verified frozen copy or exact trusted source is refused, never run with
+the parent's recipe.
 This is operational isolation for trusted Project code, not a hostile-code
 security sandbox. Project lifecycle code must stay behind the runtime-driver
 contract so rootless OCI containers and stronger isolation can replace it later.
@@ -586,7 +585,7 @@ mutations carry the observed revision (including absence), re-read and reapply
 intent on bounded conflicts, and never retry a stale whole snapshot. System
 Store adapters must atomically enforce `expectedValue` when supplied to CAS.
 
-Every official `@zelavis/app` Project uses the App Data Fabric topology from
+Every native Zelavis Project uses the App Data Fabric topology from
 creation. A single-node App still routes Tenant data through a versioned
 partition map containing many virtual shard ranges and several physical SQLite
 shards; the placements merely happen to share one Node. `zelavis/db` may
@@ -606,7 +605,7 @@ writer generation may accept a write, including when stale and current
 placements are colocated on one Node.
 
 Remote App shard placement is implemented and proven on one machine (a real Platform, a real remote Agent behind a
-cuttable TCP proxy and a real `@zelavis/app` Project: `test/app-shard-remote.test.mjs`); the contract is in
+cuttable TCP proxy and a real native Zelavis Project: `test/app-shard-remote.test.mjs`); the contract is in
 `docs/references/two-fabrics-placement-contract.md`. A shard's bytes never move between Nodes in place: the Agent
 hosts a granted shard as a SQLite key-value engine, the Project's writer process runs the unchanged store over a remote
 `KvEngine`, and Tenants move into the new shard with `db.movement`. The Platform's ledger (reserved, preparing,
@@ -656,16 +655,7 @@ qualification runners (`distribution/scripts/failover/lab.mjs`, `qualify-platfor
 `qualify-public-ingress.mjs`) are verified offline; live multi-host hardware partition, power-loss STONITH, and external
 public HTTPS sustained-load drills remain blocked until run against an authorized disposable multi-host lab (`ZELAVIS_LAB_FILE`).
 
-Zelavis is pre-release with no users, so nothing carries compatibility for old
-data or old shapes: no aliases, no legacy fields, no migrations from retired
-layouts, and no fallbacks for stored records written by earlier code. When a
-stored shape changes, existing development Projects are deleted and recreated
-rather than migrated. (The one exception is durability of a *current* store: a
-migration that upgrades data an earlier build of the *same* design wrote is not
-needed either until there is a released design to protect.) Do not reintroduce
-the retired `zelavis/app` recipe name (the official recipe is `@zelavis/app`;
-`zelavis/app` remains only the public subpath of the built-in App stack) or its
-import alias.
+Removing the `@zelavis/app` recipe package (2026-12-23) is a deliberate clean break covered by the one-time waiver in `AGENTS.md` ("Upgrade Policy"); do not reintroduce aliases, legacy native recipe readers or synthetic locks. `zelavis/app` remains only the public subpath of the built-in App stack. For published changes outside that waiver, follow the upgrade policy.
 
 The public logical database boundary is `db.forTenant(tenantId)`. Documents,
 events, and time-series reads live on that Tenant handle; schema, projection,

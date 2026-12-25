@@ -57,6 +57,59 @@ Start order enforced by `pacemaker-platform.crm` (stop runs in exact reverse):
    (`p-zelavis-platform:start`).
 5. Publish the stable private Platform service address (`p-vip-platform:start`).
 
+## Zero-Downtime Live Cutover from Standalone / Worker Fleet (`2 -> 3`)
+
+An existing running standalone or worker-fleet Platform can move onto a mounted
+DRBD 9 Primary volume without restarting `zelavis.service`, dropping HTTP
+requests, or stopping running Projects.
+
+Prerequisites on Node 1 (the current standalone Platform host):
+
+1. Provision the three-node DRBD 9 + Pacemaker/Corosync cluster with STONITH
+   and put Pacemaker in maintenance mode (`crm configure property maintenance-mode=true`).
+2. Promote DRBD 9 to Primary on Node 1 and mount the replicated filesystem at
+   your target directory (for example `/mnt/zelavis-ha-platform`). Ensure the
+   same pinned release under `/opt/zelavis/releases/<version>/` and identical
+   `<config>/master.key` (mode `0600`) are provisioned on all three eligible
+   nodes.
+3. Keep node-local Agent data (`<agent-data>/`), Project disks, UNIX sockets,
+   and `runtime-control.sock` on local disk — never on the DRBD mount.
+
+Cutover sequence on Node 1 (host-local root command; no HTTP endpoint exists):
+
+```bash
+# 1. Validate target mount, installation ID, and running persistent host
+sudo zelavis ha cutover --target /mnt/zelavis-ha-platform --dry-run
+
+# 2. Execute live cutover (online pre-sync -> paused-admission atomic SQLite
+#    VACUUM INTO + verification -> live engine activation -> nonce-bound
+#    inventory commit of installation.json, runtime.json, and zelavis.env)
+sudo zelavis ha cutover --target /mnt/zelavis-ha-platform
+
+# 3. Hand lifecycle control to Pacemaker without restarting zelavis.service
+sudo systemctl disable zelavis.service
+sudo install -D -m 0644 distribution/ha/platform/zelavis-platform-ha-guard.conf \
+  /etc/systemd/system/zelavis.service.d/ha-guard.conf
+sudo systemctl daemon-reload
+
+# 4. Exit Pacemaker maintenance mode: Pacemaker probes systemd:zelavis.service,
+#    sees it active, and adopts the running Platform without restarting it
+sudo crm configure property maintenance-mode=false
+```
+
+Safety guarantees of `zelavis ha cutover`:
+
+- **Preserves original local state untouched:** Source data on Node 1 is never
+  deleted or modified during cutover.
+- **Automatic lossless rollback:** If validation, `VACUUM INTO`, integrity
+  verification (`PRAGMA quick_check` and record-count parity), readiness
+  probing, or the nonce-bound inventory commit fails, the persistent host
+  fences the candidate and restores the previous engine on the untouched local
+  directory before resuming queued HTTP requests.
+- **Strict node-local exclusion:** `agent/`, `projects/`, `runtime-agent/`,
+  `runtime-engines/`, `runtime-control.sock`, handover journals, and lockfiles
+  remain on local storage.
+
 ## Rollback and Offline Disaster Recovery
 
 - **Disable HA profile / rollback to standalone:** Put the cluster in

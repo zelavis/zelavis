@@ -29,7 +29,7 @@ const namespace = "isolation.http.assignments";
 const localIdentity = (id: string, slot: number) =>
   slot === 0 ? id : "local-" + createHash("sha256").update(id).digest("hex");
 const maximum = (project: ZelavisProjectDescriptor) =>
-  project.recipe.install?.maxReplicas ?? project.recipe.install?.replicas ?? 1;
+  project.recipe?.install?.maxReplicas ?? project.recipe?.install?.replicas ?? 1;
 
 const capabilities = Object.freeze({
   movable: false, liveMigration: false, persistentFilesystem: false, resourceLimits: true,
@@ -63,10 +63,10 @@ export function createHttpProjectRuntime(options: {
   // a predecessor's assignment journal or its loopback sockets.
   const journalKey = (id: string) => options.placementAuthority ? JSON.stringify([local, id]) : id;
   const slots = (project: ZelavisProjectDescriptor) =>
-    Array.from({ length: project.recipe.install?.replicas ?? 1 }, () => local);
+    Array.from({ length: project.recipe?.install?.replicas ?? 1 }, () => local);
   const argumentsFor = (action: string, id: string, project?: Readonly<ZelavisProjectDescriptor>, slot = 0): Arguments => {
-    const limits = project?.recipe.isolation?.resources;
-    const lock = project?.recipe.install;
+    const limits = project?.recipe?.isolation?.resources;
+    const lock = project?.recipe?.install;
     const share = httpReplicaResources(limits, lock?.maxReplicas ?? lock?.replicas ?? 1);
     return {
       action, project: id, image: lock?.image ?? lock?.httpModule ?? "none", port: String(lock?.httpPort ?? 8080),
@@ -76,7 +76,7 @@ export function createHttpProjectRuntime(options: {
       cpu: String(share.cpuMillicores), memory: String(share.memoryMiB), pids: String(share.pids),
     };
   };
-  const operationId = (project?: ZelavisProjectDescriptor) => project?.recipe.install?.httpModule ? HTTP_PROJECT_OPERATION : DOCKER_PROJECT_OPERATION;
+  const operationId = (project?: ZelavisProjectDescriptor) => project?.recipe?.install?.httpModule ? HTTP_PROJECT_OPERATION : DOCKER_PROJECT_OPERATION;
   const operation = (action: string, id: string, project?: ZelavisProjectDescriptor, slot = 0, node = local) => {
     const args = argumentsFor(action, node === local ? localIdentity(id, slot) : id, project, slot);
     const op = operationId(project);
@@ -92,14 +92,15 @@ export function createHttpProjectRuntime(options: {
     };
   }));
   const validate = (project: Readonly<ZelavisProjectDescriptor>) => evaluate(() => {
-    const lock = project.recipe.install;
+    const recipe = project.recipe;
+    const lock = recipe?.install;
     const min = lock?.replicas ?? 1;
     const max = maximum(project);
-    if (!lock || project.runtimeKind !== "native" || project.ownerProjectId || project.engineVersion || project.recipe.managed ||
+    if (!recipe || !lock || project.runtimeKind !== "native" || project.ownerProjectId || project.engineVersion || recipe.managed ||
         (lock.httpModule ? lock.driver !== "js" || project.isolationMode !== "hardened-os" || lock.image || lock.persistent || lock.outbound :
           lock.driver !== "oci" || project.isolationMode !== "container" || !lock.image || !lock.httpPort) ||
-        (lock.outbound && project.recipe.isolation?.network === "required") ||
-        project.recipe.isolation?.resources?.diskMiB?.enforcement === "required" ||
+        (lock.outbound && recipe.isolation?.network === "required") ||
+        recipe.isolation?.resources?.diskMiB?.enforcement === "required" ||
         !Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max < min || max > FABRIC_MAX_REPLICAS ||
         (lock.persistent && (max > 1 || lock.maxReplicas))) {
       throw new ZelavisProjectRuntimeError("A locked HTTP service is required. Persistent data requires one writer.");
@@ -107,9 +108,9 @@ export function createHttpProjectRuntime(options: {
   });
   const admitBudget = (project: ZelavisProjectDescriptor) => evaluate(() => {
     const slots = maximum(project);
-    const share = httpReplicaResources(project.recipe.isolation?.resources, slots);
+    const share = httpReplicaResources(project.recipe?.isolation?.resources, slots);
     const cap = options.httpPoolBudget ?? { cpuMillicores: 1000, memoryMiB: 768, pids: 96 };
-    if (share.cpuMillicores < 10 || share.memoryMiB < 16 || share.pids < (project.recipe.install?.httpModule ? 12 : 4)) {
+    if (share.cpuMillicores < 10 || share.memoryMiB < 16 || share.pids < (project.recipe?.install?.httpModule ? 12 : 4)) {
       throw new ZelavisProjectRuntimeError("HTTP replica budget is too small. Reduce the ceiling or declare more CPU, memory and tasks.");
     }
     for (const key of ["cpuMillicores", "memoryMiB", "pids"] as const) {
@@ -137,14 +138,14 @@ export function createHttpProjectRuntime(options: {
     const id = project.id;
     const value = (yield* integration(() => options.store.get(rolloutKey, journalKey(id))))?.value;
     if (value === undefined) return;
-    const lock = project.recipe.install;
-    if (!lock?.image || lock.persistent || !isRecord(value) || typeof value.image !== "string" ||
+    const lock = project.recipe?.install;
+    if (!project.recipe || !lock?.image || lock.persistent || !isRecord(value) || typeof value.image !== "string" ||
         !Array.isArray(value.nodes) || value.nodes.length > maximum(project) ||
         !value.nodes.every((node): node is string => typeof node === "string" && (node === local || !!options.remote))) {
       return yield* Effect.fail(new ZelavisProjectRuntimeError("Invalid image rollout journal."));
     }
     if (lock.image !== value.image) {
-      const candidate = { ...project, recipe: { ...project.recipe, install: { ...lock, image: value.image } } };
+      const candidate: ZelavisProjectDescriptor = { ...project, recipe: { ...project.recipe, install: { ...lock, image: value.image } } };
       for (const [slot, node] of [...value.nodes.entries()].reverse()) {
         yield* (pools.get(id)?.drain(slot) ?? Effect.void);
         restore?.delete(slot);
@@ -164,7 +165,7 @@ export function createHttpProjectRuntime(options: {
     yield* recover(project);
     yield* Effect.forEach([...slots(project).keys()], slot => Effect.gen(function* () {
       if ((yield* operation("check", project.id, project, slot)).ready !== true) {
-        return yield* Effect.fail(new ZelavisProjectRuntimeError(project.recipe.install?.httpModule ? "The locked HTTP module is unavailable." : "The locked Docker image is unavailable."));
+        return yield* Effect.fail(new ZelavisProjectRuntimeError(project.recipe?.install?.httpModule ? "The locked HTTP module is unavailable." : "The locked Docker image is unavailable."));
       }
     }), { concurrency: 4, discard: true });
   });
@@ -172,12 +173,12 @@ export function createHttpProjectRuntime(options: {
     if (reply.running === false) return;
     if (reply.running === true) {
       if (node !== local) return { connect: () => options.remote!.connect(node, operationId(project), argumentsFor("connect", project.id, project, slot)) };
-      if (!project.recipe.install?.outbound && reply.private === true) {
+      if (!project.recipe?.install?.outbound && reply.private === true) {
         const key = createHash("sha256").update(localIdentity(project.id, slot) + ":" + slot).digest("hex").slice(0, 32);
-        return { path: (project.recipe.install?.httpModule ? "/run/zelavis-http/" : "/run/zelavis-docker/") + key + ".sock" };
+        return { path: (project.recipe?.install?.httpModule ? "/run/zelavis-http/" : "/run/zelavis-docker/") + key + ".sock" };
       }
       const port = reply.port;
-      if (project.recipe.install?.outbound && typeof port === "number" &&
+      if (project.recipe?.install?.outbound && typeof port === "number" &&
           Number.isInteger(port) && port >= 1024 && port <= 65535) return { port };
     }
     throw new ZelavisProjectRuntimeError("Invalid Docker ingress endpoint.");
@@ -245,8 +246,8 @@ export function createHttpProjectRuntime(options: {
   const driver = defineEffectProjectRuntime({
     name: "isolated-http", runtimeKinds: ["native"], startupConcurrency: 1,
     capabilities: project => ({
-      ...capabilities, persistentFilesystem: project.recipe.install?.persistent === true,
-      statelessRuntimeReplicas: maximum(project) > 1 && !project.recipe.install?.persistent,
+      ...capabilities, persistentFilesystem: project.recipe?.install?.persistent === true,
+      statelessRuntimeReplicas: maximum(project) > 1 && !project.recipe?.install?.persistent,
     }),
     preflight: check, prepare: check,
     start: (project, _placement, startOptions) => exclusive(project.id, () => Effect.gen(function* () {
@@ -294,8 +295,8 @@ export function createHttpProjectRuntime(options: {
         return yield* Effect.fail(new ZelavisProjectRuntimeError("Repair unhealthy replicas before rolling restart."));
       }
       if (update) {
-        if (!rolling || !project.recipe.install?.image || project.recipe.install.persistent || before.id !== id ||
-            before.recipe.install?.image !== (yield* lookup(id)).project.recipe.install?.image) {
+        if (!rolling || !project.recipe?.install?.image || project.recipe.install.persistent || before.id !== id ||
+            before.recipe?.install?.image !== (yield* lookup(id)).project.recipe?.install?.image) {
           return yield* Effect.fail(new ZelavisProjectRuntimeError("Invalid image transition."));
         }
         for (const [slot, node] of nodes.entries()) {
@@ -328,7 +329,7 @@ export function createHttpProjectRuntime(options: {
             yield* (previous[slot] === local || rolling ? retire : retire.pipe(Effect.ignore));
           }
           if (update) yield* integration(() => options.store.set(rolloutKey, journalKey(id), {
-            image: project.recipe.install!.image!, nodes: nodes.slice(0, slot + 1),
+            image: project.recipe!.install!.image!, nodes: nodes.slice(0, slot + 1),
           }));
           journal[slot] = node;
           yield* persist();
@@ -388,7 +389,7 @@ export function createHttpProjectRuntime(options: {
   });
   const storage = (id: string, action: "snapshot" | "restore") => present(exclusive(id, () => Effect.gen(function* () {
     const { project, stopped } = yield* lookup(id);
-    if (!stopped || !project.storageReady || !project.recipe.install?.persistent ||
+    if (!stopped || !project.storageReady || !project.recipe?.install?.persistent ||
         (yield* operation(action, id, project)).completed !== true) {
       return yield* Effect.fail(new ZelavisProjectRuntimeError("Stopped persistent Docker Project required."));
     }

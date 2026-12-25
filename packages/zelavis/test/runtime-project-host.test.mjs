@@ -21,6 +21,7 @@ import { createIsolationRuntime } from "../dist/isolation/registry.js";
 import { forwardProjectSiteRequest } from "../dist/platform/public-domain-forwarder.js";
 import { fetchNodeSite } from "../dist/adapters/network/_node-site-fetch.js";
 import { toResponse } from "../dist/core/runtime/request-dispatcher.js";
+import { ZELAVIS_VERSION } from "../dist/version.js";
 
 for (const ready of [true, false]) test(`cold Project host ${ready ? 'can become ready after the old 15-second limit' : 'still stops at its bounded startup deadline'}`, { timeout: 10000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "zv-cold-project-")), started = Deferred.makeUnsafe();
@@ -29,10 +30,8 @@ for (const ready of [true, false]) test(`cold Project host ${ready ? 'can become
   const agent = { start: async (_command, options) => { events = options; Effect.runSync(Deferred.succeed(started, undefined)); return child; } };
   const driver = createNodeProcessProjectRuntime({ directory, agent });
   try {
-    const manifest = JSON.parse(await readFile(new URL("../services/zelavis-app/package.json", import.meta.url), "utf8"));
-    const recipe = { name: manifest.name, version: manifest.version, specifier: manifest.name, runtimeKinds: ["native"] };
-    const project = { id: "one", name: "One", kind: "zelavis", runtimeKind: "native", recipe };
-    await driver.prepare(project, recipe);
+    const project = { id: "one", name: "One", kind: "zelavis", runtimeKind: "native", engineVersion: ZELAVIS_VERSION };
+    await driver.prepare(project, undefined);
     await Effect.runPromise(Effect.gen(function* () {
       const start = yield* Effect.forkChild(effectOperations(driver).start(project));
       yield* Deferred.await(started);
@@ -65,10 +64,8 @@ test("the ordinary App runner keeps its listener and Gateway replay protection t
   } };
   const driver = createNodeProcessProjectRuntime({ directory, agent });
   try {
-    const manifest = JSON.parse(await readFile(new URL("../services/zelavis-app/package.json", import.meta.url), "utf8"));
-    const recipe = { name: manifest.name, version: manifest.version, specifier: manifest.name, runtimeKinds: ["native"] };
-    const project = { id: "one", name: "One", kind: "zelavis", runtimeKind: "native", recipe };
-    await driver.prepare(project, recipe);
+    const project = { id: "one", name: "One", kind: "zelavis", runtimeKind: "native", engineVersion: ZELAVIS_VERSION };
+    await driver.prepare(project, undefined);
     const started = await driver.start(project);
     const path = `${started.url}/zelavis/api/v1/runtime/access`;
     const claims = { projectId: "one", scopeId: "platform", generation: 1, runtimeNodeId: "local", subject: "member", subjectType: "user", tenantId: "tenant", permissions: [] };
@@ -94,12 +91,7 @@ test("the ordinary App runner keeps its listener and Gateway replay protection t
     const cookie = signup.headers.getSetCookie()[0].split(";", 1)[0];
     const root = join(directory, "one"), file = join(root, "project.json");
     const descriptor = JSON.parse(await readFile(file, "utf8"));
-    const packageFile = join(root, ".zelavis", "recipe", "package", "package.json");
-    const candidate = JSON.parse(await readFile(packageFile, "utf8"));
-    candidate.version = "1.0.2-host-test";
-    await writeFile(packageFile, JSON.stringify(candidate));
-    descriptor.recipe.version = candidate.version;
-    descriptor.recipe.artifact.digest = await digestArtifactDirectory(join(packageFile, ".."));
+    descriptor.name = "One Updated";
     await writeFile(file, JSON.stringify(descriptor));
     const selected = await Effect.runPromise(freezeNodeProjectRelease(root));
     await Promise.all([Effect.runPromise(control.request({ action: "replace", release: selected })).then(value => assert.equal(value.type, "replaced")),
@@ -114,7 +106,7 @@ test("the ordinary App runner keeps its listener and Gateway replay protection t
     const replay = await fetch(path, { headers: captured });
     assert.equal(replay.status, 401); await replay.text();
     const config = await (await fetch(`${started.url}/zelavis/api/v1/runtime/config`, { headers: await headers() })).json();
-    assert.equal(config.serviceRegistry.find(entry => entry.name === manifest.name).version, candidate.version);
+    assert.equal(config.serviceRegistry.some(entry => entry.name === "@zelavis/app"), false);
     const bad = { ...selected, digest: `sha256:${"f".repeat(64)}` };
     await assert.rejects(Effect.runPromise(control.request({ action: "replace", release: bad })));
     const healthy = await fetch(path, { headers: await headers() });

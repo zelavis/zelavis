@@ -14,10 +14,10 @@ import { NODE_RUNTIME_READY_PATH } from "../dist/adapters/_node-runtime-protocol
 import { createNodeRuntimeGateway } from "../dist/adapters/runtime/_node-runtime-gateway.js";
 import { freezeNodeProjectRelease, verifyNodeProjectRelease } from "../dist/adapters/projects/_node-project-release.js";
 
+import { ZELAVIS_VERSION } from "../dist/version.js";
 const worker = fileURLToPath(new URL("../dist/adapters/_node-runtime-worker.js", import.meta.url));
 const token = "runtime-handover-first-owner-test-token";
 const old = { version: "first", digest: "test:first" }, next = { version: "second", digest: "test:second" };
-const recipeManifest = JSON.parse(await readFile(new URL("../services/zelavis-app/package.json", import.meta.url), "utf8"));
 
 for (const role of ["platform", "project"]) test(`the actual ${role} Zelavis composition transfers live ownership behind the same ingress`, { timeout: 30_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), `zelavis-engine-${role}-`)), agent = createLocalAgentProcessRunner();
@@ -27,9 +27,8 @@ for (const role of ["platform", "project"]) test(`the actual ${role} Zelavis com
   try {
     let configuration = { dataDirectory: root, host: "127.0.0.1" };
     if (role === "project") {
-      const recipe = { name: recipeManifest.name, version: recipeManifest.version, specifier: recipeManifest.name, runtimeKinds: ["native"] };
       recipeDriver = createNodeProcessProjectRuntime({ directory: root });
-      await recipeDriver.prepare({ id: "one", name: "One", kind: "zelavis", runtimeKind: "native", recipe }, recipe);
+      await recipeDriver.prepare({ id: "one", name: "One", kind: "zelavis", runtimeKind: "native", engineVersion: ZELAVIS_VERSION }, undefined);
       configuration = { projectId: "one", dataDirectory: join(root, "one", ".zelavis"), descriptor: join(root, "one", "project.json") };
     }
     supervisor = await Effect.runPromise(createNodeRuntimeSupervisor({ agent, workloadId: role, initial: old, generation: 1,
@@ -89,8 +88,7 @@ test("an App handover uses immutable snapshots and a stable Gateway replay bound
   const driver = createNodeProcessProjectRuntime({ directory: root });
   let supervisor;
   try {
-    const recipe = { name: recipeManifest.name, version: recipeManifest.version, specifier: recipeManifest.name, runtimeKinds: ["native"] };
-    await driver.prepare({ id: "one", name: "One", kind: "zelavis", runtimeKind: "native", recipe }, recipe);
+    await driver.prepare({ id: "one", name: "One", kind: "zelavis", runtimeKind: "native", engineVersion: ZELAVIS_VERSION }, undefined);
     const directory = join(root, "one"), dataDirectory = join(directory, ".zelavis");
     const first = await Effect.runPromise(freezeNodeProjectRelease(directory));
     const staged = join(root, "candidate");

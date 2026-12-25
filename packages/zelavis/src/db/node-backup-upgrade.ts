@@ -1,9 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { FORMAT_FILE } from "./engines/rocksdb-js.js";
+import { identifyUnlabeledBackupEngine } from "./engines/registry.js";
 import { InvalidBackup } from "./errors.js";
-import type { EngineName } from "./storage-engine.js";
 import { GLOBAL_SHARD, TOPOLOGY_SHARD } from "./topology.js";
 
 export const BACKUP_ENGINE = ".zelavis-backup-engine";
@@ -18,14 +17,8 @@ const failed = (cause: unknown) => refuse(`backup.upgrade: ${cause instanceof Er
  */
 export const upgradeBackupComponent = (directory: string, files: ReadonlyArray<string>) => Effect.gen(function* () {
   const paths = new Set(files);
-  const identify = (shard: string): EngineName | undefined => {
-    const sqlite = paths.has(`${shard}.sqlite`);
-    const rocksdb = paths.has(join(shard, FORMAT_FILE)) && paths.has(join(shard, "CURRENT"));
-    if (sqlite === rocksdb) return undefined;
-    return sqlite ? "sqlite" : "rocksdb";
-  };
-  const engine = identify(TOPOLOGY_SHARD);
-  if (engine === undefined || identify(GLOBAL_SHARD) !== engine) {
+  const engine = identifyUnlabeledBackupEngine(paths, TOPOLOGY_SHARD);
+  if (engine === undefined || identifyUnlabeledBackupEngine(paths, GLOBAL_SHARD) !== engine) {
     return yield* refuse("The restored database has missing or ambiguous storage engine files.");
   }
   const label = join(directory, BACKUP_ENGINE);

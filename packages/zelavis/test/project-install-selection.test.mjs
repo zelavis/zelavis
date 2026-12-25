@@ -60,7 +60,7 @@ async function setup(host = { drivers: ["js", "oci"], requirements: ["nginx", "p
   const state = { host };
   const open = (list = recipes) => createProjectManager({
     store, projectRecipes: list, runtime: running.runtime, autoReconcile: false,
-    resolveRuntimeIsolationMode: async recipe => recipe.install?.driver === "oci" ? "container" : "process",
+    resolveRuntimeIsolationMode: async target => target.kind === "recipe" && target.recipe.install?.driver === "oci" ? "container" : "process",
     ...(state.host ? { installHost: async () => state.host } : {}),
   });
   return { store, running, state, open, manager: await open() };

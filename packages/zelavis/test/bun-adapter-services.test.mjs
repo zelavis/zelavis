@@ -27,7 +27,6 @@ test("the Bun adapter serves the services model like the Node adapter", { skip: 
   assert.deepEqual(registry, [
     "@acme/blog-frontend:installed:community",
     "@acme/hello:installed:community",
-    "@zelavis/app:available:official",
     "@zelavis/auth:installed:official",
     "@zelavis/marketplace:installed:official",
   ]);

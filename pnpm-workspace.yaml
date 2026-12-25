@@ -8,6 +8,7 @@ packages:
   # it is globbed from the filesystem, not from git.
   - "packages/**"
   - "zelavis-services/**"
+  - "apps/*"
   - "examples/*"
   - "website"
   - "!**/dist/**"

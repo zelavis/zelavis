@@ -1,4 +1,4 @@
-// The Platform of the shard drill: a real Platform and a real @zelavis/app Project in this container, with its shard on the
+// The Platform of the shard drill: a real Platform and a real native Zelavis Project in this container, with its shard on the
 // Agent in another one. It reports each step as a JSON line. The first USR1 signals the primary's network cut,
 // the second starts the replica phase after the release check, HUP signals the replica's cut, USR2 signals either heal,
 // and TERM stops the drill. Between the heal and the release, /shared/stall says the Agent has been made silent (its
@@ -52,7 +52,7 @@ const store = createLocalSqliteSystemStore({ filename: "/data/platform/system/ze
 writeFileSync("/shared/trust.json", JSON.stringify((await store.get("fabric.agent-trust.v1", "platform")).value));
 emit("platform-ready");
 
-const created = await call("POST", "/projects", { id: "drill", name: "drill", recipeName: "@zelavis/app", start: true });
+const created = await call("POST", "/projects", { id: "drill", name: "drill", start: true });
 if (created.status !== 201) throw new Error(`create: ${JSON.stringify(created)}`);
 await until(async () => (await call("GET", "/projects/drill")).body?.project, (project) => project?.runtime?.status === "running", "the Project to run");
 await client.shardPlacement.setAllocation("drill", { allowedNodeIds: ["node-b"], cpuCores: 4, memoryBytes: 8 * 2 ** 30, diskBytes: 64 * 2 ** 30, expectedGeneration: 0 });

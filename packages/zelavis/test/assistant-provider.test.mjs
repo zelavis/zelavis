@@ -178,7 +178,7 @@ test("a Project's owner sets its provider over HTTP, and nobody else's Project",
   for (const id of ["site-a", "site-b"]) {
     const made = await zv.fetch(new Request("http://localhost/zelavis/api/v1/runtime/projects", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id, name: id, recipeName: "@zelavis/app", start: false }),
+      body: JSON.stringify({ id, name: id, start: false }),
     }), { principal: root });
     assert.equal(made.status, 201);
   }

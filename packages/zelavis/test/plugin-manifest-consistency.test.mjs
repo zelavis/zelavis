@@ -55,7 +55,7 @@ async function manifests() {
 test("first-party service manifests are discoverable", async () => {
   const found = await manifests();
   // A guard on the guard: a broken scan would silently assert nothing.
-  assert.ok(found.length >= 4, `found only ${found.length} service manifests`);
+  assert.ok(found.length >= 3, `found only ${found.length} service manifests`);
 });
 
 test("every first-party service manifest validates", async () => {

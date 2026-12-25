@@ -91,8 +91,8 @@ const qualify = Effect.scoped(Effect.gen(function*() {
     const response = await context.request.fetch(api + path, { method, headers: { origin }, ...(body ? { data: body } : {}) });
     const result = await response.json(); assert.ok(response.ok(), `${method} ${path}: ${response.status()} ${JSON.stringify(result)}${response.ok() ? "" : `\nIsolated runtime:\n${logs}`}`); return result;
   });
-  yield* request("/runtime/projects", "POST", { id: "parity-other", name: "Other project", recipeName: "@zelavis/app", start: false });
-  yield* request("/runtime/projects", "POST", { id: "parity-lab", name: "Parity laboratory", recipeName: "@zelavis/app", start: true });
+  yield* request("/runtime/projects", "POST", { id: "parity-other", name: "Other project", start: false });
+  yield* request("/runtime/projects", "POST", { id: "parity-lab", name: "Parity laboratory", start: true });
   const proxy = "/runtime/projects/parity-lab/proxy/zelavis/api/v1";
   for (let count = 0; count < 150; count++) {
     const response = yield* io(() => context.request.get(api + proxy + "/runtime/config"));
@@ -392,7 +392,7 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   // An extension installed inside a Project: a real folder service in the Project's own services folder, with a page that
   // loads its own script and stylesheet. Its page is read from the Project's runtime, through the Platform's Gateway, at a
   // capability URL, by a sandboxed frame that sends no session.
-  yield* request("/runtime/projects", "POST", { id: "ext-lab", name: "Extension laboratory", recipeName: "@zelavis/app", start: true });
+  yield* request("/runtime/projects", "POST", { id: "ext-lab", name: "Extension laboratory", start: true });
   const extProxy = "/runtime/projects/ext-lab/proxy/zelavis/api/v1";
   const waitRunning = Effect.gen(function*() {
     for (let count = 0; count < 150; count++) {
@@ -607,7 +607,7 @@ const qualify = Effect.scoped(Effect.gen(function*() {
 
   // A divided Tenant: no route divides one (that is a topology decision made by the database's owner), so a stopped Project's
   // database is opened directly, `whale` divided into two parts and written to, and the Project started again.
-  yield* request("/runtime/projects", "POST", { id: "whale-lab", name: "Whale laboratory", recipeName: "@zelavis/app", start: true });
+  yield* request("/runtime/projects", "POST", { id: "whale-lab", name: "Whale laboratory", start: true });
   const whaleProxy = "/runtime/projects/whale-lab/proxy/zelavis/api/v1";
   const waitWhale = Effect.gen(function*() {
     for (let count = 0; count < 150; count++) {

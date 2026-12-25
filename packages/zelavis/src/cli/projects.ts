@@ -218,7 +218,7 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
   const print = (value: unknown, text: () => string) =>
     console.log(json ? JSON.stringify(value, null, 2) : text());
   const line = (project: ZelavisProjectRecord) =>
-    `${project.id}\t${project.engineVersion ?? "current engine"}\t${project.runtime.status}\t${project.recipe.name}@${project.recipe.version}\t${project.isolationMode ?? "unassigned"}` +
+    `${project.id}\t${project.kind === "zelavis" ? project.engineVersion : "managed"}\t${project.runtime.status}\t${project.recipe ? `${project.recipe.name}@${project.recipe.version}` : "zelavis"}\t${project.isolationMode ?? "unassigned"}` +
     (project.recipeStatus?.state === "upgradeAvailable"
       ? `\tupgrade available: ${project.recipeStatus.version}`
       : project.recipeStatus?.state === "unavailable"
@@ -490,16 +490,27 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
       return;
     }
     case "create": {
-      const project = yield* integration(() => client.projects.create({
-        name: requireTarget("name"),
-        ...(id ? { id } : {}),
-        ...(recipe ? { recipeName: recipe } : {}),
-        ...(engineVersion ? { engineVersion } : {}),
-        ...(method ? { method } : {}),
-        ...(softwareVersion ? { softwareVersion } : {}),
-        start,
-        ...(installHostPackages ? { installHostPackages: true } : {}),
-      }));
+      if (recipe && engineVersion) throw new Error("projects create cannot combine --recipe with --engine-version.");
+      if (!recipe && (method || softwareVersion || installHostPackages)) {
+        throw new Error("--method, --software-version and --install-host-packages require --recipe.");
+      }
+      const createInput = recipe
+        ? {
+            name: requireTarget("name"),
+            ...(id ? { id } : {}),
+            recipeName: recipe,
+            ...(method ? { method } : {}),
+            ...(softwareVersion ? { softwareVersion } : {}),
+            start,
+            ...(installHostPackages ? { installHostPackages: true } : {}),
+          }
+        : {
+            name: requireTarget("name"),
+            ...(id ? { id } : {}),
+            ...(engineVersion ? { engineVersion } : {}),
+            start,
+          };
+      const project = yield* integration(() => client.projects.create(createInput));
       print({ project }, () => `Created ${line(project)}`);
       return;
     }

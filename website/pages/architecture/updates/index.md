@@ -85,23 +85,25 @@ Platform. Plain npm/source copies report that updates are manual.
 
 ## Updating a Zelavis App
 
-**Upgrade recipe** updates a running native App when its reported
+**Manage version** updates a running native App when its reported
 `zeroDowntimeUpdates` capability is true. The same operation is
-`client.projects.upgrade(id)`, `POST /runtime/projects/:id/upgrade`, or
-`zelavis projects upgrade <id>`.
+`client.projects.upgrade(id, { engineVersion?, restart? })`,
+`POST /runtime/projects/:id/upgrade`, or
+`zelavis projects upgrade <id> [--engine-version EXACT]`.
 
-Installed Apps lock both their recipe artifact and their complete Zelavis engine
-artifact, including its private Node. An explicit App upgrade selects the latest
-qualified installed engine along with the chosen recipe. New Apps use that same
-engine default, even if their parent runs an older version. Parent updates and
-rollbacks preserve existing App locks.
+Installed native Apps pin one exact Zelavis engine artifact (including its
+private Node) with no recipe lock. An explicit upgrade selects the latest
+qualified installed engine (or the exact requested version). New Apps use that
+same engine default, even if their parent runs an older version. Parent updates
+and rollbacks preserve existing App engine pins.
 
 The create form offers **Zelavis version**, defaulting to the latest available
 engine. An existing native App offers **Manage version** on its Project card.
-These controls select exact, already installed and qualified engine versions;
-they do not download arbitrary npm versions. Every selection uses that engine's
-bundled App recipe. Source installations and unsupported drivers explain why
-independent version selection is unavailable.
+These controls select exact, already installed and qualified engine versions
+carrying the Project-role capability; they do not download arbitrary npm
+versions. Opt-in automatic engine updates select the greatest eligible stable
+version within the configured channel and UTC window. Source installations and
+unsupported drivers explain why independent version selection is unavailable.
 
 The same controls are available through:
 
@@ -472,11 +474,22 @@ authority. No new Zelavis release-delivery trust source or signing key is
 introduced (see the KVM-only Firecracker guest preparation scope in
 `docs/references/distribution-trust-model.md`).
 
-`pnpm release:check` includes `release:qualify:update`: a disposable Linux/systemd
-installation starts with the actual previous npm release, runs the installed
-updater against the packed candidate, and checks continuous dashboard, App and
-WordPress traffic, data, addresses, process custody and App engine selection in
-both directions. Before publication only candidate acquisition is substituted;
+`pnpm release:check` includes `release:qualify:native` (a clean candidate install with
+no source package and no overrides, proving two independent native engines across a
+disposable sibling release with executing-worker probes, isolation, tamper refusal,
+parent rollback, and child rollback) and `release:qualify:update`: a disposable
+Linux/systemd installation starts with the actual previous npm release, runs the
+installed updater against the packed candidate, and classifies the installed source
+from its immutable `runtime-artifact.json` inventory (`metadata.projectRole` and
+`_node-project-role.js`). Two current-format releases prove continuous dashboard,
+native Project and WordPress traffic, data, addresses, process custody and native
+engine selection in both directions (`nativeEvidence: "current-pair"`). Known pre-cut
+historical releases skip cross-boundary legacy native records, prove fresh native
+creation on the candidate, and emit `nativeEvidence: "separate-current-install"`.
+In `release:qualify:history`, a separate installation tests native layout migration
+from `2.0.0-alpha.42` to `2.0.0-alpha.46` and removes the Project there. The
+candidate receives only the managed installation with WordPress and DokuWiki.
+Before publication only candidate acquisition is substituted;
 this is distinct from claiming an npm end-to-end check. After publication, run
 the same qualification with `ZELAVIS_QUALIFY_UPDATE=npm` and
 `ZELAVIS_PROVISIONING_FROM_NPM` set to that previous exact release. This uses the

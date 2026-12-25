@@ -10,7 +10,10 @@ STAGE=$(mktemp -d "${TMPDIR:-/tmp}/zelavis-history.XXXXXX")
 CONTAINER="zelavis-history-$(basename "$STAGE")"
 failed=yes
 cleanup() {
-  if [[ "$failed" == yes && -n "${ZELAVIS_HARNESS_KEEP:-}" ]]; then printf 'Kept the failed container: %s\n' "$CONTAINER" >&2; else docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; fi
+  if [[ "$failed" == yes ]] && docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+    if [[ -n "${ZELAVIS_HARNESS_KEEP:-}" ]]; then printf 'Kept the failed container: %s\n' "$CONTAINER" >&2
+    else docker rm -f "$CONTAINER" >/dev/null; fi
+  fi
   rm -rf "$STAGE"
 }
 trap cleanup EXIT
@@ -19,19 +22,27 @@ docker build -q -t "$IMAGE" -f "$REPO_ROOT/zelavis-services/wordpress/scripts/Do
 (cd "$REPO_ROOT" && pnpm --filter zelavis pack --pack-destination "$STAGE" >/dev/null)
 mv "$STAGE"/zelavis-*.tgz "$STAGE/zelavis.tgz"
 node "$REPO_ROOT/distribution/scripts/lib/candidate-registry.mjs" "$REPO_ROOT" "$STAGE/candidate-registry"
-docker run -d --name "$CONTAINER" --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
-  --mount "type=bind,source=$REPO_ROOT,target=/workspace,readonly" \
-  --mount "type=bind,source=$STAGE,target=/input,readonly" \
-  -e ZELAVIS_PROVISIONING_DISPOSABLE=1 -e "ZELAVIS_HISTORY_PREVIOUS=$PREVIOUS" \
-  -e "ZELAVIS_QUALIFY_CANDIDATE_VERSION=${ZELAVIS_QUALIFY_CANDIDATE_VERSION:-}" \
-  "$IMAGE" /sbin/init >/dev/null
-for attempt in $(seq 1 60); do
-  state=$(docker exec "$CONTAINER" systemctl is-system-running 2>/dev/null || true)
-  [[ "$state" == running || "$state" == degraded ]] && break
-  sleep 1
+# Only the small removal receipt crosses between installations. Never pass the
+# old native database or its Agent to the managed history or the candidate.
+for scenario in native managed; do
+  docker run -d --name "$CONTAINER" --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+    --mount "type=bind,source=$REPO_ROOT,target=/workspace,readonly" \
+    --mount "type=bind,source=$STAGE,target=/input,readonly" \
+    -e ZELAVIS_PROVISIONING_DISPOSABLE=1 -e "ZELAVIS_HISTORY_PREVIOUS=$PREVIOUS" \
+    -e "ZELAVIS_QUALIFY_CANDIDATE_VERSION=${ZELAVIS_QUALIFY_CANDIDATE_VERSION:-}" \
+    "$IMAGE" /sbin/init >/dev/null
+  for attempt in $(seq 1 60); do
+    state=$(docker exec "$CONTAINER" systemctl is-system-running 2>/dev/null || true)
+    [[ "$state" == running || "$state" == degraded ]] && break
+    sleep 1
+  done
+  if ! docker exec "$CONTAINER" sh /workspace/distribution/scripts/qualify-history-host.sh "$scenario"; then
+    docker exec "$CONTAINER" sh -c 'journalctl -u zelavis.service -u zelavis-agent.service -n 300 --no-pager | grep -v php_invoke | tail -80' || true
+    exit 1
+  fi
+  if [[ "$scenario" == native ]]; then
+    docker cp "$CONTAINER:/var/lib/zelavis/history-state.json" "$STAGE/native-completed.json"
+  fi
+  docker rm -f "$CONTAINER" >/dev/null
 done
-if ! docker exec "$CONTAINER" sh /workspace/distribution/scripts/qualify-history-host.sh; then
-  docker exec "$CONTAINER" sh -c 'journalctl -u zelavis.service -u zelavis-agent.service -n 300 --no-pager | grep -v php_invoke | tail -80' || true
-  exit 1
-fi
 failed=no

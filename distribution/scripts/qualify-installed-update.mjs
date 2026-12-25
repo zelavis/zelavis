@@ -15,6 +15,7 @@ const from = JSON.parse(await readFile(join(previous, 'manifest.json'), 'utf8'))
 assert.equal(from, process.env.ZELAVIS_PROVISIONING_FROM_NPM);
 let to = process.env.ZELAVIS_QUALIFY_CANDIDATE_VERSION || JSON.parse(await readFile('/workspace/packages/zelavis/package.json', 'utf8')).version;
 assert.notEqual(from, to, 'Qualification needs an actual previous release');
+import { releaseHasProjectRole } from './lib/native-release.mjs';
 import { installRecipeIfAvailable } from './lib/install-recipe.mjs';
 import { qualificationSessionFile, rotateQualificationOwner, signInQualificationOwner } from './lib/qualification-auth.mjs';
 import { updateToLocalCandidate } from './lib/candidate-update.mjs';
@@ -31,40 +32,23 @@ async function rotateOwnerClient() {
   config.headers = { cookie, origin: baseUrl };
   client = createZelavisClient(config);
 }
+const inventory = async root => JSON.parse(await readFile(join(root, 'runtime-artifact.json'), 'utf8'));
+const sourceSupportsNative = releaseHasProjectRole(await inventory(previous), from);
+const nativeEvidence = sourceSupportsNative ? 'current-pair' : 'separate-current-install';
+console.log(`INVENTORY: source=${from} projectRole=${sourceSupportsNative} nativeEvidence=${nativeEvidence}`);
 const id = 'update-continuity';
 const historicalConversion = from === "2.0.0-alpha.39";
-await client.projects.create({ id, name: 'Update continuity', start: false });
-const frontend = `/var/lib/zelavis/projects/${id}/.zelavis/services/continuity`;
-await mkdir(join(frontend, 'dist'), { recursive: true });
-await writeFile(join(frontend, 'package.json'), JSON.stringify({ name: '@qualification/continuity', version: '1.0.0', zelavis: { kind: 'frontend', frontend: { runtime: 'static', bundle: 'dist' } } }));
-await writeFile(join(frontend, 'dist/index.html'), '<h1>Stable site across real versions</h1>');
-// This plugin resolves Zelavis from the engine actually executing it, so a
-// descriptor rewrite cannot masquerade as a successful version switch.
-const engineProof = `/var/lib/zelavis/projects/${id}/.zelavis/services/engine-proof`;
-await mkdir(join(engineProof, 'dist'), { recursive: true });
-await writeFile(join(engineProof, 'package.json'), JSON.stringify({ name: '@qualification/engine-proof', version: '1.0.0', type: 'module', exports: './dist/index.js',
-  zelavis: { kind: 'plugin', namespace: 'engineproof' } }));
-await writeFile(join(engineProof, 'dist/index.js'), `import { zelavis } from "zelavis/sdk";
-import { ZELAVIS_VERSION } from "zelavis";
-export function register() { zelavis.operations.create({ id: "engine.get", resource: "engine", action: "get", method: "GET", path: "/engine",
-  spec: { operationId: "getExecutingEngine", summary: "Report the executing engine" }, handler: () => ({ status: 200, body: { version: ZELAVIS_VERSION } }) }); }`);
-execFileSync('chown', ['-R', 'zelavis:zelavis', join(frontend, '..')]);
-const app = await client.projects.start(id).catch(async error => {
-  if (!historicalConversion || error.response?.status !== 500) throw error;
-  // The historical start can outlast its 15-second request while the old Agent continues launching the fixture.
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const project = await client.projects.get(id);
-    if (project.runtime.status === "running") {
-      console.log("Published alpha.39 App reached its serving state after the historical startup request timed out.");
-      return project;
-    }
-    await new Promise(resolve => setTimeout(resolve, 1000));
-  }
-  throw error;
-});
-const previewOrigin = `http://127.0.0.1:${app.preview.port}`;
+const projectClient = projectId => createZelavisClient({ ...config, rootPath: `/zelavis/api/v1/runtime/projects/${projectId}/proxy/zelavis` });
+const descriptor = async projectId => JSON.parse(await readFile(`/var/lib/zelavis/projects/${projectId}/project.json`, 'utf8'));
+const data = () => client.data(id);
+const executingVersion = () => projectClient(id).plugins.engineproof.engine.get();
 const authPath = "/zelavis/api/v1/auth";
 const appPassword = "disposable qualification App password";
+let app;
+let previewOrigin;
+let fromUsesZelavisAuth = false;
+const legacyUsername = "qualification-app";
+let originalAppAccount;
 async function appAuth(path, body, throughGateway = false) {
   const origin = throughGateway ? `${baseUrl}/zelavis/api/v1/runtime/projects/${id}/proxy` : previewOrigin;
   return fetch(origin + authPath + path, {
@@ -72,28 +56,55 @@ async function appAuth(path, body, throughGateway = false) {
     body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
   });
 }
-// The alpha.39 conversion fixture predates the registration settings route and provides default signup through its App gateway.
-if (!historicalConversion) {
-  const registrationPath = `/runtime/projects/${id}/auth/registration/settings`;
-  const settings = await client.json(registrationPath);
-  await client.json(registrationPath, { method: "PUT", body: { enabled: true, expectedRevision: settings.revision } });
+if (sourceSupportsNative) {
+  await client.projects.create({ id, name: 'Update continuity', start: false });
+  const frontend = `/var/lib/zelavis/projects/${id}/.zelavis/services/continuity`;
+  await mkdir(join(frontend, 'dist'), { recursive: true });
+  await writeFile(join(frontend, 'package.json'), JSON.stringify({ name: '@qualification/continuity', version: '1.0.0', zelavis: { kind: 'frontend', frontend: { runtime: 'static', bundle: 'dist' } } }));
+  await writeFile(join(frontend, 'dist/index.html'), '<h1>Stable site across real versions</h1>');
+  // This plugin resolves Zelavis from the engine actually executing it, so a
+  // descriptor rewrite cannot masquerade as a successful version switch.
+  const engineProof = `/var/lib/zelavis/projects/${id}/.zelavis/services/engine-proof`;
+  await mkdir(join(engineProof, 'dist'), { recursive: true });
+  await writeFile(join(engineProof, 'package.json'), JSON.stringify({ name: '@qualification/engine-proof', version: '1.0.0', type: 'module', exports: './dist/index.js',
+    zelavis: { kind: 'plugin', namespace: 'engineproof' } }));
+  await writeFile(join(engineProof, 'dist/index.js'), `import { zelavis } from "zelavis/sdk";
+import { ZELAVIS_VERSION } from "zelavis";
+export function register() { zelavis.operations.create({ id: "engine.get", resource: "engine", action: "get", method: "GET", path: "/engine",
+  spec: { operationId: "getExecutingEngine", summary: "Report the executing engine" }, handler: () => ({ status: 200, body: { version: ZELAVIS_VERSION } }) }); }`);
+  execFileSync('chown', ['-R', 'zelavis:zelavis', join(frontend, '..')]);
+  app = await client.projects.start(id).catch(async error => {
+    if (!historicalConversion || error.response?.status !== 500) throw error;
+    // The historical start can outlast its 15-second request while the old Agent continues launching the fixture.
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const project = await client.projects.get(id);
+      if (project.runtime.status === "running") {
+        console.log("Published alpha.39 App reached its serving state after the historical startup request timed out.");
+        return project;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    throw error;
+  });
+  previewOrigin = `http://127.0.0.1:${app.preview.port}`;
+  // The alpha.39 conversion fixture predates the registration settings route and provides default signup through its App gateway.
+  if (!historicalConversion) {
+    const registrationPath = `/runtime/projects/${id}/auth/registration/settings`;
+    const settings = await client.json(registrationPath);
+    await client.json(registrationPath, { method: "PUT", body: { enabled: true, expectedRevision: settings.revision } });
+  }
+  fromUsesZelavisAuth = Boolean((await projectClient(id).runtime.config()).capabilities?.auth);
+  const seeded = fromUsesZelavisAuth
+    ? await appAuth("/username-password/sign-up", { username: legacyUsername, password: appPassword }, historicalConversion)
+    : await appAuth("/sign-up/password", { identifier: legacyUsername, password: appPassword }, historicalConversion);
+  assert.equal(seeded.status, fromUsesZelavisAuth ? 200 : 201, "The published App creates its original account");
+  const seededBody = await seeded.json();
+  originalAppAccount = fromUsesZelavisAuth ? seededBody.userId : seededBody.account.id;
+  await data().collections.create({ name: 'continuity' });
+  await data().documents.insert('continuity', { id: 'stable', data: { value: 'retained across real engine versions' } });
+  assert.equal((await descriptor(id)).engine.runtime.version, from);
+  assert.equal((await executingVersion()).version, from, 'Initial running engine must report the previous npm version');
 }
-const projectClient = projectId => createZelavisClient({ ...config, rootPath: `/zelavis/api/v1/runtime/projects/${projectId}/proxy/zelavis` });
-const fromUsesZelavisAuth = Boolean((await projectClient(id).runtime.config()).capabilities?.auth);
-const legacyUsername = "qualification-app";
-const seeded = fromUsesZelavisAuth
-  ? await appAuth("/username-password/sign-up", { username: legacyUsername, password: appPassword }, historicalConversion)
-  : await appAuth("/sign-up/password", { identifier: legacyUsername, password: appPassword }, historicalConversion);
-assert.equal(seeded.status, fromUsesZelavisAuth ? 200 : 201, "The published App creates its original account");
-const seededBody = await seeded.json();
-const originalAppAccount = fromUsesZelavisAuth ? seededBody.userId : seededBody.account.id;
-const data = () => client.data(id);
-await data().collections.create({ name: 'continuity' });
-await data().documents.insert('continuity', { id: 'stable', data: { value: 'retained across real engine versions' } });
-const descriptor = async projectId => JSON.parse(await readFile(`/var/lib/zelavis/projects/${projectId}/project.json`, 'utf8'));
-assert.equal((await descriptor(id)).engine.runtime.version, from);
-const executingVersion = () => projectClient(id).plugins.engineproof.engine.get();
-assert.equal((await executingVersion()).version, from, 'Initial running engine must report the previous npm version');
 // A genuine npm catalogue Project stays untouched by the historical fixture.
 // This is the path behind Open that development-only manifests failed to test.
 await installRecipeIfAvailable({ baseUrl, cookie }, '@zelavis/wordpress');
@@ -152,7 +163,7 @@ const wpControl = `${baseUrl}/zelavis/api/v1/runtime/projects/${wp.id}/proxy/zel
 // Browser sessions end at the Auth cutover. The same scoped machine identity must serve throughout it.
 const issued = await client.json("/auth/service-accounts", { method: "POST", body: {
   name: "Update continuity monitor",
-  grants: [id, wp.id, catalogueApp.id].flatMap(projectId =>
+  grants: [...(sourceSupportsNative ? [id] : []), wp.id, catalogueApp.id].flatMap(projectId =>
     ["project.view", "project.runtime.manage", "project.settings.manage"].map(permission => ({ permission, scope: { type: "project", projectId } }))),
 } });
 const trafficHeaders = { authorization: `Bearer ${issued.token}` };
@@ -165,8 +176,13 @@ const initialPid = hostPid();
 // without stopping the service currently using it.
 const unitFile = '/etc/systemd/system/zelavis.service';
 await writeFile(unitFile, `# Qualification marker: refresh during live root commit\n${await readFile(unitFile, 'utf8')}`);
-const urls = [`${baseUrl}/zelavis/`, `http://127.0.0.1:${app.preview.port}/`, `http://127.0.0.1:${wp.preview.port}/wp-admin/`, `http://127.0.0.1:${wp.preview.port}/integration-preserved.txt`];
-urls.push(`${baseUrl}/zelavis/api/v1/runtime/projects/${id}/proxy/zelavis/api/v1/plugins/engineproof/engine`, wpControl);
+const urls = [
+  `${baseUrl}/zelavis/`,
+  ...(sourceSupportsNative ? [`http://127.0.0.1:${app.preview.port}/`, `${baseUrl}/zelavis/api/v1/runtime/projects/${id}/proxy/zelavis/api/v1/plugins/engineproof/engine`] : []),
+  `http://127.0.0.1:${wp.preview.port}/wp-admin/`,
+  `http://127.0.0.1:${wp.preview.port}/integration-preserved.txt`,
+  wpControl,
+];
 let trafficTimeoutMs = agentBefore?.survivable ? 30_000 : 120_000;
 const counts = Object.fromEntries(urls.map(url => [url, 0]));
 async function underTraffic(operation, label = "live operation") {
@@ -237,9 +253,10 @@ else {
   // restored Project's current timestamp. Every other descriptor field stays.
   // `recipeStatus` is derived from the Marketplace listing the Platform now holds, not part of the lock: the candidate lists a newer
   // recipe, so the Project reads as upgradeable, and the Platform never upgrades a Project on its own (the lock below is unchanged).
-  const { updatedAt: beforeTimestamp, recipeStatus: beforeStatus, ...beforeDescriptor } = JSON.parse(catalogueDescriptor);
-  const { updatedAt: afterTimestamp, recipeStatus: afterStatus, ...afterDescriptor } = JSON.parse(catalogueAfterConversion);
+  const { updatedAt: beforeTimestamp, recipeStatus: beforeStatus, isolationMode: beforeIsolation, ...beforeDescriptor } = JSON.parse(catalogueDescriptor);
+  const { updatedAt: afterTimestamp, recipeStatus: afterStatus, isolationMode: afterIsolation, ...afterDescriptor } = JSON.parse(catalogueAfterConversion);
   assert.deepEqual(afterDescriptor, beforeDescriptor, 'Conversion must preserve the frozen recipe and runtime configuration');
+  assert.equal(afterIsolation, beforeIsolation ?? 'process', 'Conversion must preserve or upgrade the locked isolation mode');
   assert.equal(beforeStatus.state, 'current');
   assert.equal(afterStatus.state, 'upgradeAvailable', 'The candidate lists a newer recipe, which the Project is offered but not moved to');
   assert.ok(Date.parse(afterTimestamp) > Date.parse(beforeTimestamp), 'Conversion records its deliberate restart');
@@ -268,9 +285,11 @@ if (process.env.ZELAVIS_QUALIFY_AGENT_NEXT_VERSION) {
 }
 assert.equal(JSON.parse(await readFile('/opt/zelavis/installation.json', 'utf8')).version, to);
 assert.ok(!(await readFile(unitFile, 'utf8')).includes('Qualification marker'), 'Live root commit must refresh installed unit templates');
-assert.equal((await descriptor(id)).engine.runtime.version, from, 'Parent update preserves App engine');
-assert.equal((await executingVersion()).version, from, 'Parent update must retain the executing child engine');
-assert.equal((await client.projects.get(id)).preview.port, app.preview.port);
+if (sourceSupportsNative) {
+  assert.equal((await descriptor(id)).engine.runtime.version, from, 'Parent update preserves App engine');
+  assert.equal((await executingVersion()).version, from, 'Parent update must retain the executing child engine');
+  assert.equal((await client.projects.get(id)).preview.port, app.preview.port);
+}
 // The ordinary update must activate production ingress even without a domain.
 const ingressUrl = 'http://127.0.0.1/zelavis/';
 for (let attempt = 0; attempt < 60; attempt++) {
@@ -292,10 +311,35 @@ assert.equal(assetResponse.status, 200);
 assert.match(assetResponse.headers.get('content-type') ?? '', /javascript/);
 await assetResponse.arrayBuffer();
 for (const publicUrl of [ingressUrl, 'http://127.0.0.1/zelavis/api/v1/runtime/config',
-  `http://127.0.0.1/zelavis/api/v1/runtime/projects/${id}/proxy/zelavis/api/v1/plugins/engineproof/engine`]) {
+  ...(sourceSupportsNative ? [`http://127.0.0.1/zelavis/api/v1/runtime/projects/${id}/proxy/zelavis/api/v1/plugins/engineproof/engine`] : [])]) {
   urls.push(publicUrl); counts[publicUrl] = 0;
 }
 const candidateRoot = `/opt/zelavis/releases/${to}`;
+const candidateInventory = await inventory(candidateRoot);
+assert.equal(releaseHasProjectRole(candidateInventory, to), true, `Candidate ${to} must include the direct native Project-role module`);
+const boundRoot = join(wpProject, '.zelavis/integration');
+const releaseFormat = async version => JSON.parse(await readFile(`/opt/zelavis/releases/${version}/runtime-artifact.json`, 'utf8')).metadata?.dataFormat ?? 2;
+const [formatFrom, formatTo] = [await releaseFormat(from), await releaseFormat(to)];
+if (formatFrom !== formatTo) {
+  // Settle background integration auto-migration before the Platform rollback/reselection drill
+  // so an in-flight format swap does not hold the handover drain past the HTTP traffic timeout.
+  const autoStarted = Date.now();
+  const autoDeadline = autoStarted + 75_000;
+  for (const managedId of [wp.id, catalogueApp.id]) {
+    let current = await client.projects.get(managedId);
+    while (current.dataLayout !== undefined && Date.now() < autoDeadline) {
+      assert.notEqual(current.dataLayout.autoMigration?.state, 'failed', `Managed app ${managedId} automatic integration migration failed: ${current.dataLayout.autoMigration?.error}`);
+      await new Promise(resolve => setTimeout(resolve, 500));
+      current = await client.projects.get(managedId);
+    }
+    assert.equal(current.dataLayout, undefined, `${managedId} bound integration data did not auto-migrate within 75s (${JSON.stringify(current.dataLayout)})`);
+  }
+  const migrated = JSON.parse(await readFile(join(boundRoot, 'runtime-handover.json'), 'utf8'));
+  assert.equal(migrated.selected.version, to, 'The bound App follows the Platform engine automatically after auto-migration');
+  assert.equal(JSON.parse(await readFile(join(boundRoot, 'data-layout.json'), 'utf8')).format, formatTo, `Auto-migration brought the bound App data to layout ${formatTo}`);
+  assert.equal((await readdir(boundRoot)).some(name => name.startsWith(`data.format-${formatFrom}-`)), false, 'An empty bound integration store cleans up its pre-upgrade backup automatically');
+  console.log(`PASS: WordPress bound integration store auto-migrated from format ${formatFrom} to ${formatTo} in ${Date.now() - autoStarted}ms without a manual upgrade.`);
+}
 for (const version of [from, to]) {
   await underTraffic(async () => {
     const selection = await run(join(candidateRoot, 'runtime/node/bin/node'), [join(candidateRoot, 'platform/dist/adapters/_node-runtime-select-cli.js'), '/opt/zelavis', 'default', '/var/lib/zelavis', version]);
@@ -313,9 +357,11 @@ await writeFile(qualificationSessionFile, cookie, { mode: 0o600 });
 ({ createZelavisClient } = await load(await realpath('/opt/zelavis/current'), 'sdk/fetch.js'));
 client = createZelavisClient(config);
 wpClient = projectClient(wp.id);
-const appAfterUpdate = await client.projects.get(id);
-assert.equal(appAfterUpdate.isolationMode ?? 'process', app.isolationMode ?? 'process');
-assert.equal(appAfterUpdate.runtime.status, 'running');
+if (sourceSupportsNative) {
+  const appAfterUpdate = await client.projects.get(id);
+  assert.equal(appAfterUpdate.isolationMode ?? 'process', app.isolationMode ?? 'process');
+  assert.equal(appAfterUpdate.runtime.status, 'running');
+}
 const wordpressAfterUpdate = await client.projects.get(wp.id);
 assert.equal(wordpressAfterUpdate.recipe.version, wp.recipe.version, 'Parent update must preserve the managed recipe lock');
 assert.equal(wordpressAfterUpdate.isolationMode ?? 'process', wp.isolationMode ?? 'process');
@@ -345,25 +391,6 @@ counts[catalogueControl] = 0;
 const beforeIntegration = await wpClient.runtime.config();
 assert.equal(beforeIntegration.services.find(service => service.name === '@zelavis/wordpress').menus[0].title, 'Historical SDK integration');
 assert.equal((await wpClient.plugins.wordpress.integration.get()).revision, 'historical');
-const boundRoot = join(wpProject, '.zelavis/integration');
-const releaseFormat = async version => JSON.parse(await readFile(`/opt/zelavis/releases/${version}/runtime-artifact.json`, 'utf8')).metadata?.dataFormat ?? 2;
-const [formatFrom, formatTo] = [await releaseFormat(from), await releaseFormat(to)];
-if (formatFrom !== formatTo) {
-  const autoStarted = Date.now();
-  const autoDeadline = autoStarted + 75_000;
-  let current = await client.projects.get(wp.id);
-  while (current.dataLayout !== undefined && Date.now() < autoDeadline) {
-    assert.notEqual(current.dataLayout.autoMigration?.state, 'failed', `Managed app automatic integration migration failed: ${current.dataLayout.autoMigration?.error}`);
-    await new Promise(resolve => setTimeout(resolve, 500));
-    current = await client.projects.get(wp.id);
-  }
-  assert.equal(current.dataLayout, undefined, `WordPress bound integration data did not auto-migrate within 75s (${JSON.stringify(current.dataLayout)})`);
-  const migrated = JSON.parse(await readFile(join(boundRoot, 'runtime-handover.json'), 'utf8'));
-  assert.equal(migrated.selected.version, to, 'The bound App follows the Platform engine automatically after auto-migration');
-  assert.equal(JSON.parse(await readFile(join(boundRoot, 'data-layout.json'), 'utf8')).format, formatTo, `Auto-migration brought the bound App data to layout ${formatTo}`);
-  assert.equal((await readdir(boundRoot)).some(name => name.startsWith(`data.format-${formatFrom}-`)), false, 'An empty bound integration store cleans up its pre-upgrade backup automatically');
-  console.log(`PASS: WordPress bound integration store auto-migrated from format ${formatFrom} to ${formatTo} in ${Date.now() - autoStarted}ms without a manual upgrade.`);
-}
 for (const capability of [beforeIntegration.capabilities.auth ?? beforeIntegration.capabilities.identity,
   beforeIntegration.capabilities.database, beforeIntegration.capabilities.storage, beforeIntegration.capabilities.workloads]) {
   assert.equal(capability.available, true, 'The serving bound App exposes its data and account APIs');
@@ -411,96 +438,113 @@ await assert.rejects(wpClient.plugins.wordpress.integration.get(), /not found|un
 assert.deepEqual(await fingerprints(), appFilesBefore, 'Recipe update must preserve app software, content, configuration and ownership');
 console.log('PASS: running WordPress integration recipe update preserves processes, software, configuration, content and preview.');
 await rotateOwnerClient();
-const choices = await client.projects.versions(id);
-assert.equal(choices.current, from);
-assert.ok(choices.versions.some(entry => entry.version === from && entry.status === 'available'));
-assert.ok(choices.versions.some(entry => entry.version === to && entry.status === 'available'));
-const dataFormatOf = version => choices.versions.find(entry => entry.version === version).dataFormat;
-const verifySelected = async (switched, version, label) => {
-  assert.equal(switched.runtime.status, 'running');
-  assert.equal(switched.preview.port, app.preview.port);
-  const selected = await descriptor(id);
-  assert.equal(selected.engine.runtime.version, version);
-  assert.equal((await executingVersion()).version, version, 'Plugin code inside the executing engine must report the selected real npm version');
-  const engineRoot = `/opt/zelavis/releases/${version}`;
-  const recipe = JSON.parse(await readFile(join(engineRoot, 'platform/services/zelavis-app/package.json'), 'utf8'));
-  assert.equal(switched.recipe.version, recipe.version);
-  assert.deepEqual((await data().documents.get('continuity', 'stable')).data, { value: 'retained across real engine versions' });
-  console.log(`PASS: ${label} ${version} with matching recipe, same preview and retained database record.`);
-};
-async function proveAppSignIn(username, expectedId) {
-  const response = await appAuth("/username-password/sign-in", { username, password: appPassword });
-  assert.equal(response.status, 200, "The upgraded App authenticates the account created by its previous engine");
-  assert.equal((await response.json()).userId, expectedId);
-}
-
-if (dataFormatOf(from) === dataFormatOf(to)) {
-  await verifySelected(await underTraffic(() => client.projects.upgrade(id, { engineVersion: to }), "App recipe upgrade"), to, "live App upgrade");
-  await proveAppSignIn(legacyUsername, originalAppAccount);
-  const binaryRollbackProbe = await appAuth("/username-password/sign-up", { username: "candidate-writer", password: appPassword });
-  assert.equal(binaryRollbackProbe.status, 200, "Candidate Auth accepts a distinct disposable account write");
-  const candidateWriterId = (await binaryRollbackProbe.json()).userId;
-  await verifySelected(await underTraffic(() => client.projects.switchVersion(id, from), "App rollback"), from, "live App selection");
-  const rollbackUsername = "rollback-writer";
-  if (fromUsesZelavisAuth) {
-    const rollbackAccount = await appAuth("/username-password/sign-up", { username: rollbackUsername, password: appPassword });
-    assert.equal(rollbackAccount.status, 200, "The prior engine can write after rollback");
-    const rollbackId = (await rollbackAccount.json()).userId;
-    await verifySelected(await client.projects.upgrade(id, { engineVersion: to }), to, "App upgrade after rollback");
-    await proveAppSignIn(legacyUsername, originalAppAccount);
-    await proveAppSignIn(rollbackUsername, rollbackId);
-    await proveAppSignIn("candidate-writer", candidateWriterId);
-    console.log("PASS: released App accounts survive upgrade, rollback and re-upgrade across Zelavis Auth releases.");
-  } else {
-    const rollbackAccount = await appAuth("/sign-up/password", { identifier: rollbackUsername, password: appPassword });
-    assert.equal(rollbackAccount.status, 201, "The prior engine can write after rollback");
-    const rollbackId = (await rollbackAccount.json()).account.id;
-    // Traffic was held open during the first upgrade and the rollback. Reopen from the prior engine's write
-    // and check which Auth records the candidate serves after rebuilding.
-    await verifySelected(await client.projects.upgrade(id, { engineVersion: to }), to, "App upgrade after rollback");
-    await proveAppSignIn(legacyUsername, originalAppAccount);
-    await proveAppSignIn(rollbackUsername, rollbackId);
-    const lostWrite = await appAuth("/username-password/sign-in", { username: "candidate-writer", password: appPassword });
-    assert.equal(lostWrite.status, 404, "The documented rebuild replaces candidate-only writes after the old engine writes");
-    await lostWrite.body?.cancel();
-    console.log("PASS: released App account signs in after upgrade and the rollback rebuild imports the prior engine's new account.");
-  }
-} else {
-  // The two engines write different data layouts, so a running App is never switched in place: the plain request is refused and
-  // the explicit restart stops the App, migrates its data (the earlier layout stays beside it) and starts it on the new engine.
-  // That has downtime by design, so it is not run under traffic; it must still finish within the same deadline.
-  await assert.rejects(client.projects.switchVersion(id, to), { status: 409 }, 'A running App is not switched across a data layout');
-  assert.equal((await descriptor(id)).engine.runtime.version, from, 'The refused switch changed nothing');
-  const crossingStarted = Date.now();
-  const crossed = await client.projects.upgrade(id, { engineVersion: to, restart: true });
-  assert.ok(Date.now() - crossingStarted < 90_000, 'The restarting layout switch finishes within the deadline');
-  assert.deepEqual([crossed.dataMigration?.from, crossed.dataMigration?.to], [dataFormatOf(from), dataFormatOf(to)], 'The migration is reported');
-  assert.ok((await readdir(`/var/lib/zelavis/projects/${id}/.zelavis`)).some(name => name.startsWith(`data.format-${dataFormatOf(from)}-`)), 'A non-empty App retains its pre-upgrade backup beside the migrated data');
-  await verifySelected(crossed, to, 'App selection across a data layout change (stop, migrate, start)');
-  await proveAppSignIn(legacyUsername, originalAppAccount);
-}
-await rotateOwnerClient();
-for (const version of ['latest', '^2.0.0', '99.0.0']) await assert.rejects(client.projects.switchVersion(id, version), { status: 400 });
-const historical = await client.projects.create({ id: 'explicit-historical', name: 'Historical', engineVersion: from, start: false });
-assert.equal(historical.engineVersion, from); assert.equal((await descriptor(historical.id)).engine.runtime.version, from);
-for (const version of [to, from]) {
-  const changed = await client.projects.switchVersion(historical.id, version);
-  assert.equal(changed.runtime.status, 'stopped');
-  assert.equal((await descriptor(historical.id)).engine.runtime.version, version);
-}
-assert.equal((await client.projects.start(historical.id)).runtime.status, 'running');
 const native = (await client.isolation.list()).host;
 const compatibleMode = ['microvm', 'hardened-os'].find(mode => native.isolationModes?.some(option =>
   option.id === mode && option.available && option.executable && option.state === 'ready')) ?? 'process';
-const latest = await client.projects.create({ id: 'explicit-latest', name: 'Latest', start: false });
-assert.equal(latest.engineVersion, to);
-assert.equal(latest.isolationMode, compatibleMode);
-if (compatibleMode === 'process') {
-  assert.equal((await descriptor(latest.id)).engine.runtime.version, to);
-} else {
-  assert.equal((await client.projects.start(latest.id)).runtime.status, 'running');
-  assert.equal((await projectClient(latest.id).runtime.config()).capabilities.database.available, true);
+if (sourceSupportsNative) {
+  const choices = await client.projects.versions(id);
+  assert.equal(choices.current, from);
+  assert.ok(choices.versions.some(entry => entry.version === from && entry.status === 'available'));
+  assert.ok(choices.versions.some(entry => entry.version === to && entry.status === 'available'));
+  const dataFormatOf = version => choices.versions.find(entry => entry.version === version).dataFormat;
+  const verifySelected = async (switched, version, label) => {
+    assert.equal(switched.runtime.status, 'running');
+    assert.equal(switched.preview.port, app.preview.port);
+    const selected = await descriptor(id);
+    assert.equal(selected.engine.runtime.version, version);
+    assert.equal((await executingVersion()).version, version, 'Plugin code inside the executing engine must report the selected real npm version');
+    assert.equal(switched.kind, 'zelavis');
+    assert.equal(switched.runtimeKind, 'native');
+    assert.equal(switched.recipe, undefined);
+    assert.equal(switched.engineVersion, version);
+    assert.deepEqual((await data().documents.get('continuity', 'stable')).data, { value: 'retained across real engine versions' });
+    console.log(`PASS: ${label} ${version} with matching engine, no recipe, same preview and retained database record.`);
+  };
+  async function proveAppSignIn(username, expectedId) {
+    const response = await appAuth("/username-password/sign-in", { username, password: appPassword });
+    assert.equal(response.status, 200, "The upgraded App authenticates the account created by its previous engine");
+    assert.equal((await response.json()).userId, expectedId);
+  }
+
+  if (dataFormatOf(from) === dataFormatOf(to)) {
+    await verifySelected(await underTraffic(() => client.projects.upgrade(id, { engineVersion: to }), "Native Project engine upgrade"), to, "live native upgrade");
+    await proveAppSignIn(legacyUsername, originalAppAccount);
+    const binaryRollbackProbe = await appAuth("/username-password/sign-up", { username: "candidate-writer", password: appPassword });
+    assert.equal(binaryRollbackProbe.status, 200, "Candidate Auth accepts a distinct disposable account write");
+    const candidateWriterId = (await binaryRollbackProbe.json()).userId;
+    await verifySelected(await underTraffic(() => client.projects.switchVersion(id, from), "Native Project rollback"), from, "live native selection");
+    const rollbackUsername = "rollback-writer";
+    const rollbackAccount = await appAuth("/username-password/sign-up", { username: rollbackUsername, password: appPassword });
+    assert.equal(rollbackAccount.status, 200, "The prior engine can write after rollback");
+    const rollbackId = (await rollbackAccount.json()).userId;
+    await verifySelected(await client.projects.upgrade(id, { engineVersion: to }), to, "native upgrade after rollback");
+    await proveAppSignIn(legacyUsername, originalAppAccount);
+    await proveAppSignIn(rollbackUsername, rollbackId);
+    await proveAppSignIn("candidate-writer", candidateWriterId);
+    console.log("PASS: released native accounts survive upgrade, rollback and re-upgrade across current-format Zelavis releases.");
+  } else {
+    await assert.rejects(client.projects.switchVersion(id, to), { status: 409 }, 'A running native Project is not switched across a data layout');
+    assert.equal((await descriptor(id)).engine.runtime.version, from, 'The refused switch changed nothing');
+    const crossingStarted = Date.now();
+    const crossed = await client.projects.upgrade(id, { engineVersion: to, restart: true });
+    assert.ok(Date.now() - crossingStarted < 90_000, 'The restarting layout switch finishes within the deadline');
+    assert.deepEqual([crossed.dataMigration?.from, crossed.dataMigration?.to], [dataFormatOf(from), dataFormatOf(to)], 'The migration is reported');
+    assert.ok((await readdir(`/var/lib/zelavis/projects/${id}/.zelavis`)).some(name => name.startsWith(`data.format-${dataFormatOf(from)}-`)), 'A non-empty native Project retains its pre-upgrade backup beside the migrated data');
+    await verifySelected(crossed, to, 'native selection across a data layout change (stop, migrate, start)');
+    await proveAppSignIn(legacyUsername, originalAppAccount);
+  }
+  await rotateOwnerClient();
+  for (const version of ['latest', '^2.0.0', '99.0.0']) await assert.rejects(client.projects.switchVersion(id, version), { status: 400 });
+  const historical = await client.projects.create({ id: 'explicit-historical', name: 'Historical', engineVersion: from, start: false });
+  assert.equal(historical.engineVersion, from); assert.equal((await descriptor(historical.id)).engine.runtime.version, from);
+  for (const version of [to, from]) {
+    const changed = await client.projects.switchVersion(historical.id, version);
+    assert.equal(changed.runtime.status, 'stopped');
+    assert.equal((await descriptor(historical.id)).engine.runtime.version, version);
+  }
+  assert.equal((await client.projects.start(historical.id)).runtime.status, 'running');
+  const latest = await client.projects.create({ id: 'explicit-latest', name: 'Latest', start: false });
+  assert.equal(latest.engineVersion, to);
+  assert.equal(latest.isolationMode, compatibleMode);
+  if (compatibleMode === 'process') {
+    assert.equal((await descriptor(latest.id)).engine.runtime.version, to);
+  } else {
+    assert.equal((await client.projects.start(latest.id)).runtime.status, 'running');
+    assert.equal((await projectClient(latest.id).runtime.config()).capabilities.database.available, true);
+  }
+  await client.projects.remove(historical.id);
   await client.projects.remove(latest.id);
+  await client.projects.remove(id);
+} else {
+  // Pre-cut source lacks the direct native Project-role module, so no historical native record entered the candidate.
+  // Prove fresh direct native creation, startup, database read/write, and bad-version refusal on the candidate itself.
+  const freshId = 'fresh-native';
+  const fresh = await client.projects.create({ id: freshId, name: 'Fresh native', start: false });
+  assert.equal(fresh.kind, 'zelavis');
+  assert.equal(fresh.runtimeKind, 'native');
+  assert.equal(fresh.recipe, undefined);
+  assert.equal(fresh.engineVersion, to);
+  assert.equal(fresh.isolationMode, compatibleMode);
+  if (compatibleMode === 'process') {
+    const freshDescriptor = await descriptor(freshId);
+    assert.equal(freshDescriptor.kind, 'zelavis');
+    assert.equal(freshDescriptor.runtimeKind, 'native');
+    assert.equal('recipe' in freshDescriptor, false);
+    assert.equal(freshDescriptor.engine.runtime.version, to);
+  }
+  for (const version of ['latest', '^2.0.0', '99.0.0']) {
+    await assert.rejects(client.projects.create({ id: 'bad-native-version', name: 'Bad native version', engineVersion: version, start: false }), { status: 400 });
+  }
+  for (const version of ['latest', '^2.0.0']) await assert.rejects(client.projects.switchVersion(freshId, version), { status: 400 });
+  await assert.rejects(client.projects.switchVersion(freshId, '99.0.0'), { status: compatibleMode === 'process' ? 400 : 409 });
+  const startedFresh = await client.projects.start(freshId);
+  assert.equal(startedFresh.runtime.status, 'running');
+  assert.equal((await projectClient(freshId).runtime.config()).capabilities.database.available, true);
+  await client.data(freshId).collections.create({ name: 'continuity' });
+  await client.data(freshId).documents.insert('continuity', { id: 'fresh', data: { engine: to } });
+  assert.deepEqual((await client.data(freshId).documents.get('continuity', 'fresh')).data, { engine: to });
+  await client.projects.remove(freshId);
+  console.log(`PASS: separate current-install fresh native Project created, started, verified, and removed on ${to} (source ${from} predates Project-role module).`);
 }
 console.log(`PASS: the dashboard update preserved existing isolation locks; new compatible Native Projects use ${compatibleMode}.`);
 const freshManaged = await client.projects.create({ id: 'fresh-catalogue-wordpress', name: 'Fresh catalogue WordPress', recipeName: '@zelavis/wordpress', installHostPackages: true });
@@ -523,17 +567,31 @@ for (const wikiId of ['installed-catalogue-dokuwiki', 'recreated-catalogue-dokuw
 console.log('PASS: an acquired catalogue recipe runs again for a Project created after the first was deleted.');
 await rotateOwnerClient();
 await client.projects.remove(catalogueApp.id);
-await client.projects.remove(historical.id); await client.projects.remove(latest.id); await client.projects.remove(id);
-const proof = { from, to, acquisition: mode === 'npm' ? 'ordinary authenticated npm update action' : 'local candidate transport; published previous updater',
+const proof = { from, to,
+  nativeEvidence,
+  sourceSupportsNative,
+  projectsTested: sourceSupportsNative
+    ? [id, wp.id, catalogueApp.id, 'explicit-historical', 'explicit-latest', 'fresh-catalogue-wordpress', 'installed-catalogue-dokuwiki', 'recreated-catalogue-dokuwiki']
+    : [wp.id, catalogueApp.id, 'fresh-native', 'fresh-catalogue-wordpress', 'installed-catalogue-dokuwiki', 'recreated-catalogue-dokuwiki'],
+  acquisition: mode === 'npm' ? 'ordinary authenticated npm update action' : 'local candidate transport; published previous updater',
   platformHostPreserved: true, projectProcessesPreserved: agentBefore?.survivable === true,
   agent: { convertedOnce: agentBefore?.survivable !== true, forwardUpdateProved: Boolean(process.env.ZELAVIS_QUALIFY_AGENT_NEXT_VERSION), release: to },
-  parentPreservesAppPin: true,
+  ...(sourceSupportsNative ? {
+    parentPreservesAppPin: true,
+    liveSelection: [to, from],
+    executingEngineVersionsProved: true,
+    dataRetained: true,
+  } : {
+    parentPreservesAppPin: null,
+    nativeContinuityAcrossUpdate: false,
+    freshNativeCreatedOnCandidate: true,
+  }),
   installedTemplatesRefreshed: true,
   productionIngress: { domainRequired: false, dashboardAndAssetsProved: true, enabled: true, proxyProcessPreserved: true, platformSelections: [from, to], continuousHTTP: true },
   managedOpen: { previousStatus: catalogueBeforeStatus, configAfterUpdate: 200, descriptorUnchangedAfterConversion: true, conversionRefreshedTimestamp: agentBefore?.survivable !== true, recipeVersionUnchanged: true, unusedAPIsHidden: true, freshCatalogueProjectProved: true, installedCatalogueRecipeLocksInstall: true },
   managedRecipe: { from: wp.recipe.version, to: integration.recipe.version, historicalFixture: true,
     processesPreserved: true, appFilesAndConfigurationPreserved: true, previewPreserved: true, sdkMenuAndOperationRemovalProved: true, integrationGatewayContinuous: true },
-  liveSelection: [to, from], executingEngineVersionsProved: true, dataRetained: true, requests: counts,
-  artifact: JSON.parse(await readFile(`/opt/zelavis/releases/${to}/runtime-artifact.json`, 'utf8')).digest };
+  requests: counts,
+  artifact: candidateInventory.digest };
 await writeFile('/tmp/zelavis-update-proof.json', JSON.stringify(proof, null, 2));
-console.log(`PASS: published ${from} updates to ${to}; explicit Agent conversion when needed, no refused HTTP requests (${mode}).`);
+console.log(`PASS: published ${from} updates to ${to} (nativeEvidence=${nativeEvidence}); explicit Agent conversion when needed, no refused HTTP requests (${mode}).`);

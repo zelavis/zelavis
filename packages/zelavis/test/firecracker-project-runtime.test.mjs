@@ -12,7 +12,6 @@ import { ZELAVIS_VERSION } from "../dist/version.js";
 const project = {
   id: "tenant-app", name: "Tenant App", kind: "zelavis", runtimeKind: "native", isolationMode: "microvm",
   engineVersion: ZELAVIS_VERSION,
-  recipe: { name: "@zelavis/app", title: "Zelavis App", specifier: "@zelavis/app", version: "1.0.0", runtimeKinds: ["native"] },
 };
 
 async function fixture(t) {
@@ -26,7 +25,7 @@ async function fixture(t) {
   let checksum;
   const control = httpServer(async (req, res) => {
     let response = {};
-    if (req.url === "/health") response = { projectId: project.id, running, version, appVersion: project.recipe.version, migrationVersion: 1 };
+    if (req.url === "/health") response = { projectId: project.id, running, version, migrationVersion: 1 };
     else {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
@@ -75,10 +74,10 @@ async function fixture(t) {
   }
   t.after(async () => { await stop(); await rm(stateDirectory, { recursive: true, force: true }); });
   const projectsDirectory = join(stateDirectory, "projects");
-  const { driver, qualification, migration } = createFirecrackerProjectRuntime({ stateDirectory, projectsDirectory, bundledAppVersion: project.recipe.version, async execute(operation, args) {
+  const { driver, qualification, migration } = createFirecrackerProjectRuntime({ stateDirectory, projectsDirectory, async execute(operation, args) {
     assert.equal(operation, "zelavis.firecracker-project");
     calls.push([args.action, args]);
-    if (args.action === "probe") return { ready: true, version: args.release, appVersion: project.recipe.version };
+    if (args.action === "probe") return { ready: true, version: args.release };
     if (args.action === "start" && !listener.listening) { listener.listen(path); await once(listener, "listening"); }
     if (args.action === "stop" || args.action === "discard") await stop();
     return {};
@@ -88,9 +87,9 @@ async function fixture(t) {
 
 test("Firecracker boots the locked guest and proxies Project ingress separately from management", async t => {
   const { driver, qualification, calls } = await fixture(t);
-  assert.equal(qualification.supports(project.recipe), true);
-  assert.equal(qualification.supports({ ...project.recipe, name: "acme/other" }), false);
-  await driver.prepare(project, project.recipe);
+  assert.equal(qualification.supports({ kind: "zelavis" }), true);
+  assert.equal(qualification.supports({ kind: "recipe", recipe: { name: "acme/other", title: "Other", version: "1.0.0", specifier: "acme/other", runtimeKinds: ["native"] } }), false);
+  await driver.prepare(project, undefined);
   const first = await driver.start(project);
   assert.equal(first.status, "running");
   assert.equal((await driver.status(project.id)).url, first.url);
@@ -132,10 +131,9 @@ test("Firecracker admission refreshes the Agent profile and preflight distinguis
   let available = true;
   const calls = [];
   const { qualification, driver } = createFirecrackerProjectRuntime({
-    bundledAppVersion: project.recipe.version,
     async execute(_, args) {
       calls.push(args.action);
-      if (args.action === "probe") return { ready: available, version: args.release, appVersion: project.recipe.version };
+      if (args.action === "probe") return { ready: available, version: args.release };
       if (args.action === "verify" || args.action === "resume") throw new Error("Missing guest disk");
       return {};
     },

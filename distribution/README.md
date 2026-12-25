@@ -174,9 +174,27 @@ with `pnpm allowlist update` (before qualifying and publishing) and `pnpm allowl
 
 ### Release gates in disposable guests
 
-The update, conversion, history, backups, failover and shards gates run in disposable Docker guests (Debian/systemd for
+The native, update, conversion, history, backups, failover and shards gates run in disposable Docker guests (Debian/systemd for
 the installed ones) limited to 2 CPUs and 4 GiB. Run one gate at a time, never beside another gate or a build.
 `ZELAVIS_HARNESS_KEEP=1` keeps a failed guest for inspection.
+
+- **Clean native release qualification (`pnpm run release:qualify:native`).** Runs on the packed candidate with no
+  source npm package and refuses `ZELAVIS_PROVISIONING_FROM_NPM`, `ZELAVIS_QUALIFY_UPDATE`, `ZELAVIS_HARNESS_SKIP`,
+  `ZELAVIS_QUALIFY_CANDIDATE_VERSION` and `ZELAVIS_QUALIFY_AGENT_NEXT_VERSION`. Creates two native Projects explicitly
+  pinned to the candidate, seals a disposable next-major `.0.0` sibling release, verifies invalid/missing/tampered
+  refusal before selection, runs independent versions simultaneously with distinct users and isolated document data,
+  verifies executing worker `ZELAVIS_VERSION` through the Gateway, exercises parent rollback and child rollback, and
+  removes disposable Projects and the sibling artifact only after the Platform restart check.
+- **Historical separation across the native-recipe cut.** `release:qualify:update` and `release:qualify:conversion`
+  classify the installed source release from its immutable `runtime-artifact.json` inventory (`metadata.projectRole` and
+  `platform/dist/adapters/_node-project-role.js`), never from a package name. Known pre-cut historical sources emit
+  `nativeEvidence: "separate-current-install"`, keep all managed-app/WordPress/Agent/ingress assertions, and prove fresh
+  native Project creation on the candidate instead of feeding a pre-cut native record across the clean break. Two
+  current-format releases run full cross-version native continuity and emit `nativeEvidence: "current-pair"`. In
+  `release:qualify:history`, a separate installation creates the layout-2 native Project on `2.0.0-alpha.42`,
+  verifies the held engine, migrates on `2.0.0-alpha.46`, checks writes across restart, cleans up retained data
+  and removes the Project through that release’s SDK. Only its removal receipt passes to the managed installation.
+  WordPress and DokuWiki follow the original published hops with their original Agent until the candidate update.
 
 - **The shard drill across machines.** `ZELAVIS_QUALIFY_SHARDS_AGENT_SSH=<user>@<host>` (with
   `ZELAVIS_QUALIFY_SHARDS_SSH_KEY=<key file>`) runs `pnpm release:qualify:shards` with its Agent on that machine. The packed
@@ -753,12 +771,11 @@ place an approved, matching `firecracker` and `jailer`, guest `vmlinux`, and the
 guest `rootfs.ext4` under `/etc/zelavis/firecracker/<zelavis-version>/`. Use a KVM
 guest kernel with the virtio block, MMIO, vsock and ext4 support built in. Make the
 profile and its files root-owned and non-writable by other users. Write the exact
-Zelavis version to `VERSION` and the image's bundled `@zelavis/app` version to
-`APP_VERSION`. Record and verify the source digests as part of
+Zelavis version to `VERSION`. Record and verify the source digests as part of
 preparation, then create the profile's `SHA256SUMS` with these exact entries.
 
 ```sh
-sha256sum firecracker jailer vmlinux rootfs.ext4 VERSION APP_VERSION > SHA256SUMS
+sha256sum firecracker jailer vmlinux rootfs.ext4 VERSION > SHA256SUMS
 ```
 
 To assemble the root image, use a minimal systemd Linux root filesystem for the
@@ -768,6 +785,11 @@ scripts disabled at `/opt/zelavis-guest/node_modules`, and its pinned Linux Node
 at `/opt/zelavis-guest/bin/node`. Add the three unit templates from `distribution/firecracker/`
 to `/etc/systemd/system` inside the image. Enable `zelavis-guest.service` for
 `multi-user.target` and create `/var/lib/zelavis/guest` as its data mountpoint.
+Do not reuse a pre-cut guest profile: live guest and hardened systemd qualification
+(`qualify-linux-isolation.sh`, `kvm-preflight.py`, `qualify-kvm-guest.mjs --check`,
+`qualify-kvm-guest.mjs --run-disposable`) require an authorized disposable native Linux
+KVM host with `ZELAVIS_LAB_FILE`. The offline checks (`kvm-guest.test.mjs`) prove
+validation and failure handling only, never live guest execution.
 The unpartitioned ext4 root disk boots read-only. Systemd uses `/run` and `/tmp`
 as tmpfs. For example, from a trusted staged tree `guest-root` with the units enabled:
 

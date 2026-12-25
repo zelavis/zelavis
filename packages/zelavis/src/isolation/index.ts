@@ -27,12 +27,20 @@ export function createIsolationHost(options: Parameters<typeof detectNativeIsola
     storage: options.storage,
     detect: () => detectNativeIsolation(options),
     docker: options.dockerProbe ?? (() => detectDockerEngine(options.host)),
-    supports(mode, recipe, version, owner) {
+    supports(mode, target, version, owner) {
+      if (target.kind === "zelavis") {
+        if (mode === "process") return true;
+        if (mode === "container") return false;
+        if (owner || (version !== undefined && version !== options.engineVersion)) return false;
+        const qualification = mode === "microvm" ? options.microVmQualification : options.hardenedQualification;
+        return qualification?.supports(target) === true;
+      }
+      const recipe = target.recipe;
       if (mode === "process") return recipe.install?.driver !== "oci";
       if (mode === "container") return !owner && !version && recipe.install?.driver === "oci" && !recipe.managed;
       if (owner || (version !== undefined && version !== options.engineVersion)) return false;
       const qualification = mode === "microvm" ? options.microVmQualification : options.hardenedQualification;
-      return qualification?.supports(recipe) === true;
+      return qualification?.supports(target) === true;
     },
     capabilities: mode => mode === "container" ? CONTAINER_CAPABILITIES : capabilitiesForNativeIsolationMode(mode)!,
   };

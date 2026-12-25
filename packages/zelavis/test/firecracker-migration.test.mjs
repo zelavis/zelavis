@@ -55,7 +55,7 @@ async function fixture(t) {
   let discard = () => Promise.resolve();
   const manager = await createProjectManager({
     store, autoReconcile: false, now: () => new Date(time),
-    projectRecipes: [{ service: { name: "@zelavis/app", version: "1.0.0", kind: "app", project: { runtimeKinds: ["native"] } }, specifier: "@zelavis/app", status: "installed", source: "official" }],
+    projectRecipes: [],
     runtime: {
       name: "fixture-project-runtime", runtimeKinds: ["native"], capabilities: () => ({ statelessRuntimeReplicas: false }),
       async prepare() {}, async close() {},
@@ -84,7 +84,7 @@ async function fixture(t) {
   });
   t.after(() => manager.close());
   async function create(id, optIn = true) {
-    const project = await manager.create({ id, name: id, recipeName: "@zelavis/app" });
+    const project = await manager.create({ id, name: id });
     assert.equal(project.runtime.status, "running");
     if (optIn) await manager.setFirecrackerMigration(id, POLICY);
     if (optIn) await store.set("project-firecracker-traffic", id, { revision: (await manager.firecrackerMigration(id)).migration.revision, samples: [2, 3, 4].map((hour, index) => ({

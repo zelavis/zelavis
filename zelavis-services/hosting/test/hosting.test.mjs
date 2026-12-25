@@ -62,7 +62,8 @@ test("plan saves write scoped Auth roles and enforce optimistic revisions and de
   const refused = await send("PUT", path, { ...starter, projectPermissions: ["project.view", "projects.create"] });
   assert.equal(refused.status, 409, JSON.stringify(refused));
   assert.equal(refused.body.error, "permission_not_delegable");
-  assert.equal((await send("PUT", path, { ...starter, limits: { projects: 21 } })).status, 400);
+  assert.equal((await send("PUT", path, { ...starter, limits: { projects: 21, zelavis: true } })).status, 400);
+  assert.equal((await send("PUT", path, { ...starter, limits: { projects: 2, zelavis: false } })).status, 400);
   const saved = await send("PUT", path, starter);
   assert.equal(saved.status, 200, JSON.stringify(saved));
   const catalogue = await send("GET", "/auth/roles");
@@ -125,6 +126,19 @@ test("eight competing creates allocate exactly two slots, and deleting a billed 
   await assert.rejects(member.client.projects.create({ name: "Direct create" }), expectHttp(403));
   const create = input => member.client.plugins.hosting.projects.create(input);
   await assert.rejects(create({ name: "Unavailable recipe", recipeName: "@zelavis/wordpress" }), expectHttp(409, "recipe_not_in_plan"));
+  const forged = await send("POST", `${hosting}/projects`, { name: "Forged kind", kind: "zelavis" }, { id: member.id, type: "user" });
+  assert.equal(forged.status, 400, JSON.stringify(forged));
+  // Omitting recipeName on a recipe-only plan must not bypass limits via native creation.
+  const planBefore = (await member.client.plugins.hosting.subscription.get()).plan;
+  const recipeOnly = await send("PUT", `${hosting}/plans/starter`, {
+    ...starter, limits: { projects: 2, zelavis: false, recipes: ["@zelavis/wordpress"] }, updatedAt: planBefore.updatedAt,
+  });
+  assert.equal(recipeOnly.status, 200, JSON.stringify(recipeOnly));
+  await assert.rejects(create({ name: "No native allowed" }), expectHttp(409, "recipe_not_in_plan"));
+  const restoredPlan = await send("PUT", `${hosting}/plans/starter`, {
+    ...starter, updatedAt: recipeOnly.body.plan.updatedAt,
+  });
+  assert.equal(restoredPlan.status, 200, JSON.stringify(restoredPlan));
   // The generic SDK discovers before dispatch. One discovery request per call is allowed to finish before the concurrent mutation.
   const calls = await Promise.all(Array.from({ length: 8 }, (_, index) =>
     send("POST", `${hosting}/projects`, { name: `Billed ${index}` }, { id: member.id, type: "user" })));

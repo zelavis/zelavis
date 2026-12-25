@@ -72,8 +72,8 @@ test("a Project's standby follows its writer, answers 503 until promoted, then s
     zv = new Zelavis({ adapter: nodeAdapter({ dataDirectory: join(root, "platform"), masterSecretProvider }) });
 
     // The writer: a real App Project on the Platform, under its lease.
-    assert.equal((await json("POST", "/projects", { id: "leased", name: "Leased", recipeName: "@zelavis/app", start: true })).status, 201);
-    assert.equal((await json("POST", "/projects", { id: "other", name: "Other", recipeName: "@zelavis/app", start: false })).status, 201);
+    assert.equal((await json("POST", "/projects", { id: "leased", name: "Leased", start: true })).status, 201);
+    assert.equal((await json("POST", "/projects", { id: "other", name: "Other", start: false })).status, 201);
     await until(async () => (await json("GET", "/projects/leased")).body?.project?.runtime?.status, (status) => status === "running", "the writer to run");
     const first = await until(lease, (value) => value?.owner === "node-a", "the writer's lease");
     assert.equal(first.epoch, 1);

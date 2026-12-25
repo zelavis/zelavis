@@ -290,7 +290,7 @@ export function createLocalRuntimeServiceImporter(
 // ---------------------------------------------------------------------------
 
 /**
- * The distribution carries its first-party services — `@zelavis/app`, `@zelavis/auth`,
+ * The distribution carries its first-party services — `@zelavis/auth`,
  * `@zelavis/marketplace`, `@zelavis/ui` — inside its own `services/` folder.
  *
  * Resolving them by bare name through `import.meta.resolve` looks in
@@ -542,7 +542,6 @@ export function loadOfficialServiceCatalog(): Promise<
   readonly ZelavisServiceRegistryEntry<ZelavisServiceSetupContext>[]
 > {
     return present(integration(() => loadBundledServiceCatalog([
-    { name: "@zelavis/app", status: "available", order: 0 },
     { name: "@zelavis/marketplace", status: "installed", order: 10 },
     { name: "@zelavis/auth", status: "installed", order: 20 },
   ])));

@@ -47,8 +47,7 @@ test("a remote Agent installs and runs a real locked Zelavis App Project", { tim
   try {
     const created = await zv.fetch(new Request("http://localhost/zelavis/api/v1/runtime/projects", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: "remote-app", name: "Remote App",
-        recipeName: "@zelavis/app", start: false }),
+      body: JSON.stringify({ id: "remote-app", name: "Remote App", start: false }),
     }), OWNER);
     assert.equal(created.status, 201, await created.clone().text());
     agent = await createRemoteProjectAgent({
@@ -78,9 +77,11 @@ test("a remote Agent installs and runs a real locked Zelavis App Project", { tim
       nodeId: token.nodeId, placement: token, authority: startAuthority });
     const remoteProject = JSON.parse(await readFile(join(agentData, "projects",
       "remote-app", "project.json"), "utf8"));
-    assert.equal(remoteProject.recipe.artifact.digest, JSON.parse(await readFile(
+    assert.equal(remoteProject.kind, "zelavis");
+    assert.equal(remoteProject.recipe, undefined);
+    assert.equal(remoteProject.engineVersion, JSON.parse(await readFile(
       join(platformData, "projects", "remote-app", "project.json"), "utf8",
-    )).recipe.artifact.digest);
+    )).engineVersion);
     const stopAuthority = await dispatcher.authorizeDispatch({ action: "stop", placement: token });
     await dispatcher.dispatchStopFenced({ projectId: token.projectId,
       nodeId: token.nodeId, placement: token, authority: stopAuthority });
@@ -115,7 +116,7 @@ test("a remote Agent runs a Project as its writer's standby from a signed, place
   let agent;
   try {
     assert.equal((await zv.fetch(new Request("http://localhost/zelavis/api/v1/runtime/projects", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "standby-app", name: "Standby App", recipeName: "@zelavis/app", start: false }),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "standby-app", name: "Standby App", start: false }),
     }), OWNER)).status, 201);
     agent = await createRemoteProjectAgent({ dataDirectory: join(root, "agent"), host: "localhost", port: 0, keyPem, certPem, trust: () => trust, agentId: "agent-b", nodeId: "node-b" });
     const dispatcher = createHttpsProjectDispatcher({ localNodeId: "node-a", projectsDirectory: join(root, "platform", "projects"), keyId: "platform-test", privateKey,

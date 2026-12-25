@@ -245,7 +245,7 @@ test("a Platform role gives a customer exactly its assigned Projects, and edits 
   const password = "password for custom role assignments";
   const anonymous = client();
   const owner = client((await anonymous.auth.bootstrap.claim({ bootstrapToken, username: "owner", password })).tokens.accessToken);
-  for (const id of ["p", "q", "r"]) await owner.projects.create({ id, name: id, recipeName: "@zelavis/app", start: false });
+  for (const id of ["p", "q", "r"]) await owner.projects.create({ id, name: id, start: false });
   await owner.auth.registration.setSettings({ enabled: true, expectedRevision: 0 });
   const login = { username: "customer", password };
   const { userId } = await anonymous.auth.usernamePassword.signUp(login);
@@ -288,8 +288,8 @@ test("an App's roles are managed through the exact Gateway routes and give App u
   const client = (token) => createZelavisClient({ baseUrl: origin, fetch: through, ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}) });
   const password = "password for App custom roles";
   const owner = client((await client().auth.bootstrap.claim({ bootstrapToken, username: "owner", password })).tokens.accessToken);
-  const project = await owner.projects.create({ id: "roles-app", name: "App", recipeName: "@zelavis/app" });
-  await owner.projects.create({ id: "other-app", name: "Other", recipeName: "@zelavis/app", start: false });
+  const project = await owner.projects.create({ id: "roles-app", name: "App" });
+  await owner.projects.create({ id: "other-app", name: "Other", start: false });
   await owner.projects.setRegistrationSettings(project.id, { enabled: true, expectedRevision: 0 });
   const app = createZelavisClient({ baseUrl: project.runtime.url });
   const { userId } = await app.auth.usernamePassword.signUp({ username: "person", password });

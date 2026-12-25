@@ -120,12 +120,12 @@ export const agenticFeatures: readonly AgenticFeature[] = [
 	{
 		id: 'app',
 		label: 'App Creation',
-		badge: 'Recipe Lock',
+		badge: 'Engine Pin',
 		userPrompt:
-			'Zelavis, spin up a multi-tenant B2B workspace called "Northstar". Lock it to the latest Zelavis App recipe with 4 physical shards, an isolated Node process envelope, and a Fuzor marketing storefront.',
+			'Zelavis, spin up a multi-tenant B2B workspace called "Northstar". Pin it to the latest Zelavis engine with 4 physical shards, an isolated Node process envelope, and a Fuzor marketing storefront.',
 		agentStatus: 'Fabric Verified · Generation Lease Acquired',
 		agentSteps: [
-			'Provisioned project recipe @zelavis/app@1.0.4 (locked)',
+			'Provisioned native Zelavis Project pinned to engine 2.0.0',
 			'Configured 64 virtual shard ranges across 4 SQLite files',
 			'Mounted Project Gateway proxy at /projects/northstar/*',
 			'Initialized isolated Node child process (pid: 14920)',
@@ -139,11 +139,8 @@ export const agenticFeatures: readonly AgenticFeature[] = [
 		codeTitle: 'project.manifest.json · .zelavis/projects/northstar/',
 		codeSnippet: `{
   "project": "northstar",
-  "recipe": {
-    "name": "@zelavis/app",
-    "version": "1.0.4",
-    "locked": true
-  },
+  "kind": "zelavis",
+  "engineVersion": "2.0.0",
   "runtime": {
     "driver": "node-process",
     "pid": 14920,

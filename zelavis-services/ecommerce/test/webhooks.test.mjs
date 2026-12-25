@@ -51,7 +51,7 @@ test("a hosted native App accepts its signed service callback through public ing
   const { publicRequestFromPrivateAuth } = await import("../../../packages/zelavis/dist/platform/project-public-auth.js");
   const f = await billing(t);
   const reference = (await checkout(f)).body.checkout.reference;
-  const options = { rootPath: "/zelavis", projects: { listOwned: async () => [] }, project: { id: "app", recipe: { name: "@zelavis/app" }, runtime: { status: "running", url: "http://127.0.0.1:45678" } }, fetchSite: (url, init) => {
+  const options = { rootPath: "/zelavis", projects: { listOwned: async () => [] }, project: { id: "app", kind: "zelavis", runtime: { status: "running", url: "http://127.0.0.1:45678" } }, fetchSite: (url, init) => {
     const request = publicRequestFromPrivateAuth(new Request(url, init));
     assert.ok(request);
     return f.runtime.fetch(request);

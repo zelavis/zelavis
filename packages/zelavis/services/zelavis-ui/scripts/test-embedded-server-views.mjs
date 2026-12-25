@@ -1038,12 +1038,12 @@ async function qualify() {
     await qualifyManagement(request, errors, accountBase, "", false, accountSmtp);
     const { revision } = await request("/auth/registration/settings");
     await request("/auth/registration/settings", "PUT", { enabled: false, expectedRevision: revision });
-    await request("/runtime/projects", "POST", { id: "invitation-lab", name: "Invitation laboratory", recipeName: "@zelavis/app", start: false });
-    await request("/runtime/projects", "POST", { id: "uninvited-lab", name: "Uninvited laboratory", recipeName: "@zelavis/app", start: false });
+    await request("/runtime/projects", "POST", { id: "invitation-lab", name: "Invitation laboratory", start: false });
+    await request("/runtime/projects", "POST", { id: "uninvited-lab", name: "Uninvited laboratory", start: false });
     await qualifyInvitations(page, accountSmtp, { base: accountBase, app: false, projectId: "invitation-lab", projectName: "Invitation laboratory" });
     return;
   }
-  await request("/runtime/projects", "POST", { id: "view-lab", name: "View laboratory", recipeName: "@zelavis/app", start: true });
+  await request("/runtime/projects", "POST", { id: "view-lab", name: "View laboratory", start: true });
   const proxy = "/runtime/projects/view-lab/proxy/zelavis/api/v1";
   for (let attempt = 0; attempt < 150; attempt++) {
     const response = await fetch(api + proxy + "/runtime/config", { headers: { cookie: `zelavis_access=${session}` } });
@@ -1126,7 +1126,7 @@ async function qualify() {
     assert.equal(await platformToggle.isChecked(), false);
     assert.equal(await platformSave.isDisabled(), true);
 
-    await request("/runtime/projects", "POST", { id: "view-sibling", name: "Sibling laboratory", recipeName: "@zelavis/app", start: false });
+    await request("/runtime/projects", "POST", { id: "view-sibling", name: "Sibling laboratory", start: false });
     await operator.goto(`${uiOrigin}/zelavis/projects/view-sibling/auth`);
     await operator.getByText('Project "view-sibling" is not running.', { exact: true }).waitFor({ timeout: 5000 }).catch(async error => {
       console.error("Stopped Auth:", await operator.locator("body").innerText(), errors);

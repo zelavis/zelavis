@@ -221,6 +221,19 @@ command tree.
   endpoint. A current installer receipt covers create/package installs; plain
   npm/source copies without one use their originating lifecycle. The inventory
   includes installer/data locks and the Platform ownership record.
+- `ha cutover --target <absolute-path> [--installation-id <id>] [--instance <name>] [--prefix <path>] [--user] [--dry-run] [--json]`
+  performs a host-local, zero-downtime live storage cutover of a running
+  standalone Platform onto a mounted replicated HA volume (such as DRBD 9)
+  without dropping HTTP requests or restarting Projects. It pre-syncs cold
+  directories online, pauses HTTP admission through the persistent host's
+  handover state machine, transfers and verifies SQLite stores via
+  `VACUUM INTO` + `PRAGMA quick_check` + record-count parity while keeping
+  node-local Agent, Project, and control socket paths off the replicated
+  volume, activates the engine against the target mount, and commits updated
+  inventory (`installation.json`, `runtime.json`, `zelavis.env`) via a
+  nonce-bound transaction. Any failure rolls back automatically to the
+  untouched source directory. Host-local only; no HTTP endpoint exists. See
+  [Zero-Downtime Scaling and HA](/advanced-architecture/scaling-and-ha-progression/).
 
 ## Host-local install and doctor
 

@@ -158,7 +158,7 @@ test("the isolation runtime hands a driver the placement it starts under and let
   });
   const project = {
     id: "site-a", name: "Site A", kind: "zelavis", runtimeKind: "native", isolationMode: "process",
-    recipe: { name: "@zelavis/app", title: "App", version: "1.0.0", specifier: "@zelavis/app", runtimeKinds: ["native"] },
+    engineVersion: "1.0.0",
   };
   await store.set("projects", project.id, project);
   const token = { projectId: "site-a", nodeId: "local", ownerSession: "s1", epoch: 3 };
@@ -450,8 +450,7 @@ test("Node adapter registers shipped Project recipes and persists Platform Store
     assert.equal(first.subsystems.storage, false);
     assert.equal(first.subsystems.workloads, false);
     assert.equal(first.metadata.role, "platform");
-    assert.equal(appService?.service.kind, "app");
-    assert.equal(appService?.source, "official");
+    assert.equal(appService, undefined);
     // Offered from the marketplace's list, never bundled: the Platform does not
     // ship it, so it cannot be an official (host-bundled) entry.
     assert.notEqual(wordpressService?.source, "official");
@@ -474,12 +473,10 @@ test("Node adapter registers shipped Project recipes and persists Platform Store
     const body = await response.json();
 
     assert.equal(response.status, 200);
-    assert.equal(body.projectRecipes[0].name, "@zelavis/app");
-    assert.equal(body.projectRecipes[0].source, "official");
-    assert.deepEqual(body.projectRecipes[0].runtimeKinds, ["native"]);
-    // The bundled recipe, then whatever the marketplace's list offers to
-    // install; nothing else is a recipe this Platform can create from.
-    for (const recipe of body.projectRecipes.slice(1)) {
+    // Only what the marketplace's list offers to install; native Zelavis
+    // Projects need no recipe entry.
+    assert.equal(body.projectRecipes.some((recipe) => recipe.name === "@zelavis/app"), false);
+    for (const recipe of body.projectRecipes) {
       assert.equal(recipe.status, "available", recipe.name);
       assert.equal(recipe.source, "community", recipe.name);
     }
@@ -492,19 +489,19 @@ test("Node adapter registers shipped Project recipes and persists Platform Store
   }
 });
 
-test("Project manager preserves an older Zelavis App release lock when the Platform is newer", async () => {
+test("Project manager preserves an older recipe release lock when the Platform is newer", async () => {
   const store = createMemorySystemStore();
   const prepared = new Set();
   const appService = {
     service: {
-      name: "@zelavis/app",
+      name: "@acme/app",
       kind: "app",
       version: "1.0.1-alpha.2",
-      marketplace: { title: "Zelavis App" },
+      marketplace: { title: "Acme App" },
     },
-    specifier: "@zelavis/app",
+    specifier: "@acme/app",
     status: "installed",
-    source: "official",
+    source: "community",
   };
   const runtime = {
     name: "test-runtime",
@@ -527,8 +524,8 @@ test("Project manager preserves an older Zelavis App release lock when the Platf
     }),
     async prepare(project, app) {
       assert.equal(project.id, "older-app");
-      assert.equal(app.name, "@zelavis/app");
-      assert.equal(app.specifier, "@zelavis/app");
+      assert.equal(app.name, "@acme/app");
+      assert.equal(app.specifier, "@acme/app");
       assert.equal(app.version, "0.9.0");
       prepared.add(project.id);
     },
@@ -556,13 +553,13 @@ test("Project manager preserves an older Zelavis App release lock when the Platf
   await store.set("projects", "older-app", {
     id: "older-app",
     name: "Older App",
-    kind: "zelavis",
+    kind: "acme-app",
     recipe: {
-      name: "@zelavis/app",
-      title: "Zelavis App",
+      name: "@acme/app",
+      title: "Acme App",
       runtimeKinds: ["native"],
       version: "0.9.0",
-      specifier: "@zelavis/app",
+      specifier: "@acme/app",
     },
     desiredState: "stopped",
     runtime: {
@@ -583,8 +580,8 @@ test("Project manager preserves an older Zelavis App release lock when the Platf
   const stored = (await store.get("projects", "older-app")).value;
 
   assert.equal(project.runtime.status, "running");
-  assert.equal(stored.recipe.name, "@zelavis/app");
-  assert.equal(stored.recipe.specifier, "@zelavis/app");
+  assert.equal(stored.recipe.name, "@acme/app");
+  assert.equal(stored.recipe.specifier, "@acme/app");
   assert.equal(stored.recipe.version, "0.9.0");
   assert.deepEqual(stored.recipe.runtimeKinds, ["native"]);
   assert.equal(stored.app, undefined);
@@ -598,17 +595,6 @@ test("Project startup reconciliation is bounded and closes through the runtime d
   let activeStarts = 0;
   let maxActiveStarts = 0;
   let closeCalls = 0;
-  const appService = {
-    service: {
-      name: "@zelavis/app",
-      kind: "app",
-      version: "1.0.1-alpha.2",
-      marketplace: { title: "Zelavis App" },
-    },
-    specifier: "@zelavis/app",
-    status: "installed",
-    source: "official",
-  };
   const runtime = {
     name: "bounded-runtime",
     startupConcurrency: 1,
@@ -664,12 +650,7 @@ test("Project startup reconciliation is bounded and closes through the runtime d
       id,
       name: id,
       kind: "zelavis",
-      recipe: {
-        name: "@zelavis/app",
-        title: "Zelavis App",
-        version: "1.0.1-alpha.2",
-        specifier: "@zelavis/app",
-      },
+      engineVersion: "1.0.1-alpha.2",
       desiredState: "running",
       runtime: { driver: runtime.name, status: "stopped" },
       createdAt: "2026-08-23T08:15:14.633Z",
@@ -679,7 +660,6 @@ test("Project startup reconciliation is bounded and closes through the runtime d
 
   const manager = await createProjectManager({
     store,
-    projectRecipes: [appService],
     runtime,
   });
   await manager.reconcile();
@@ -696,17 +676,6 @@ test("Project deletion persists progress and resumes unfinished cleanup after re
   const cleanupCalls = [];
   let failCleanup = true;
   let destroyCalls = 0;
-  const appService = {
-    service: {
-      name: "@zelavis/app",
-      kind: "app",
-      version: "1.0.1-alpha.2",
-      marketplace: { title: "Zelavis App" },
-    },
-    specifier: "@zelavis/app",
-    status: "installed",
-    source: "official",
-  };
   const runtime = {
     name: "deletion-runtime",
     startupConcurrency: 1,
@@ -766,7 +735,6 @@ test("Project deletion persists progress and resumes unfinished cleanup after re
 
   const first = await createProjectManager({
     store,
-    projectRecipes: [appService],
     runtime,
     cleanupParticipants,
   });
@@ -799,7 +767,6 @@ test("Project deletion persists progress and resumes unfinished cleanup after re
 
   const resumed = await createProjectManager({
     store,
-    projectRecipes: [appService],
     runtime,
     cleanupParticipants,
   });
@@ -834,7 +801,6 @@ test("Node adapter creates independently persisted Zelavis App runtimes", async 
       body: JSON.stringify({
         id: "docker-is-not-enabled",
         name: "Docker Is Not Enabled",
-        recipeName: "@zelavis/app",
         isolationMode: "container",
       }),
     });
@@ -864,12 +830,13 @@ test("Node adapter creates independently persisted Zelavis App runtimes", async 
       const response = await runtimeRequest("/projects", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id, name, recipeName: "@zelavis/app" }),
+        body: JSON.stringify({ id, name }),
       });
       const body = await response.json();
 
       assert.equal(response.status, 201, JSON.stringify(body));
-      assert.equal(body.project.recipe.name, "@zelavis/app");
+      assert.equal(body.project.kind, "zelavis");
+      assert.equal("recipe" in body.project, false);
       assert.equal(body.project.runtime.status, "running");
       assert.match(body.project.runtime.url, /^http:\/\/127\.0\.0\.1:\d+$/);
       projectRuntimeUrls.set(id, body.project.runtime.url);

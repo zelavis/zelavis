@@ -2,6 +2,12 @@
 # Invoked only inside the disposable systemd container by the harness.
 set -eu
 [ "${ZELAVIS_PROVISIONING_DISPOSABLE:-}" = 1 ] && [ -e /.dockerenv ] || exit 2
+if [ "${ZELAVIS_QUALIFY_NATIVE:-}" = 1 ]; then
+  if [ -n "${ZELAVIS_PROVISIONING_FROM_NPM:-}${ZELAVIS_QUALIFY_UPDATE:-}${ZELAVIS_HARNESS_SKIP:-}${ZELAVIS_QUALIFY_CANDIDATE_VERSION:-}${ZELAVIS_QUALIFY_AGENT_NEXT_VERSION:-}" ]; then
+    printf 'FAIL: release:qualify:native forbids conflicting provisioning, skip, or update overrides.\n' >&2
+    exit 1
+  fi
+fi
 cd /opt
 node_version=$(sed -n 's/.*"nodeVersion": "\([^"]*\)".*/\1/p' /workspace/distribution/release.json)
 case "$(uname -m)" in aarch64) architecture=arm64 ;; x86_64) architecture=x64 ;; *) exit 2 ;; esac
@@ -179,6 +185,9 @@ for attempt in $(seq 1 60); do
   if curl -fsS --max-time 2 http://127.0.0.1:3000/zelavis/api/v1/auth/bootstrap >/dev/null; then break; fi
   sleep 1
 done
+if [ -z "${ZELAVIS_QUALIFY_UPDATE:-}" ] && [ -z "${ZELAVIS_PROVISIONING_FROM_NPM:-}" ]; then
+  "$NODE" /workspace/zelavis-services/wordpress/scripts/check-runtime-handover.mjs cleanup
+fi
 runuser -u zelavis -- env ZELAVIS_PROVISIONING_DISPOSABLE=1 ZELAVIS_QUALIFY_UPDATE="${ZELAVIS_QUALIFY_UPDATE:-}" "$NODE" "$CHECK" verify-preview
 /opt/zelavis/current/bin/zelavis doctor --json
 # Prove complete removal restores a policy that normal host maintenance can use.

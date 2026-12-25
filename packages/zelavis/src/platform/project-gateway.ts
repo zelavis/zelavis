@@ -558,7 +558,7 @@ export function createProjectForwarder(
     // AProject placed on another node has no runtime URL here: its Agent verifies a signed request and forwards it.
     const remote = yield* integration(() => projects.remoteRoute?.(project.id));
     if (remote) return yield* forwardRemote(project.id, remote, options);
-    const managedRestoreMatch = options.request.method === "POST" && project.recipe.managed
+    const managedRestoreMatch = options.request.method === "POST" && project.recipe?.managed
       ? /^zelavis\/api\/v1\/database\/maintenance\/backup-schedules\/([^/]+)\/runs\/([^/]+)\/restore$/.exec(options.wildcardPath.replace(/^\/+/, ""))
       : null;
     if (managedRestoreMatch) {
@@ -656,7 +656,7 @@ export function createProjectForwarder(
     // signed with a per-runtime secret, carrying the caller's own Project
     // permissions rather than a wildcard, so proxying never amplifies
     // authority.
-    const authority = frontend || (project.recipe.managed && !controlPlane)
+    const authority = frontend || (project.recipe?.managed && !controlPlane)
       ? undefined
       : yield* integration(() => projects.signGatewayAuthority(project.id, {
           projectId: project.id,

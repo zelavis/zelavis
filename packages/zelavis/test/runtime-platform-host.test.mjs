@@ -28,7 +28,7 @@ test("ordinary Platform startup remains ready when a desired-running Project can
     const store = createLocalSqliteSystemStore({ filename: join(directory, "system", "zelavis.sqlite") });
     const now = new Date().toISOString();
     await store.set("projects", "broken", { id: "broken", name: "Broken", kind: "zelavis", runtimeKind: "native",
-      recipe: { name: "@zelavis/app", title: "Zelavis App", version: "0.0.1", specifier: "@zelavis/app", runtimeKinds: ["native"] },
+      engineVersion: "0.0.1",
       desiredState: "running", runtime: { driver: "native", status: "running", url: "http://127.0.0.1:1" }, createdAt: now, updatedAt: now });
     await store.close();
     const host = await Effect.runPromise(createNodePlatformHost({ dataDirectory: directory, host: "127.0.0.1", initial: old,
@@ -138,7 +138,7 @@ for (const [failedActivation, lostReply] of [[false, false], [true, false], [fal
     await anonymous.json("/auth/bootstrap", { method: "POST", body: { bootstrapToken, username: "owner", password: "correct horse battery staple" } });
     const { tokens: session } = await anonymous.auth.usernamePassword.signIn({ username: "owner", password: "correct horse battery staple" });
     const owner = createZelavisClient({ baseUrl: url, headers: { authorization: `Bearer ${session.accessToken}` } });
-    await owner.projects.create({ id: "one", name: "One", recipeName: "@zelavis/app", start: false });
+    await owner.projects.create({ id: "one", name: "One", start: false });
     const frontend = join(directory, "projects", "one", ".zelavis", "services", "site");
     await mkdir(join(frontend, "dist"), { recursive: true });
     await writeFile(join(frontend, "package.json"), JSON.stringify({ name: "@test/site", version: "1.0.0", zelavis: { kind: "frontend", frontend: { runtime: "static", bundle: "dist" } } }));

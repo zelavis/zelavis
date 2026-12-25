@@ -29,8 +29,9 @@ const fields = {
   }),
   limits: Schema.Struct({
     projects: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maximumProjects })),
+    zelavis: Schema.Boolean,
     recipes: Schema.optional(Schema.Array(RecipeName).check(Schema.isBetweenLength(1, 20), Schema.isUnique())),
-  }),
+  }).check(Schema.makeFilter(limits => limits.zelavis || (limits.recipes !== undefined && limits.recipes.length > 0))),
   projectPermissions: Schema.Array(Schema.String).check(Schema.isBetweenLength(1, 30), Schema.isUnique()),
   active: Schema.Boolean,
 };
@@ -44,7 +45,7 @@ const plans = table("hosting_plans", Schema.decodeUnknownSync(Schema.Struct({
 
 const serializePlan = ({ description, limits, ...plan }: HostingPlan) => ({
   ...plan, ...(description === undefined ? {} : { description }),
-  limits: { projects: limits.projects, ...(limits.recipes ? { recipes: [...limits.recipes] } : {}) },
+  limits: { projects: limits.projects, zelavis: limits.zelavis, ...(limits.recipes ? { recipes: [...limits.recipes] } : {}) },
   projectPermissions: [...plan.projectPermissions],
 });
 const serializeRecord = (record: { current?: HostingPlan; pending?: HostingPlan }) => ({

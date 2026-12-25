@@ -6,7 +6,7 @@ Date: 2026-12-22
 
 Status: partly done
 
-Verified-at: afbdb0598b
+Verified-at: bb47a3589a
 
 Part: 1 of 4. Read [00-overview.md](00-overview.md) first.
 
@@ -18,7 +18,7 @@ To continue: `Continue the plan in docs/plans/2026-12-22-platform-failover-quali
 
 - [x] 1. Establish the baseline (2026-12-22) — `pnpm run build` + `node --test packages/zelavis/test/adapters-system-store-permissions.test.mjs packages/zelavis/test/system-store-inspection.test.mjs` passed (6/6).
 - [x] 2. Build and test the qualification path (2026-12-22) — `distribution/test/failover-lab.test.mjs` (3/3), `distribution/test/platform-ha.test.mjs` (5/5), Step 1 suite (6/6), and `--check` without inventory (exit 2) all passed.
-- [!] 3. Run the live fault matrix — Three disposable Linux nodes with supported block replication, dedicated test volumes, a working independent fence per host and permission for power-loss tests. Lima can rehearse only the cases its kernel and devices support.
+- [!] 3. Run the live fault matrix (including `2 -> 3` live cutover + Pacemaker adoption) — Three disposable Linux nodes with supported block replication, dedicated test volumes, a working independent fence per host and permission for power-loss tests. Local automated cutover/rollback proof passes (`packages/zelavis/test/platform-ha-cutover.test.mjs`); real DRBD 9 block-device cutover (`zelavis ha cutover --target <drbd-mount>`), zero-restart Pacemaker adoption out of maintenance mode, and power-loss STONITH trials remain blocked on independent 3-node hardware (`ZELAVIS_LAB_FILE`). Lima can rehearse only the cases its kernel and devices support.
 - [x] 4. Document the measured support boundary (2026-12-22) — Updated `distribution/README.md`, `website/pages/architecture/fabric/index.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md`; `pnpm run docs:check` passed.
 - [x] 5. Self-audit (2026-12-22) — Audited diffs and untracked files; `pnpm run verify`, `pnpm run distribution:test`, `pnpm run docs:check`, and `git diff --check` all exited 0. Step 3 remains `[!]` pending independent 3-node DRBD/STONITH lab.
 
@@ -29,14 +29,14 @@ Keep one writable Platform when a Linux host fails. Replicate the durable instal
 - **In scope** — An optional operator-managed Linux HA profile, durable identity, services, System Store and authority state, fenced service orchestration and a repeatable qualification runner.
 - **Out of scope** — Moving Project disks with the Platform, shared writable SQLite, an embedded consensus implementation or a mandatory dependency on cluster software.
 - **Done means** — After each allowed single failure a surviving Platform authenticates existing users, opens the same services, retains all acknowledged authority changes and accepts a fresh conditional write. Two writable owners, lost acknowledgments, stale lease resurrection or bootstrap on empty storage fail the run. With insufficient proof of safety, service stays unavailable. Required tests and documentation pass section 7.
-- **Reading of the job** — Close the specific evidence gaps listed in `docs/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
+- **Reading of the job** — Close the hardware-qualification gaps left open after the Mac rehearsals of `1d5814727f` (external load balancer, Internet DNS, independent physical hosts, sustained traffic, replicated Platform storage, writer failover, and KVM). Separate software changes, rehearsals and live proof.
 - **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `docs/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
 
 ## 1. Context packet
 
 The System Store holds Platform control records. CAS means compare-and-set. Fencing requires positive exclusion of the old writer. A quorum is the minimum group that can make progress.
 
-- `AGENTS.md:432–454` says “System Store is Platform OS persistence.” Check identity, secrets and backups together.
+- `docs/references/platform-and-app-service-boundary.md:67–89` says “System Store is Platform OS persistence.” Check identity, secrets and backups together.
 - `packages/zelavis/src/adapters/node.ts:339–359,391–408` opens `createLocalSqliteSystemStore({ filename: systemStoreFilename })`, chooses the master secret provider, and opens separate services and identity databases. Use the existing backup component inventory as a starting point.
 - `packages/zelavis/src/system-store.ts:26–81` defines pagination, conditional create, update and delete. `packages/zelavis/src/adapters/storage/_sqlite-system-store.ts:53` sets `PRAGMA journal_mode = WAL`. Include all associated database files and verify actual flush behavior.
 - `packages/zelavis/src/platform/writer-lease-store.ts:9–30` reads `zelavis.db.writer-leases` with a version containing updatedAt and value. Losing a committed lease can reauthorize an obsolete writer. `packages/zelavis/src/cli/agent.ts:277` also opens placement storage. Trace every process with write access.
@@ -87,13 +87,13 @@ The current proof at `packages/zelavis/src/adapters/node.ts:339–408` does not 
 
 ### 3. Run the live fault matrix
 
-**Files** — distribution/scripts/qualify-platform-ha.mjs (NEW) and the private lab evidence directory.
+**Files** — distribution/scripts/qualify-platform-ha.mjs (NEW), packages/zelavis/src/cli/ha.ts, packages/zelavis/src/adapters/runtime/_node-platform-state-cutover.ts, and the private lab evidence directory.
 
-Offline tests cannot establish actual recovery. Seed credentials, sealed service data, CAS revisions, a writer lease and placement. Observe writes independently. Trigger a planned switchover, then a primary power cut under load. Partition the old primary, lose a second node, heal and resync, interrupt recovery and drill an isolated backup restore. Confirm no overlap or regression and test new writes after recovery. Time out each transition at 180 seconds and record availability separately from correctness.
+Offline tests cannot establish actual recovery. Before the failover matrix, start from a running standalone Platform on Node 1 under continuous HTTP traffic, mount DRBD 9 Primary in Pacemaker maintenance mode, run `zelavis ha cutover --target <drbd-mount> --dry-run` then `zelavis ha cutover --target <drbd-mount>`, install `zelavis-platform-ha-guard.conf` and `systemctl disable zelavis.service`, and exit Pacemaker maintenance mode — confirming zero dropped HTTP requests, zero `zelavis.service` restart (unchanged host PID), intact Project custody, and automatic Pacemaker adoption of the live service. Then seed credentials, sealed service data, CAS revisions, a writer lease and placement. Observe writes independently. Trigger a planned switchover, then a primary power cut under load. Partition the old primary, lose a second node, heal and resync, interrupt recovery and drill an isolated backup restore. Confirm no overlap or regression and test new writes after recovery. Time out each transition at 180 seconds and record availability separately from correctness.
 
 **Depends on** — 2 and the prerequisites in section 2.
 
-**Check** — With `ZELAVIS_LAB_FILE` supplied, run `node distribution/scripts/qualify-platform-ha.mjs --check` then `node distribution/scripts/qualify-platform-ha.mjs --run-disposable`. Expect exit 0, all section 5 live assertions, complete records and clean teardown.
+**Check** — With `ZELAVIS_LAB_FILE` supplied, verify live `2 -> 3` cutover + Pacemaker adoption on Node 1 with zero dropped HTTP requests and zero service restart, then run `node distribution/scripts/qualify-platform-ha.mjs --check` and `node distribution/scripts/qualify-platform-ha.mjs --run-disposable`. Expect exit 0, all section 5 live assertions, complete records and clean teardown.
 
 ### 4. Document the measured support boundary
 

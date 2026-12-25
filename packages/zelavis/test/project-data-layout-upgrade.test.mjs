@@ -9,7 +9,6 @@ import { createZelavisClient } from "../dist/sdk/fetch.js";
 const owner = { id: "owner", type: "user", roles: ["owner"], permissions: ["*"] };
 const formats = { "1.0.0": 2, "2.0.0": 4, "2.0.1": 4 };
 const digest = version => `sha256:${(version.startsWith("1") ? "a" : "b").repeat(64)}`;
-const recipe = version => ({ name: "@zelavis/app", title: "Zelavis App", version, specifier: "@zelavis/app", runtimeKinds: ["native"], artifact: { digest: digest(version) } });
 
 async function platform(t, { failPrepare = false } = {}) {
   const store = createMemorySystemStore(), selected = new Map(), running = new Set(), data = new Map(), reports = new Map(), calls = [];
@@ -23,7 +22,7 @@ async function platform(t, { failPrepare = false } = {}) {
     },
     async resolveVersion(project, version = "2.0.1") {
       if (!formats[version]) throw Error("Unavailable installed engine");
-      return { engineVersion: version, recipe: recipe(version) };
+      return { engineVersion: version };
     },
     async prepare(project) {
       calls.push(["prepare", project.engineVersion]);
@@ -42,14 +41,13 @@ async function platform(t, { failPrepare = false } = {}) {
     async status(id) { return { status: running.has(id) ? "running" : "stopped", ...(running.has(id) ? { url: "http://127.0.0.1:1" } : {}) }; },
     async prepareUpdate(previous, candidate) {
       calls.push(["prepareUpdate", candidate.engineVersion]);
-      return { mode: "engine", previous: { version: selected.get(previous.id), digest: digest(selected.get(previous.id)) }, target: { version: candidate.engineVersion, digest: digest(candidate.engineVersion) }, recipe: candidate.recipe };
+      return { mode: "engine", previous: { version: selected.get(previous.id), digest: digest(selected.get(previous.id)) }, target: { version: candidate.engineVersion, digest: digest(candidate.engineVersion) } };
     },
     async applyUpdate(id, update, commit) { calls.push(["applyUpdate", update.target.version]); selected.set(id, update.target.version); await commit("target"); return this.status(id); },
     async recoverUpdate(id, update) { return selected.get(id) === update.target.version ? "target" : "previous"; },
     async logs() { return []; }, async destroy(id) { selected.delete(id); running.delete(id); }, async close() {},
   };
-  const catalog = Object.keys(formats).map(version => ({ service: { ...recipe(version), kind: "app", project: { runtimeKinds: ["native"] } }, specifier: "@zelavis/app", source: "official", status: "available" }));
-  const zv = await zelavis({ systemStore: store, projectRuntime: runtime, serviceRegistry: { catalog: [catalog[2]] } });
+  const zv = await zelavis({ systemStore: store, projectRuntime: runtime });
   t.after(() => zv.close());
   const client = createZelavisClient({ baseUrl: "http://localhost", fetch: (url, init) => zv.fetch(new Request(url, init), { principal: owner }) });
   return { client, selected, data, calls, running };
@@ -106,7 +104,7 @@ test("async upgrade returns HTTP 202 immediately, reports live status without bl
       return { selectable: true, current, ...(current ? { currentDataFormat: data.get(project.id) ?? formats[current] } : {}), latest: "2.0.1",
         versions: Object.keys(formats).map(version => ({ version, status: "available", dataFormat: formats[version] })) };
     },
-    async resolveVersion(_project, version = "2.0.1") { return { engineVersion: version, recipe: recipe(version) }; },
+    async resolveVersion(_project, version = "2.0.1") { return { engineVersion: version }; },
     async prepare(project) {
       const before = selected.get(project.id);
       if (before !== undefined && formats[before] !== formats[project.engineVersion]) {
@@ -125,8 +123,7 @@ test("async upgrade returns HTTP 202 immediately, reports live status without bl
     async prepareUpdate() { throw Error("not live"); }, async applyUpdate() { throw Error("not live"); }, async recoverUpdate() { return "previous"; },
     async logs() { return []; }, async destroy() {}, async close() {},
   };
-  const catalog = Object.keys(formats).map(version => ({ service: { ...recipe(version), kind: "app", project: { runtimeKinds: ["native"] } }, specifier: "@zelavis/app", source: "official", status: "available" }));
-  const zv = await zelavis({ systemStore: store, projectRuntime: runtime, serviceRegistry: { catalog: [catalog[2]] } });
+  const zv = await zelavis({ systemStore: store, projectRuntime: runtime });
   t.after(() => zv.close());
   const client = createZelavisClient({ baseUrl: "http://localhost", fetch: (url, init) => zv.fetch(new Request(url, init), { principal: owner }) });
 

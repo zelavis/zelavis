@@ -104,7 +104,7 @@ for (const [what, victims, mode] of [
     trust = (await systemStore.get("fabric.agent-trust.v1", "platform")).value;
 
     // The writer runs on node-a, and a standby is started on node-b.
-    const created = await json("POST", "/projects", { id: "leased", name: "Leased", recipeName: "@zelavis/app", start: true });
+    const created = await json("POST", "/projects", { id: "leased", name: "Leased", start: true });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const writing = await until(async () => (await json("GET", "/projects/leased")).body?.project, (project) => project?.runtime?.status === "running" && project.standby !== undefined, "the writer to run with a standby");
     log(`writer running; standby ${JSON.stringify(writing.standby)}`);

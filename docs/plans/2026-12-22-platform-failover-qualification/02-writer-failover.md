@@ -6,7 +6,7 @@ Date: 2026-12-22
 
 Status: partly done
 
-Verified-at: afbdb0598b
+Verified-at: bb47a3589a
 
 Part: 2 of 4. Read [00-overview.md](00-overview.md) first.
 
@@ -29,14 +29,14 @@ Prove that a lease-guarded App changes writers safely when the machines lose con
 - **In scope** — Real Linux Agents, a real locked App, follower durability, placement reconciliation, writer restart, partitions and the interaction with part 1.
 - **Out of scope** — Automatic promotion of remote shard copies, unguarded data, arbitrary Docker databases or an availability promise while the required follower is unavailable.
 - **Done means** — After A → B → A, each acknowledged document is readable with its exact content, only the rightful writer can commit, epochs advance and Gateway placement converges. Demonstrate the same safety through a concurrent Platform outage. A refused write while synchronous durability is unavailable must be visible to the client. Required tests and documentation pass section 7.
-- **Reading of the job** — Close the specific evidence gaps listed in `docs/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
+- **Reading of the job** — Close the hardware-qualification gaps left open after the Mac rehearsals of `1d5814727f` (external load balancer, Internet DNS, independent physical hosts, sustained traffic, replicated Platform storage, writer failover, and KVM). Separate software changes, rehearsals and live proof.
 - **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `docs/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
 
 ## 1. Context packet
 
 An epoch is a monotonically increasing ownership generation. The acknowledged head is the required replicated position per partition. The standby follows the log without serving as the placed Project.
 
-- `AGENTS.md:978–1007` says “A replica cannot be promoted” for shard copies. Follow the separate lease-guarded Project path. “Never use route revocation to fence a writer or singleton.” (`AGENTS.md:814–815`)
+- `docs/references/platform-and-app-service-boundary.md:622–652` says “A replica cannot be promoted” for shard copies. Follow the separate lease-guarded Project path. “Never use route revocation to fence a writer or singleton.” (`docs/references/platform-and-app-service-boundary.md:449–450`)
 - `packages/zelavis/src/platform/writer-lease-store.ts:9–39` supplies conditional lease records. `packages/zelavis/src/db/writer-lease.ts:157–230,272–284,345–380` renews, checks expiry and designation, compares the head and attempts one conditional replacement. Preserve `releaseOnClose: false` during standby handover.
 - `packages/zelavis/test/project-failover.test.mjs:14–19,50–106,224–245` uses an actual Platform and remote Agent on one machine. Mirror `client.data("leased").documents.get("notes", id)` after each handoff. Inspect the 20 s test lease and loopback URLs before moving across hosts.
 - `distribution/scripts/qualify-failover.mjs:25,206,256–268` already covers container faults and uncertain tails. Preserve `promoted.lostPositions === 0`.

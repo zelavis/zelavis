@@ -2,6 +2,14 @@
 # Builds must already have passed. All host mutations happen inside disposable Debian/systemd.
 set -euo pipefail
 REPO_ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+if [[ "${ZELAVIS_QUALIFY_NATIVE:-}" == 1 ]]; then
+  for override in ZELAVIS_PROVISIONING_FROM_NPM ZELAVIS_QUALIFY_UPDATE ZELAVIS_HARNESS_SKIP ZELAVIS_QUALIFY_CANDIDATE_VERSION ZELAVIS_QUALIFY_AGENT_NEXT_VERSION; do
+    if [[ -n "${!override:-}" ]]; then
+      printf 'FAIL: release:qualify:native forbids override %s.\n' "$override" >&2
+      exit 1
+    fi
+  done
+fi
 IMAGE="${ZELAVIS_PROVISIONING_IMAGE:-zelavis-wordpress-systemd-test}"
 STAGE=$(mktemp -d "${TMPDIR:-/tmp}/zelavis-wordpress-qualification.XXXXXX")
 CONTAINER="zelavis-wordpress-qualification-$(basename "$STAGE")"
@@ -26,7 +34,7 @@ fi
 docker run -d ${ZELAVIS_HARNESS_DOCKER_PLATFORM:+--platform "$ZELAVIS_HARNESS_DOCKER_PLATFORM"} --name "$CONTAINER" --cpus 2 --memory 4g --memory-swap 4g --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
   --mount "type=bind,source=$REPO_ROOT,target=/workspace,readonly" \
   --mount "type=bind,source=$STAGE,target=/input,readonly" \
-  -e ZELAVIS_PROVISIONING_DISPOSABLE=1 -e "ZELAVIS_PROVISIONING_FROM_NPM=${ZELAVIS_PROVISIONING_FROM_NPM:-}" \
+  -e ZELAVIS_PROVISIONING_DISPOSABLE=1 -e "ZELAVIS_QUALIFY_NATIVE=${ZELAVIS_QUALIFY_NATIVE:-}" -e "ZELAVIS_PROVISIONING_FROM_NPM=${ZELAVIS_PROVISIONING_FROM_NPM:-}" \
   -e "ZELAVIS_QUALIFY_UPDATE=${ZELAVIS_QUALIFY_UPDATE:-}" -e "ZELAVIS_HARNESS_SKIP=${ZELAVIS_HARNESS_SKIP:-}" \
   -e "ZELAVIS_QUALIFY_CANDIDATE_VERSION=${ZELAVIS_QUALIFY_CANDIDATE_VERSION:-}" \
   -e "ZELAVIS_QUALIFY_AGENT_NEXT_VERSION=${ZELAVIS_QUALIFY_AGENT_NEXT_VERSION:-}" \

@@ -38,22 +38,23 @@ async function runningPid(stateDirectory) {
   throw new Error("no live process record");
 }
 
-const RECIPE = {
-  name: "@zelavis/app",
-  title: "Zelavis App",
-  version: JSON.parse(await readFile(new URL("../services/zelavis-app/package.json", import.meta.url), "utf8")).version,
-  runtimeKinds: ["native"],
-  specifier: "@zelavis/app",
+import { ZELAVIS_VERSION } from "../dist/version.js";
+const NATIVE_PROJECT = {
+  id: "sample",
+  name: "Sample",
+  kind: "zelavis",
+  runtimeKind: "native",
+  engineVersion: ZELAVIS_VERSION,
 };
 
-/** A prepared real App, including its frozen recipe and host descriptor. */
+/** A prepared real native Project and host descriptor. */
 async function platformDirectory() {
   const root = await mkdtemp(join(tmpdir(), "zelavis-adopt-"));
   roots.add(root);
   const projects = join(root, "projects");
-  const project = { id: "sample", name: "Sample", kind: "zelavis", runtimeKind: "native", recipe: RECIPE };
+  const project = { ...NATIVE_PROJECT };
   const driver = createNodeProcessProjectRuntime({ directory: projects });
-  await driver.prepare(project, RECIPE);
+  await driver.prepare(project, undefined);
   await driver.close();
   return { root, projects, project };
 }
@@ -138,7 +139,7 @@ test("a driver on the local runner adopts nothing and does not fail", async () =
   await driver.adopt();
   assert.equal((await driver.status("sample")).status, "stopped");
   assert.equal(
-    driver.capabilities({ id: "sample", kind: "zelavis", recipe: RECIPE })
+    driver.capabilities({ ...NATIVE_PROJECT })
       .survivesControlPlaneRestart,
     false,
   );
@@ -192,15 +193,7 @@ test("a Project the operator stopped is not left running by adoption", async () 
   };
 
   const store = createMemorySystemStore();
-  const recipes = [
-    {
-      service: { name: "@zelavis/app", kind: "app", version: "1.0.0-test", api: {}, service: {} },
-      specifier: "@zelavis/app",
-      status: "available",
-      source: "official",
-      order: 0,
-    },
-  ];
+  const recipes = [];
 
   const setup = await createProjectManager({
     projectRecipes: recipes,

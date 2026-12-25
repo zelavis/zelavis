@@ -973,7 +973,7 @@ export interface ZelavisShardReplica {
   readonly nodeId?: string;
   readonly epoch?: number;
   readonly state?: string;
-  readonly engine?: "sqlite" | "rocksdb";
+  readonly engine?: import("../db/storage-engine.js").EngineName;
   readonly status: "seeding" | "following" | "behind" | "unavailable";
   readonly heldAsOf?: string;
   readonly lagMillis?: number;
@@ -987,7 +987,7 @@ export interface ZelavisShardDescription {
   readonly nodeId?: string;
   readonly epoch?: number;
   readonly state?: string;
-  readonly engine?: "sqlite" | "rocksdb";
+  readonly engine?: import("../db/storage-engine.js").EngineName;
   /** False for a remote shard the Project could not open because its Node is not answering; it is tried again in the background. */
   readonly available?: boolean;
   readonly replica?: ZelavisShardReplica;
@@ -1244,20 +1244,30 @@ export type {
   ZelavisPrunePreviewsResult,
 } from "../platform/project-cloning.js";
 
-export interface ZelavisProjectCreateInput {
-  /** Explicitly approve the recipe's fixed host package sets; requires server.packages.install. */
-  readonly installHostPackages?: boolean;
+export type ZelavisProjectCreateInput = {
   readonly name: string;
   readonly id?: string;
-  readonly recipeName?: string;
-  readonly engineVersion?: string;
-  /** Install method id, from the recipe's `install.methods`; refused when this host cannot run it. */
-  readonly method?: string;
-  /** Software version, from the recipe's `install.software`; defaults to the newest. */
-  readonly softwareVersion?: string;
   /** Defaults to true. */
   readonly start?: boolean;
-}
+} & (
+  | {
+      readonly engineVersion?: string;
+      readonly recipeName?: never;
+      readonly method?: never;
+      readonly softwareVersion?: never;
+      readonly installHostPackages?: never;
+    }
+  | {
+      readonly recipeName: string;
+      readonly engineVersion?: never;
+      /** Install method id, from the recipe's `install.methods`; refused when this host cannot run it. */
+      readonly method?: string;
+      /** Software version, from the recipe's `install.software`; defaults to the newest. */
+      readonly softwareVersion?: string;
+      /** Explicitly approve the recipe's fixed host package sets; requires server.packages.install. */
+      readonly installHostPackages?: boolean;
+    }
+);
 
 export interface ZelavisProjectUpdateInput {
   readonly name: string;
@@ -1570,7 +1580,7 @@ export interface ZelavisShardPlacement {
   readonly virtualRanges: readonly number[];
   readonly resources: ZelavisShardPlacementResources;
   readonly durability: "crash" | "power";
-  readonly engine?: "sqlite" | "rocksdb";
+  readonly engine?: import("../db/storage-engine.js").EngineName;
   readonly revision: number;
   readonly requestFingerprint: string;
   readonly epoch: number;

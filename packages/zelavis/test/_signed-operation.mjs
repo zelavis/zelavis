@@ -1,4 +1,4 @@
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { chmod, cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentProcessClient } from "../dist/adapters/agent/_agent-ipc.js";
@@ -15,6 +15,7 @@ export async function withSignedOperation(operation, exercise) {
   const ready = Promise.withResolvers();
   await cp(new URL(`../dist/installation-assets/operations/${operation}/`, import.meta.url),
     join(operationsRoot, operation), { recursive: true });
+  await chmod(join(operationsRoot, operation, "v1", "artifact"), 0o755);
   const authority = await readOrCreatePlatformAuthorityKey(join(root, "worker", "replica-authority"));
   const running = runAgentCommand({
     dataDirectory: root, operationsRoot, platformAuthority: authority.trustFile, operationsOnly: true,

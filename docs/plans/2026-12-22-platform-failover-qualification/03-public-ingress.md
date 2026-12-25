@@ -6,7 +6,7 @@ Date: 2026-12-22
 
 Status: partly done
 
-Verified-at: afbdb0598b
+Verified-at: bb47a3589a
 
 Part: 3 of 4. Read [00-overview.md](00-overview.md) first.
 
@@ -29,14 +29,14 @@ Give one public hostname a redundant path to the replicated HTTP pool. Measure o
 - **In scope** — A deployable operator reference configuration, independent load balancer failure, public DNS and TLS, three failure domains, load and failover timing.
 - **Out of scope** — Changing production DNS, buying infrastructure, automatic cloud enrollment, WebSocket migration, singleton failover and replaying unsafe requests.
 - **Done means** — Public HTTPS continues through any one covered host or balancer loss, refuses unsafe responses on quorum loss and recovers after healing. Both worker modes have a reproducible timing distribution, capacity report and explicit pass or miss against the targets. Required tests and documentation pass section 7.
-- **Reading of the job** — Close the specific evidence gaps listed in `docs/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
+- **Reading of the job** — Close the hardware-qualification gaps left open after the Mac rehearsals of `1d5814727f` (external load balancer, Internet DNS, independent physical hosts, sustained traffic, replicated Platform storage, writer failover, and KVM). Separate software changes, rehearsals and live proof.
 - **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `docs/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
 
 ## 1. Context packet
 
 Ingress receives HTTPS and consults a witness for the active coordinator. A voter belongs to the etcd consensus group. The public front door is the redundant service clients dial.
 
-- `AGENTS.md:821` says “Fabric alone controls placement, fencing, draining and scaling.” Keep the same placement rules for both modes.
+- `docs/references/platform-and-app-service-boundary.md:456` says “Fabric alone controls placement, fencing, draining and scaling.” Keep the same placement rules for both modes.
 - `website/pages/architecture/fabric/index.md:209–222,238–262` documents three mTLS voters, a permanent epoch, an expiring marker, reads before forwarding and returning a response, and `leaseMs` pinned at enrollment. Default 3000 ms. Existing grants may survive 60 seconds. Reserve spare capacity.
 - `distribution/scripts/qualify-http-failover.mjs:9–25` selects module/docker and sqlite/quorum. `distribution/scripts/http-quorum-drill.mjs:60–85` binds `127.0.0.1:19445` and uses curl address overrides. Its `leaseMs: 2000` is a test setting. Those checks bypass public routing.
 - `packages/zelavis/test/_http-failover-guest.mjs:64–80` uses `await witness.current()`. Mirror its semantics on a private readiness listener. `packages/zelavis/test/http-pool-witness.test.mjs:136,192` covers stale replies and allowed lease choices.

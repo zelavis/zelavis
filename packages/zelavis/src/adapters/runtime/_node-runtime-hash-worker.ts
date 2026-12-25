@@ -19,10 +19,12 @@ import { fileDigest, fingerprintOf } from "../storage/_node-file-digest.js";
 import { NODE_RUNTIME_PROTOCOL } from "../_node-runtime-protocol.js";
 
 export const RUNTIME_ARTIFACT_MANIFEST = "runtime-artifact.json";
+export const PROJECT_ROLE_VALIDATOR_FILE = "platform/dist/adapters/_node-project-role.js";
+export const PROJECT_ENGINE_FILE = "platform/dist/adapters/_node-project-engine.js";
 export const REQUIRED_RUNTIME_ARTIFACT_FILES = [
   "bin/zelavis", "platform/package.json", "runtime/node/bin/node",
   "platform/dist/adapters/_node-runtime-worker.js", "platform/dist/adapters/_node-runtime-protocol.js",
-  "platform/dist/adapters/_node-platform-engine.js", "platform/dist/adapters/_node-project-engine.js",
+  "platform/dist/adapters/_node-platform-engine.js", PROJECT_ENGINE_FILE,
 ] as const;
 
 const MAX_HASHED_FILES = 200_000;
@@ -74,6 +76,7 @@ export interface VerifyReply {
   readonly id: number;
   readonly root?: string;
   readonly release?: { readonly version: string; readonly digest: `sha256:${string}` };
+  readonly projectRole?: boolean;
   /** Absent when every check matched. */
   readonly error?: string;
 }
@@ -129,7 +132,10 @@ const verifyArtifact = Effect.fn("RuntimeVerifier.verify")(function* (request: V
   // agree with the semantic engine selection rather than just its file list.
   const packageSource = yield* integration(() => readFile(join(tree.root, "platform", "package.json"), "utf8"));
   yield* evaluate(() => { const value = JSON.parse(packageSource); if (value.name !== "zelavis" || value.version !== request.expected.version) throw new Error("Engine package identity differs from its locked release."); });
-  return { root: tree.root, release: { version: request.expected.version, digest: artifact.digest as `sha256:${string}` } };
+  const projectRole = artifact.metadata?.projectRole === true &&
+    tree.files.includes(PROJECT_ROLE_VALIDATOR_FILE) &&
+    tree.files.includes(PROJECT_ENGINE_FILE);
+  return { root: tree.root, release: { version: request.expected.version, digest: artifact.digest as `sha256:${string}` }, projectRole };
 });
 
 const port = parentPort;
@@ -143,7 +149,7 @@ if (port) {
     Effect.runFork(verifyArtifact(message).pipe(
       Effect.exit,
       Effect.flatMap(exit => Effect.sync(() => port.postMessage((Exit.isSuccess(exit)
-        ? { id: message.id, root: exit.value.root, release: exit.value.release }
+        ? { id: message.id, root: exit.value.root, release: exit.value.release, projectRole: exit.value.projectRole }
         : { id: message.id, error: describeFailure(Cause.squash(exit.cause)) }) satisfies VerifyReply))),
     ));
   });

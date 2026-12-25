@@ -35,8 +35,8 @@ test("two native Apps and their Platform persist independent signup policies and
   const closed = { enabled: false, providers: [] };
   const open = { enabled: true, providers: ["usernamePassword"] };
   const enable = { enabled: true, expectedRevision: 0 };
-  const one = await owner.projects.create({ id: "registration-one", name: "One", recipeName: "@zelavis/app" });
-  const two = await owner.projects.create({ id: "registration-two", name: "Two", recipeName: "@zelavis/app" });
+  const one = await owner.projects.create({ id: "registration-one", name: "One" });
+  const two = await owner.projects.create({ id: "registration-two", name: "Two" });
   const native = (project, token) => createZelavisClient({
     baseUrl: project.runtime.url,
     ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),

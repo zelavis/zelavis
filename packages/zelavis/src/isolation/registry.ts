@@ -5,6 +5,7 @@ import type {
   ZelavisProjectRuntimeDriver,
 } from "../project.js";
 import { ZelavisProjectRuntimeError, ZelavisProjectIsolationError } from "../project.js";
+import { isExactVersion } from "../updates.js";
 import { assessProjectIsolation, isProjectIsolationMode } from "../project-isolation.js";
 import { Effect, Semaphore } from "effect";
 import { effectOperations, evaluate, presentOperations, present, integration, type TaggedFailure } from "../core/runtime/effect-boundary.js";
@@ -82,7 +83,12 @@ export interface ZelavisIsolationHost {
   detect(): Promise<ZelavisIsolationDetection>;
   docker(): Promise<ZelavisIsolationDetection>;
   storage?(id: string, action: "snapshot" | "restore"): Promise<void>;
-  supports(mode: IsolationMode, recipe: Readonly<ZelavisProjectRecipeLock>, version?: string, owner?: string): boolean;
+  supports(
+    mode: IsolationMode,
+    target: { readonly kind: "zelavis"; readonly recipe?: never } | { readonly kind: "recipe"; readonly recipe: ZelavisProjectRecipeLock },
+    version?: string,
+    owner?: string,
+  ): boolean;
   capabilities(mode: IsolationMode): ZelavisIsolationCapabilities;
 }
 export interface ZelavisIsolationPolicy {
@@ -161,14 +167,20 @@ export function createIsolationManager(options: {
     }))),
     projectCapabilities: (kind: string, mode?: string) => kind === "native" && (isolationDriver(host.drivers, mode) || (mode === "hardened-os" && host.drivers.http))
       ? host.capabilities(mode as IsolationMode) : undefined,
-    resolveProjectIsolationMode: (recipe: Readonly<ZelavisProjectRecipeLock>, version?: string, owner?: string) =>
+    resolveProjectIsolationMode: (
+      target: { readonly kind: "zelavis"; readonly recipe?: never } | { readonly kind: "recipe"; readonly recipe: ZelavisProjectRecipeLock },
+      version?: string,
+      owner?: string,
+    ) =>
       present(Effect.gen(function* () {
         const policy = yield* read;
-        const image = recipe.install?.driver === "oci";
-        if (!policy.docker && recipe.install?.requires.includes("docker")) {
+        const recipe = target.kind === "recipe" ? target.recipe : undefined;
+        const targetLabel = target.kind === "zelavis" ? "native Zelavis Project" : recipe!.name;
+        const image = recipe?.install?.driver === "oci";
+        if (!policy.docker && recipe?.install?.requires.includes("docker")) {
           return yield* evaluate(() => { throw new ZelavisIsolationConflictError("Docker is disabled by Project isolation policy."); });
         }
-        const module = recipe.install?.httpModule;
+        const module = recipe?.install?.httpModule;
         const candidates: IsolationMode[] = module ? ["hardened-os"] : image ? ["container"] : ["microvm", "hardened-os", "process"];
         let detection: ZelavisIsolationDetection | undefined;
         let unmet: ReturnType<typeof assessProjectIsolation> | undefined;
@@ -176,21 +188,21 @@ export function createIsolationManager(options: {
           if (policy.minimum === "microvm" && mode !== "microvm") continue;
           if (policy.minimum !== "auto" && mode === "process") continue;
           if (image && !policy.docker) continue;
-          if (module ? (!host.drivers.http || owner || version || recipe.managed) :
-              !host.drivers[mode] || !host.supports(mode, recipe, version, owner)) continue;
+          if (module ? (!host.drivers.http || owner || version || recipe?.managed) :
+              !host.drivers[mode] || !host.supports(mode, target, version, owner)) continue;
           if (image) {
             if ((yield* integration(host.docker)).state !== "ready") continue;
           } else if (!module && mode !== "process") {
             detection ??= yield* integration(host.detect);
             if (!detection.isolationModes?.some(entry => entry.id === mode && entry.available && entry.executable && entry.state === "ready")) continue;
           }
-          const assessment = recipe.isolation && assessProjectIsolation(recipe.isolation, "native", host.capabilities(mode));
+          const assessment = recipe?.isolation && assessProjectIsolation(recipe.isolation, "native", host.capabilities(mode));
           if (!assessment || assessment.satisfied) return mode;
           unmet ??= assessment;
         }
-        if (unmet) return yield* Effect.fail(new ZelavisProjectIsolationError(`Project recipe "${recipe.name}"`, unmet));
+        if (unmet) return yield* Effect.fail(new ZelavisProjectIsolationError(`Project recipe "${targetLabel}"`, unmet));
         return yield* evaluate(() => { throw new ZelavisIsolationConflictError(
-          `No qualified isolation mode for ${recipe.name} with minimum ${policy.minimum}.${image && !policy.docker ? " Docker image recipes are disabled." : ""}`); });
+          `No qualified isolation mode for ${targetLabel} with minimum ${policy.minimum}.${image && !policy.docker ? " Docker image recipes are disabled." : ""}`); });
       })),
   };
 }
@@ -286,7 +298,14 @@ export function createIsolationRuntime(options: {
       return yield* Effect.fail(new ZelavisProjectRuntimeError(`Project "${id}" has an invalid isolation assignment.`));
     }
     const isolationMode = value.isolationMode;
-    const httpModule = isRecord(value.recipe) && isRecord(value.recipe.install) && value.recipe.install.httpModule;
+    const isNative = value.kind === "zelavis";
+    if (isNative && (value.recipe !== undefined || !isExactVersion(value.engineVersion))) {
+      return yield* Effect.fail(new ZelavisProjectRuntimeError(`Project "${id}" has an invalid native Zelavis assignment.`));
+    }
+    if (!isNative && !isRecord(value.recipe)) {
+      return yield* Effect.fail(new ZelavisProjectRuntimeError(`Project "${id}" is missing its recipe lock.`));
+    }
+    const httpModule = !isNative && isRecord(value.recipe) && isRecord(value.recipe.install) && value.recipe.install.httpModule;
     return yield* evaluate(() => forDescriptor({ runtimeKind: "native", isolationMode,
       ...(typeof httpModule === "string" ? { recipe: { install: { httpModule } } } : {}) }));
   });

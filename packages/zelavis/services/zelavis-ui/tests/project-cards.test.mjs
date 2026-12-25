@@ -48,17 +48,31 @@ test("managed apps show a /projects card notice only for active upgrades, recove
   assert.equal(shouldShowCardUpgradeNotice({ ...base, deletion: { status: "running" }, upgrade: { id: "u1", state: "failed", error: "boom" } }), false);
 });
 
-test("native @zelavis/app Projects still show Upgrade recipe notices on /projects cards", () => {
-  const nativeApp = {
+test("non-managed recipe Projects show Upgrade recipe notices on /projects cards", () => {
+  const recipeApp = {
     id: "nexus",
     name: "Nexus",
-    recipe: { name: "@zelavis/app", version: "2.0.0-alpha.42" },
+    kind: "acme-site",
+    recipe: { name: "@acme/site", version: "1.0.0" },
     capabilities: { recipeUpdateMode: "live", zeroDowntimeUpdates: true },
-    recipeStatus: { state: "upgradeAvailable", version: "2.0.0-alpha.47" },
+    recipeStatus: { state: "upgradeAvailable", version: "1.1.0" },
   };
-  assert.equal(isManagedProject(nativeApp), false);
-  assert.equal(shouldShowCardUpgradeNotice(nativeApp), true);
-  assert.equal(shouldShowCardUpgradeNotice({ ...nativeApp, recipeStatus: { state: "current" } }), false);
+  assert.equal(isManagedProject(recipeApp), false);
+  assert.equal(shouldShowCardUpgradeNotice(recipeApp), true);
+  assert.equal(shouldShowCardUpgradeNotice({ ...recipeApp, recipeStatus: { state: "current" } }), false);
+});
+
+test("native Zelavis Projects never show recipe upgrade notices on /projects cards", () => {
+  const nativeProject = {
+    id: "direct",
+    name: "Direct",
+    kind: "zelavis",
+    engineVersion: "2.0.0-alpha.47",
+    capabilities: { independentRuntimeVersion: true, zeroDowntimeUpdates: true },
+  };
+  assert.equal(isManagedProject(nativeProject), false);
+  assert.equal(shouldShowCardUpgradeNotice(nativeProject), false);
+  assert.equal(shouldShowCardUpgradeNotice({ ...nativeProject, runtimeUpdate: { error: "interrupted" } }), true);
 });
 
 test("upgradeDoneMessage formats migration-only retries clearly", () => {
