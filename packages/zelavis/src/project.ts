@@ -2496,6 +2496,8 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         });
         return activated.placement;
     });
+    /** Whether this session has placed the Project on another node than the one a reconciliation pass planned it for. */
+    const movedFrom = (projectId: string, plannedNodeId: string) => (ownedPlacements.get(projectId)?.nodeId ?? plannedNodeId) !== plannedNodeId;
     const localPlacementToken = Effect.fn("Projects.localPlacementToken")(function* (projectId: string): Effect.fn.Return<ProjectPlacementToken | undefined, TaggedFailure> {
         const authority = options.authoritativePlacement;
         if (!authority)
@@ -3032,7 +3034,15 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                     }
                     const assignedNodeId = placement.elsewhere.get(project.id);
                     if (assignedNodeId !== undefined) {
-                        (yield* dispatchElsewhere(project, assignedNodeId));
+                        // Under the lifecycle lock and from the record as it is now, like every other transition: a
+                        // read refreshing the record would otherwise save the old one over the new placement, and a
+                        // Project stopped since the pass planned would be started again.
+                        yield* withProjectLifecycle(project.id, Effect.fn("Projects.reconcileDispatch")(function* () {
+                            const current = yield* read(project.id);
+                            if (closing || !current || current.deletion || current.runtimeUpdate || current.desiredState !== "running" ||
+                                hasPendingFirecrackerMigration(current.firecrackerMigration) || movedFrom(current.id, assignedNodeId)) return;
+                            yield* dispatchElsewhere(current, assignedNodeId);
+                        }));
                         return;
                     }
                     const backoff = startBackoff.get(project.id);
@@ -3053,7 +3063,8 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                         const attempt = yield* Effect.result(withProjectLifecycle(project.id, Effect.fn("Projects.reconcileStart")(function* () {
                             // Creation or an operator transition may finish while this pass waits for its permit.
                             const current = yield* read(project.id);
-                            if (closing || !current || current.deletion || current.desiredState !== "running" || hasPendingFirecrackerMigration(current.firecrackerMigration)) return;
+                            if (closing || !current || current.deletion || current.desiredState !== "running" || hasPendingFirecrackerMigration(current.firecrackerMigration) ||
+                                movedFrom(current.id, localPlacementNodeId)) return;
                             const latest = yield* runtimeEffects.status(project.id);
                             if (latest.status === "starting" || settled(latest)) return;
                             if (latest.status === "running" && projectReplicaRequest(current).capabilities.statelessRuntimeReplicas) {

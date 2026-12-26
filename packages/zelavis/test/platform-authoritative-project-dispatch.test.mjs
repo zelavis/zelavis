@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Effect } from "effect";
 
 import { createProjectManager } from "../dist/project.js";
 import { createMemorySystemStore } from "../dist/system-store.js";
@@ -209,6 +210,120 @@ test("remote dispatch receives committed token and requires a fenced stop path",
     await manager.stop("shop");
     assert.equal(stops.length, 1);
     assert.equal((await authority.current("shop")).state, "released");
+  } finally {
+    await manager.close();
+  }
+});
+
+/** A dispatcher for node-b whose start runs `onStart`. */
+const remoteDispatch = (starts, onStart = async () => {}) => () => ({
+  localNodeId: "node-a",
+  async dispatchLeaseFenced() {},
+  async authorizeDispatch() { return "authorized"; },
+  async dispatchStartFenced(input) { starts.push(input.projectId); await onStart(input); },
+  async dispatchStopFenced() {},
+});
+
+test("a read during reconciliation's remote dispatch does not lose where the Project was placed", async () => {
+  const store = createMemorySystemStore();
+  await seed(store);
+  const stored = async () => (await store.get("projects", "shop")).value;
+  await store.set("projects", "shop", { ...(await stored()), desiredState: "running" });
+  const running = driver();
+  // Whatever order the read and the dispatch take, both waits end: the read holds an old record until the dispatch has
+  // written the new one, or for as long as it would take to.
+  const soon = async (accept) => { for (let turn = 0; turn < 40 && !(await accept()); turn += 1) await new Promise((resolve) => setTimeout(resolve, 5)); };
+  let reading;
+  let asked = false;
+  running.runtime.status = async () => {
+    if (reading !== undefined && !asked) {
+      asked = true;
+      await soon(async () => (await stored()).placement !== undefined);
+    }
+    return { status: "standby" };
+  };
+  const starts = [];
+  const manager = await createProjectManager({
+    store, projectRecipes: recipes, runtime: running.runtime, autoReconcile: false,
+    placement: () => planner("node-b"),
+    authoritativePlacement: createProjectPlacementAuthority({ store, mayPlace: () => true }),
+    dispatch: remoteDispatch(starts, async () => { reading ??= manager.get("shop"); await soon(() => asked); }),
+  });
+  try {
+    await manager.reconcile();
+    await reading;
+    assert.deepEqual(starts, ["shop"]);
+    assert.equal((await stored()).placement?.nodeId, "node-b");
+    assert.equal((await manager.get("shop")).placement?.nodeId, "node-b");
+  } finally {
+    await manager.close();
+  }
+});
+
+test("a Project stopped while reconciliation plans is not dispatched again", async () => {
+  const store = createMemorySystemStore();
+  await seed(store);
+  await store.set("projects", "shop", { ...(await store.get("projects", "shop")).value, desiredState: "running" });
+  const starts = [];
+  let stopped = false;
+  const manager = await createProjectManager({
+    store, projectRecipes: recipes, runtime: driver().runtime, autoReconcile: false,
+    placement: () => ({
+      async planProjectPlacements(requests) {
+        if (!stopped) { stopped = true; await manager.stop("shop"); }
+        return planner("node-b").planProjectPlacements(requests);
+      },
+    }),
+    authoritativePlacement: createProjectPlacementAuthority({ store, mayPlace: () => true }),
+    dispatch: remoteDispatch(starts),
+  });
+  try {
+    await manager.reconcile();
+    assert.deepEqual(starts, []);
+    assert.equal((await store.get("projects", "shop")).value.desiredState, "stopped");
+  } finally {
+    await manager.close();
+  }
+});
+
+test("reconciliation does not start a Project here after its writer moved to the other node", async () => {
+  const store = createMemorySystemStore();
+  await seed(store);
+  await store.set("projects", "shop", { ...(await store.get("projects", "shop")).value, desiredState: "running" });
+  const running = driver();
+  let lease;
+  let standby = { projectId: "shop", nodeId: "node-b", writerEpoch: 1, state: "dispatched" };
+  let moved = false;
+  // The standby promotes between the pass's decision to start the Project here and that start.
+  running.runtime.status = async () => {
+    if (!moved) {
+      moved = true;
+      lease = { partition: "shop", owner: "node-b", epoch: 2, expiresAt: Date.now() + 60_000, acknowledgedHead: 0 };
+      await manager.followWriterLease("shop");
+    }
+    return { status: "stopped" };
+  };
+  running.runtime.startStandby = async () => ({ status: "standby" });
+  const starts = [];
+  const manager = await createProjectManager({
+    store, projectRecipes: recipes, runtime: running.runtime, autoReconcile: false,
+    placement: () => planner("node-a"),
+    authoritativePlacement: createProjectPlacementAuthority({ store, mayPlace: () => true }),
+    dispatch: remoteDispatch(starts),
+    leaseGuard: {
+      nodeId: "node-a", standbyNodeId: "node-b",
+      leases: { read: () => Effect.sync(() => lease === undefined ? undefined : { lease, version: 1 }) },
+      standbys: { read: async () => standby, write: async (record) => (standby = record) },
+      environment: async () => ({}),
+    },
+  });
+  try {
+    await manager.reconcile();
+    assert.deepEqual(starts, ["shop"]);
+    assert.deepEqual(running.starts, []);
+    const project = (await store.get("projects", "shop")).value;
+    assert.equal(project.placement?.nodeId, "node-b");
+    assert.notEqual(project.runtime.status, "failed");
   } finally {
     await manager.close();
   }
