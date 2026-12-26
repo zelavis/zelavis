@@ -260,13 +260,7 @@ test("Project manager, HTTP routes, and SDK support cloning, scoped authority, r
     systemStore,
     projectRuntime: driver,
     serviceRegistry: {
-      catalog: [{
-        service: { name: "@zelavis/app", kind: "app", version: "1.0.0", api: {}, service: {} },
-        specifier: "@zelavis/app",
-        status: "available",
-        source: "official",
-        order: 0,
-      }],
+      catalog: [],
     },
     subsystems: { auth: false, database: false, fabric: false },
   });
@@ -282,7 +276,7 @@ test("Project manager, HTTP routes, and SDK support cloning, scoped authority, r
     fetch: (input, init) => runtime.fetch(new Request(input, init), owner),
   });
 
-  await client.projects.create({ id: "prod-app", name: "Prod App", recipeName: "@zelavis/app", start: true });
+  await client.projects.create({ id: "prod-app", name: "Prod App", start: true });
   // Seed a Platform-level workload belonging to prod-app.
   await systemStore.set("zelavis.workloads.definitions", "cron-billing", {
     id: "cron-billing",
@@ -307,7 +301,8 @@ test("Project manager, HTTP routes, and SDK support cloning, scoped authority, r
     mask: [{ collection: "users", fields: ["email"], strategy: "redact" }],
   });
   assert.equal(preview.id, "prod-app-pr-42");
-  assert.equal(preview.recipe.name, "@zelavis/app");
+  assert.equal(preview.kind, "zelavis");
+  assert.equal("recipe" in preview, false);
   assert.equal(preview.clone?.sourceProjectId, "prod-app");
   assert.equal(preview.clone?.branch, "pr-42");
   assert.ok(typeof preview.clone?.expiresAt === "string");

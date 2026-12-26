@@ -36,6 +36,8 @@ export const createNodeRuntimeSupervisor = Effect.fn("RuntimeSupervisor.create")
   readonly generation: number;
   readonly resolve: (release: RuntimeRelease) => Effect.Effect<NodeRuntimeExecution, TaggedFailure>;
   readonly checkpoint: (value: RuntimeHandoverCheckpoint) => Effect.Effect<void, TaggedFailure>;
+  readonly beforeActivate?: (release: RuntimeRelease, generation: number) => Effect.Effect<void, TaggedFailure>;
+  readonly onRollback?: () => Effect.Effect<void>;
   readonly commit: (release: RuntimeRelease, generation: number) => Effect.Effect<void, TaggedFailure>;
   readonly startupTimeoutMs?: number;
   readonly drainTimeoutMs?: number;
@@ -148,9 +150,11 @@ export const createNodeRuntimeSupervisor = Effect.fn("RuntimeSupervisor.create")
     initial: { release: options.initial, owner: initial, generation: options.generation },
     host: {
       prepare, activate, probe, discard, checkpoint: options.checkpoint,
+      ...(options.beforeActivate ? { beforeActivate: options.beforeActivate } : {}),
       qualify: owner => send(owner, "qualify").pipe(Effect.flatMap(reply => reply.type === "qualified" ? Effect.void : Effect.fail(new IntegrationFailure(new Error("Engine continuity was not qualified."))))),
       deactivate: owner => send(owner, "deactivate", undefined, "handover").pipe(Effect.flatMap(reply => reply.type === "released" ? Effect.void : Effect.fail(new IntegrationFailure(new Error("Engine failed to release ownership."))))),
       restore: Effect.fn("RuntimeSupervisor.restore")(function* (release, generation) {
+        if (options.onRollback) yield* options.onRollback();
         // A failed or timed-out release is not proof of relinquished ownership.
         // Stop every previous owner before preparing its replacement.
         yield* Effect.forEach([...engines].filter(engine => engine.release.version === release.version && engine.release.digest === release.digest), discard, { concurrency: 1, discard: true });

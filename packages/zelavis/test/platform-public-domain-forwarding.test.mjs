@@ -371,7 +371,7 @@ const siteAuthCookie = (id) => `${appCookieName(id)}=${accessToken(`zelavis:proj
 
 test("only exact native App auth requests bypass a running server frontend", async () => {
   const options = platform({ url: "http://127.0.0.1:4001" }, {
-    view: async () => ({ id: "site", recipe: { name: "@zelavis/app" }, runtime: { status: "running", url: "http://127.0.0.1:4001" } }),
+    view: async () => ({ id: "site", kind: "zelavis", runtime: { status: "running", url: "http://127.0.0.1:4001" } }),
     listOwned: async () => [{ id: "site-frontend", kind: "frontend", runtime: { status: "running", url: "http://127.0.0.1:4002" } }],
   });
   const calls = [];
@@ -451,7 +451,7 @@ test("only exact native App auth requests bypass a running server frontend", asy
   for (const [project, status] of [
     [undefined, 404],
     [{ id: "site", recipe: { name: "@acme/wordpress", managed: {} }, runtime: { status: "running", url: "http://127.0.0.1:4001" } }, 404],
-    [{ id: "site", recipe: { name: "@zelavis/app" }, runtime: { status: "stopped" } }, 503],
+    [{ id: "site", kind: "zelavis", runtime: { status: "stopped" } }, 503],
   ]) {
     const unavailable = { ...options, projects: () => ({ ...options.projects(), view: async () => project }) };
     assert.equal((await guardControlPlaneHost(unavailable, request("/zelavis/login"), "/ops/panel")).status, status);
@@ -486,7 +486,7 @@ test("a verified HTTPS origin reaches the exact native engine, cookie and SDK se
   const runtime = await instance.runtime();
   const projects = runtime.endpointGroups["platform.control-plane"].context.projects;
   for (const id of ["site", "sibling"]) {
-    await projects.create({ id, name: id, recipeName: "@zelavis/app", start: true });
+    await projects.create({ id, name: id, start: true });
     await domainBindings.put({ ...verified(id), host: `${id}.example.com` });
   }
   const origin = "https://site.example.com";
@@ -594,7 +594,7 @@ test("native App provider callbacks preserve exact bytes and signatures without 
   for (const [method, candidate] of [["GET", path], ["POST", path + "/extra"], ["POST", "/zelavis/api/v1/plugins/payments/settings"], ["POST", "/zelavis/api/v1/auth/admin/accounts"]]) assert.equal(isProjectServiceWebhook(method, candidate), false);
   let received;
   const options = {
-    rootPath: "/zelavis", project: { id: "app", recipe: { name: "@zelavis/app" }, runtime: { status: "running", url: "http://127.0.0.1:43210" } },
+    rootPath: "/zelavis", project: { id: "app", kind: "zelavis", runtime: { status: "running", url: "http://127.0.0.1:43210" } },
     projects: { listOwned: async () => [] },
     fetchSite: async (url, init) => {
       const original = publicRequestFromPrivateAuth(new Request(url, init));
@@ -617,7 +617,7 @@ test("native App origins forward exact App capability routes to the Project runt
   let received;
   const options = {
     rootPath: "/zelavis",
-    project: { id: "app", recipe: { name: "@zelavis/app" }, runtime: { status: "running", url: "http://127.0.0.1:43210" } },
+    project: { id: "app", kind: "zelavis", runtime: { status: "running", url: "http://127.0.0.1:43210" } },
     projects: { listOwned: async () => [] },
     fetchSite: async (url, init) => {
       const request = publicRequestFromPrivateAuth(new Request(url, init));

@@ -133,6 +133,20 @@ test("upgrade keeps previous releases; downgrade requires an explicit flag inclu
   await executeZelavisInstallationPlan(host, await install(host, { allowDowngrade: true }));
 });
 
+test("a release that cannot read this Platform's Projects is not put in place of the running one's files", async () => {
+  const role = "platform/dist/adapters/_node-project-role.js";
+  const host = new FakeHost(); host.release("2.0.0-alpha.9");
+  host.files.set(`/stage/${role}`, "");
+  await executeZelavisInstallationPlan(host, await install(host));
+  host.release("2.0.0-alpha.2"); host.files.delete(`/stage/${role}`);
+  const before = host.actions.length;
+  await assert.rejects(install(host, { allowDowngrade: true }), /cannot read this Platform's Projects.*--allow-downgrade --live/);
+  assert.equal(host.actions.length, before);
+  assert.ok(await install(host, { allowDowngrade: true, live: true }));
+  host.files.set(`/stage/${role}`, "");
+  assert.ok(await install(host, { allowDowngrade: true }), "a release that reads them may still be reinstalled offline");
+});
+
 test("foreign command refuses before any mutation; force and PATH shadowing retain diagnostics", async () => {
   const host = new FakeHost(); host.links.set(paths.commandPath, "/foreign/npm/cli.js");
   await assert.rejects(install(host), /npm uninstall --global zelavis/);

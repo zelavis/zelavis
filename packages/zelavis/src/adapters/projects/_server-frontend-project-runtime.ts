@@ -160,6 +160,7 @@ export function createServerFrontendProjectRuntime(options: ServerFrontendProjec
         defaultRuntimeKind: "native",
         capabilities: () => capabilities,
         prepare: Effect.fn("FrontendProjects.prepare")(function* (project: Parameters<NonNullable<ZelavisProjectRuntimeDriver["prepare"]>>[0], recipe: Parameters<NonNullable<ZelavisProjectRuntimeDriver["prepare"]>>[1]) {
+            if (!recipe) return yield* Effect.fail(new ZelavisProjectRuntimeError("Server frontends require a recipe lock."));
             const directory = projectDirectory(project.id);
             yield* integration(() => mkdir(directory, { recursive: true, mode: 0o700 }));
             const packageDirectory = yield* integration(() => options.resolveFrontendDirectory(project, recipe));

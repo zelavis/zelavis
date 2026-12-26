@@ -46,7 +46,6 @@ export const REQUIRED_PROFILE_FILES = Object.freeze([
   "vmlinux",
   "rootfs.ext4",
   "VERSION",
-  "APP_VERSION",
 ]);
 export const REQUIRED_HOST_CONTROLS = Object.freeze([
   "systemd",
@@ -214,7 +213,6 @@ export async function validateFirecrackerProfile(input) {
   const {
     profileDir,
     expectedRelease,
-    expectedAppVersion,
     projectId,
     hostControls = {},
     existingHostUids = [],
@@ -228,9 +226,6 @@ export async function validateFirecrackerProfile(input) {
 
   if (typeof expectedRelease !== "string" || !EXACT_VERSION_PATTERN.test(expectedRelease)) {
     return refuse("INVALID_RELEASE", "Expected Firecracker guest release must be an exact version.");
-  }
-  if (typeof expectedAppVersion !== "string" || !EXACT_VERSION_PATTERN.test(expectedAppVersion)) {
-    return refuse("INVALID_APP_VERSION", "Expected bundled App version must be an exact version.");
   }
 
   // Check required host controls before checking or claiming a Project.
@@ -283,7 +278,7 @@ export async function validateFirecrackerProfile(input) {
     if ((name === "firecracker" || name === "jailer") && process.platform !== "win32" && (entryStat.mode & 0o111) === 0) {
       return refuse("NON_EXECUTABLE_BINARY", `Firecracker profile binary "${name}" must be executable.`);
     }
-    if (["VERSION", "APP_VERSION", "SHA256SUMS"].includes(name)) {
+    if (["VERSION", "SHA256SUMS"].includes(name)) {
       if (entryStat.size > 4096) return refuse("INVALID_PROFILE_FILE", "Oversized profile metadata.");
       fileBytes.set(name, await readFile(filePath));
     } else {
@@ -296,11 +291,6 @@ export async function validateFirecrackerProfile(input) {
   const versionText = fileBytes.get("VERSION").toString("utf8").trim();
   if (versionText !== expectedRelease) {
     return refuse("RELEASE_MISMATCH", `Firecracker profile VERSION (${redactDiagnostic(versionText, 48)}) differs from expected release (${expectedRelease}).`);
-  }
-
-  const appVersionText = fileBytes.get("APP_VERSION").toString("utf8").trim();
-  if (appVersionText !== expectedAppVersion) {
-    return refuse("APP_VERSION_MISMATCH", `Firecracker profile APP_VERSION (${redactDiagnostic(appVersionText, 48)}) differs from expected App version (${expectedAppVersion}).`);
   }
 
   // Parse and strictly verify SHA256SUMS for every boot/runtime file.

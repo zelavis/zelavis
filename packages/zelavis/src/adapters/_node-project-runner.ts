@@ -17,6 +17,8 @@ import { serveNodeProjectControl } from "./projects/_node-project-control.js";
 import { projectProcessEnvironment } from "./projects/_project-process-environment.js";
 import { inheritedAppShardEnvironment } from "./projects/_app-shard-environment.js";
 import { inheritedProjectLeaseEnvironment } from "./projects/_project-lease-environment.js";
+import { isNativeProjectDescriptor } from "./_node-project-role.js";
+import { isPreRoleProjectDescriptor } from "./_pre-role-engine.js";
 import { raiseProjectOomScore } from "./projects/_project-oom-score.js";
 import type { RuntimeRelease } from "../core/runtime/handover.js";
 import type { NodeRuntimeExecution } from "./runtime/_node-runtime-supervisor.js";
@@ -52,17 +54,29 @@ const run = Scope.use(Effect.gen(function* () {
   const catalogOptions = catalogDirectory ? { directory: catalogDirectory, rootOwned: process.env.ZELAVIS_RUNTIME_ROOT_OWNED === "true" } : undefined;
   const host = yield* createNodeProjectHost({ ...options, environment: { ...projectProcessEnvironment(), ...inheritedProjectLeaseEnvironment(), ...inheritedAppShardEnvironment() },
     ...(catalogOptions ? { resolveEngine: Effect.fn("ProjectHost.installedEngine")(function* (version, record, configuration, environment) {
-      const digest = yield* evaluate(() => {
-        if (options.integrationOnly) return undefined;
+      const { target, digest } = yield* evaluate(() => {
+        if (options.integrationOnly) return { target: "integration" as const, digest: undefined };
         const engine = record.engine as { runtime?: RuntimeRelease } | undefined;
-        if (engine?.runtime?.version !== version || !/^sha256:[a-f0-9]{64}$/.test(engine.runtime.digest))
+        if (engine?.runtime?.version !== version || !/^sha256:[a-f0-9]{64}$/.test(engine.runtime.digest)) {
           throw new Error("Installed Project requires its exact runtime engine lock.");
-        return engine.runtime.digest;
+        }
+        if (isNativeProjectDescriptor(record)) {
+          if (record.engineVersion !== version) {
+            throw new Error("Installed native Project engineVersion differs from the selected release.");
+          }
+          return { target: "native" as const, digest: engine.runtime.digest };
+        }
+        const recipe = record.recipe as { name?: unknown; version?: unknown; artifact?: { digest?: unknown } } | undefined;
+        // An engine from before the direct Project role runs a native Project from its own recipe lock.
+        if ((record.kind === "zelavis" && !isPreRoleProjectDescriptor(record)) || !recipe || typeof recipe.name !== "string" || typeof recipe.version !== "string" || typeof recipe.artifact?.digest !== "string") {
+          throw new Error("Installed Project descriptor has an ambiguous or missing identity.");
+        }
+        return { target: "recipe" as const, digest: engine.runtime.digest };
       });
       // The inventory walk and hashing allocate substantially more than the resident host needs.
       // Wait for the verifier to exit before launching the engine so its allocations are released.
       const { stdout } = yield* integration(signal => exec(process.execPath,
-        [verifier, catalogOptions.directory, String(catalogOptions.rootOwned), version, ...(digest ? [digest] : [])],
+        [verifier, catalogOptions.directory, String(catalogOptions.rootOwned), target, version, ...(digest ? [digest] : [])],
         { signal, env: projectProcessEnvironment(), timeout: VERIFIER_TIMEOUT_MS, maxBuffer: 64 * 1024 }), { interruptible: true });
       const paths = yield* evaluate(() => parseJson(stdout, executionPaths));
       return { ...paths, configuration, environment };

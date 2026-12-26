@@ -26,7 +26,8 @@ export const migratedFiles = new Set([
   "packages/zelavis/src/adapters/runtime/_node-runtime-client.ts",
   "packages/zelavis/src/adapters/installation/_installation-runtime.ts",
   "packages/zelavis/src/adapters/runtime/_node-platform-host.ts", "packages/zelavis/src/adapters/runtime/_node-runtime-control.ts",
-  "packages/zelavis/src/adapters/runtime/_node-runtime-selection.ts", "packages/zelavis/src/adapters/_node-runtime-select-cli.ts",
+  "packages/zelavis/src/adapters/runtime/_node-runtime-selection.ts", "packages/zelavis/src/adapters/runtime/_project-state-upgrade.ts", "packages/zelavis/src/cli/migrate-source.ts",
+  "packages/zelavis/src/adapters/_node-runtime-select-cli.ts",
   "packages/zelavis/src/core/runtime/installation-plan.ts", "packages/zelavis/src/core/runtime/installation-health.ts",
   "packages/zelavis/src/cli/install/index.ts", "packages/zelavis/src/cli/update.ts",
   "packages/zelavis/src/cli.ts", "packages/zelavis/src/cli/nodes.ts", "packages/zelavis/src/cli/worker.ts",
@@ -236,7 +237,7 @@ async function sources(directory) {
 
 export async function inventory() {
   const files = await sources(join(root, "packages/zelavis/src"));
-  for (const service of ["zelavis-app", "zelavis-auth", "zelavis-marketplace"]) files.push(...await sources(join(root, "packages/zelavis/services", service, "src")));
+  for (const service of ["zelavis-auth", "zelavis-marketplace"]) files.push(...await sources(join(root, "packages/zelavis/services", service, "src")));
   files.push(join(root, "zelavis-services/wordpress/src/runtime.ts"));
   return (await Promise.all(files.sort().map(async path => scanEffectUsage(await readFile(path, "utf8"), relative(root, path))))).flat();
 }

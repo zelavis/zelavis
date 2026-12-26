@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { present, integrationValue, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 import type { ZelavisSystemStore, ZelavisSystemStoreValue } from "../system-store.js";
 import { isAppShardEngine, type AppShardEngine } from "../core/agent/app-shard-grant.js";
+import { DEFAULT_STORAGE_ENGINE, SCALE_OUT_STORAGE_ENGINE } from "../db/storage-engine.js";
 
 const NAMESPACE = "fabric.app-data-placement.v1";
 const MAX_ID_LENGTH = 256;
@@ -58,8 +59,14 @@ export interface AppShardPlacementNode {
   readonly cpuCores: number;
   readonly memoryBytes: number;
   readonly diskBytes: number;
+  readonly storageEngines?: ReadonlyArray<AppShardEngine>;
   readonly rocksdb?: true;
 }
+
+const nodeSupportsEngine = (node: AppShardPlacementNode, engine: AppShardEngine): boolean =>
+  engine === DEFAULT_STORAGE_ENGINE ||
+  node.storageEngines?.includes(engine) === true ||
+  (engine === SCALE_OUT_STORAGE_ENGINE && node.rocksdb === true);
 
 /**
  * One shard's record in its Project's ledger. A `reserved` entry has no writer authority and is never a routable
@@ -96,6 +103,7 @@ export type AppShardPlacementRefusal =
   | "out-of-envelope"
   | "no-eligible-node"
   | "rocksdb-unavailable"
+  | "storage-engine-unavailable"
   | "range-conflict"
   | "revision-conflict"
   | "operation-conflict"
@@ -237,7 +245,7 @@ function decodeLedger(value: ZelavisSystemStoreValue, projectId: string): Placem
       new Set(ledger.placements.map((entry) => entry.operationId)).size !== ledger.placements.length) {
     throw new Error("Invalid App shard placement ledger");
   }
-  return { ...ledger, placements: ledger.placements.map(entry => ({ ...entry, engine: entry.engine ?? "sqlite" })) };
+  return { ...ledger, placements: ledger.placements.map(entry => ({ ...entry, engine: entry.engine ?? DEFAULT_STORAGE_ENGINE })) };
 }
 
 function fingerprint(request: AppShardPlacementRequest): string {
@@ -428,13 +436,14 @@ export function createAppShardPlacementAuthority(options: {
         const others = ledger?.placements.filter((entry) => entry.shardId !== request.shardId && isLive(entry)) ?? [];
         const primary = replica ? ledger?.placements.find((entry) => entry.role === "primary" && entry.shardId === request.of) : undefined;
         const existingReplica = replica ? undefined : ledger?.placements.find((entry) => entry.role === "replica" && entry.of === request.shardId);
-        // After the first off-writer reservation, new primary shards use
-        // RocksDB even when colocated. Replicas and reused shard identities
-        // follow their own stored engine choices.
+        // After the first off-writer reservation, new primary shards use the
+        // scale-out engine even when colocated. Replicas and reused shard
+        // identities follow their own stored engine choices.
         const pinnedEngine = previous?.engine ?? (replica
-          ? primary?.engine ?? "sqlite"
-          : existingReplica?.engine ?? (ledger?.scaledOut ? "rocksdb" : undefined));
-        const engineFor = (nodeId: string): AppShardEngine => pinnedEngine ?? (nodeId === callerNodeId ? "sqlite" : "rocksdb");
+          ? primary?.engine ?? DEFAULT_STORAGE_ENGINE
+          : existingReplica?.engine ?? (ledger?.scaledOut ? SCALE_OUT_STORAGE_ENGINE : undefined));
+        const engineFor = (nodeId: string): AppShardEngine =>
+          pinnedEngine ?? (nodeId === callerNodeId ? DEFAULT_STORAGE_ENGINE : SCALE_OUT_STORAGE_ENGINE);
         let excludedNode: string | undefined;
         if (replica) {
           if (primary?.state === "releasing") return refuse("wrong-state", revision, primary);
@@ -454,8 +463,11 @@ export function createAppShardPlacementAuthority(options: {
           node.memoryBytes >= request.resources.memoryBytes &&
           node.diskBytes >= request.resources.diskBytes,
         );
-        const eligible = candidates.filter(node => engineFor(node.id) === "sqlite" || node.rocksdb === true);
-        if (eligible.length === 0 && candidates.length > 0) return refuse("rocksdb-unavailable", revision);
+        const eligible = candidates.filter(node => nodeSupportsEngine(node, engineFor(node.id)));
+        if (eligible.length === 0 && candidates.length > 0) {
+          const requiredEngine = engineFor(candidates[0]!.id);
+          return refuse(requiredEngine === "rocksdb" ? "rocksdb-unavailable" : "storage-engine-unavailable", revision);
+        }
         // Consistent hashing with bounded loads over the eligible Nodes: shards spread by capacity, and a Node joining or
         // leaving moves few of them. The ledger the reservation is written into is the load; an existing reservation was
         // returned above and is never moved by a new proposal.
@@ -491,7 +503,7 @@ export function createAppShardPlacementAuthority(options: {
           protocolVersion: 1,
           incarnation,
           revision: revision + 1,
-          ...(ledger?.scaledOut || (!replica && engine === "rocksdb") ? { scaledOut: true } : {}),
+          ...(ledger?.scaledOut || (!replica && engine === SCALE_OUT_STORAGE_ENGINE) ? { scaledOut: true } : {}),
           placements: [...(ledger?.placements.filter((entry) => entry.shardId !== request.shardId) ?? []), placement]
             .sort((a, b) => byCodePoint(a.shardId, b.shardId)),
           usedOperationIds: [...(ledger?.usedOperationIds ?? []), request.operationId],

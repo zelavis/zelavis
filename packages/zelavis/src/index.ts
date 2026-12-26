@@ -6730,20 +6730,36 @@ function resolvePlatformEndpointGroup(
                   "The server selects Project isolation from its policy and the recipe requirements.",
                 ));
               }
-              if (input.engineVersion !== undefined && (!isExactVersion(input.engineVersion) || (input.recipeName !== undefined && input.recipeName !== "@zelavis/app"))) {
-                return yield* Effect.fail(new ZelavisProjectValidationError("An exact engine version can only be selected for a native Zelavis App."));
+              if (input.start !== undefined && typeof input.start !== "boolean") {
+                return yield* Effect.fail(new ZelavisProjectValidationError("start must be true or false."));
               }
-              for (const field of ["method", "softwareVersion"] as const) {
-                if (input[field] !== undefined && typeof input[field] !== "string") {
-                  return yield* Effect.fail(new ZelavisProjectValidationError(`${field} must be a string.`));
+              const hasRecipeName = input.recipeName !== undefined;
+              if (hasRecipeName) {
+                if (typeof input.recipeName !== "string" || !input.recipeName.trim()) {
+                  return yield* Effect.fail(new ZelavisProjectValidationError("recipeName must be a non-empty string."));
+                }
+                if (input.engineVersion !== undefined) {
+                  return yield* Effect.fail(new ZelavisProjectValidationError("engineVersion cannot be combined with recipeName."));
+                }
+                for (const field of ["method", "softwareVersion"] as const) {
+                  if (input[field] !== undefined && typeof input[field] !== "string") {
+                    return yield* Effect.fail(new ZelavisProjectValidationError(`${field} must be a string.`));
+                  }
+                }
+                if (input.installHostPackages !== undefined && typeof input.installHostPackages !== "boolean") {
+                  return yield* Effect.fail(new ZelavisProjectValidationError("installHostPackages must be true or false."));
+                }
+              } else {
+                if (input.method !== undefined || input.softwareVersion !== undefined || input.installHostPackages !== undefined) {
+                  return yield* Effect.fail(new ZelavisProjectValidationError("method, softwareVersion and installHostPackages require a recipeName."));
+                }
+                if (input.engineVersion !== undefined && !isExactVersion(input.engineVersion)) {
+                  return yield* Effect.fail(new ZelavisProjectValidationError("Engine selection requires an exact version."));
                 }
               }
-              if (input.installHostPackages !== undefined && typeof input.installHostPackages !== "boolean") {
-                return yield* Effect.fail(new ZelavisProjectValidationError("installHostPackages must be true or false."));
-              }
-              if (input.installHostPackages === true) {
+              if (hasRecipeName && input.installHostPackages === true) {
                 if (typeof input.name !== "string" || !input.name.trim()) return yield* Effect.fail(new ZelavisProjectValidationError("Project name is required."));
-                const recipeName = typeof input.recipeName === "string" && input.recipeName.trim() ? input.recipeName.trim() : "@zelavis/app";
+                const recipeName = (input.recipeName as string).trim();
                 const recipe = (yield* integration(() => readProjectRecipes())).find((entry) => entry.service.kind === "app" && entry.service.name === recipeName);
                 if (!recipe) return yield* Effect.fail(new ZelavisProjectValidationError(`Project recipe "${recipeName}" was not found.`));
                 const platform = projectInstallHost ? (yield* integration(() => projectInstallHost!())).platform : undefined;
@@ -6754,17 +6770,22 @@ function resolvePlatformEndpointGroup(
                   if (provisioned._tag === "Failure") return hostOperationErrorResponse(unwrapFailure(provisioned.failure));
                 }
               }
-              const project = yield* integration(() => projects!.create({
-                ...(input.engineVersion !== undefined ? { engineVersion: input.engineVersion as string } : {}),
-                ...(typeof input.method === "string" ? { method: input.method } : {}),
-                ...(typeof input.softwareVersion === "string" ? { softwareVersion: input.softwareVersion } : {}),
-                name: typeof input.name === "string" ? input.name : "",
-                ...(typeof input.id === "string" ? { id: input.id } : {}),
-                ...(typeof input.recipeName === "string"
-                  ? { recipeName: input.recipeName }
-                  : {}),
-                ...(typeof input.start === "boolean" ? { start: input.start } : {}),
-              }));
+              const createInput = hasRecipeName
+                ? {
+                    name: typeof input.name === "string" ? input.name : "",
+                    ...(typeof input.id === "string" ? { id: input.id } : {}),
+                    recipeName: (input.recipeName as string).trim(),
+                    ...(typeof input.method === "string" ? { method: input.method } : {}),
+                    ...(typeof input.softwareVersion === "string" ? { softwareVersion: input.softwareVersion } : {}),
+                    ...(typeof input.start === "boolean" ? { start: input.start } : {}),
+                  }
+                : {
+                    name: typeof input.name === "string" ? input.name : "",
+                    ...(typeof input.id === "string" ? { id: input.id } : {}),
+                    ...(input.engineVersion !== undefined ? { engineVersion: input.engineVersion as string } : {}),
+                    ...(typeof input.start === "boolean" ? { start: input.start } : {}),
+                  };
+              const project = yield* integration(() => projects!.create(createInput));
               return { status: 201, body: { project } };
           }).pipe(Effect.catch(error => Effect.succeed(projectErrorResponse(unwrapFailure(error)))))),
         },
@@ -6983,7 +7004,17 @@ function resolvePlatformEndpointGroup(
               return unavailableProjectsResponse();
             }
             const input = yield* evaluate(() => body === undefined || body === null || body === "" ? {} : readBodyObject(body));
-            const recipeName = typeof input.recipeName === "string" ? input.recipeName : undefined;
+            for (const key of Object.keys(input)) {
+              if (!["recipeName", "engineVersion", "restart", "async", "dataLayoutOnly"].includes(key)) {
+                return yield* Effect.fail(new ZelavisProjectValidationError(`Unknown upgrade option "${key}".`));
+              }
+            }
+            if (input.recipeName !== undefined && (typeof input.recipeName !== "string" || !input.recipeName.trim())) {
+              return yield* Effect.fail(new ZelavisProjectValidationError("recipeName must be a non-empty string."));
+            }
+            if (input.engineVersion !== undefined && !isExactVersion(input.engineVersion)) {
+              return yield* Effect.fail(new ZelavisProjectValidationError("Engine selection requires an exact version."));
+            }
             if (input.restart !== undefined && typeof input.restart !== "boolean") {
               return yield* Effect.fail(new ZelavisProjectValidationError("restart must be true or false."));
             }
@@ -6993,6 +7024,7 @@ function resolvePlatformEndpointGroup(
             if (input.dataLayoutOnly !== undefined && typeof input.dataLayoutOnly !== "boolean") {
               return yield* Effect.fail(new ZelavisProjectValidationError("dataLayoutOnly must be true or false."));
             }
+            const recipeName = typeof input.recipeName === "string" ? input.recipeName.trim() : undefined;
             const asyncMode = input.async === true;
             return {
               status: asyncMode ? 202 : 200,
@@ -7001,7 +7033,7 @@ function resolvePlatformEndpointGroup(
                   ...(recipeName ? { recipeName } : {}),
                   ...(input.restart === true ? { restart: true } : {}),
                   ...(asyncMode ? { async: true } : {}),
-                  ...(input.dataLayoutOnly === true ? { dataLayoutOnly: true } : {}),
+                  ...(input.dataLayoutOnly !== undefined ? { dataLayoutOnly: input.dataLayoutOnly as boolean } : {}),
                   ...(input.engineVersion !== undefined ? { engineVersion: input.engineVersion as string } : {}),
                 })),
               },

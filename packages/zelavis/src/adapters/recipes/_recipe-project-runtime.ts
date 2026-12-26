@@ -831,9 +831,10 @@ export function createRecipeProjectRuntime(options: RecipeProjectRuntimeOptions)
     defaultRuntimeKind: "native",
     startupConcurrency: 1,
     capabilities: () => capabilities,
-    supportsLiveUpdate: (project) => options.recipes !== undefined && project.recipe.install !== undefined && controllers.has(project.id),
+    supportsLiveUpdate: (project) => options.recipes !== undefined && project.recipe?.install !== undefined && controllers.has(project.id),
 
-    prepare: Effect.fn("RecipeRuntime.prepare")(function* (project: ZelavisProjectRecord, recipe: ZelavisProjectRecipeLock) {
+    prepare: Effect.fn("RecipeRuntime.prepare")(function* (project: ZelavisProjectRecord, recipe: ZelavisProjectRecipeLock | undefined) {
+      if (!recipe) return yield* Effect.fail(failure("Recipe runtimes require a recipe lock."));
       const install = recipe.install;
       if (!install) return yield* Effect.fail(failure(`Project recipe "${recipe.name}" has no install lock, so it predates the recipe-based runtime; install the current "${recipe.name}" from the Marketplace and create the Project again.`));
       const parsed = yield* manifest;
@@ -944,14 +945,14 @@ export function createRecipeProjectRuntime(options: RecipeProjectRuntimeOptions)
         // A recipe upgraded while the Project was stopped has not prepared the app yet, and a moved directory
         // is named in the configuration its install phase wrote: prepare it again before anything starts.
         // Install is idempotent by contract.
-        const locked = project.recipe.artifact?.digest;
+        const locked = project.recipe?.artifact?.digest;
         const stale = locked !== undefined && state.installedFor !== locked;
         if (JSON.stringify(relocation.layout) !== JSON.stringify(state.layout ?? {})) {
           state = { ...state, layout: relocation.layout };
           yield* writeState(project.id, state);
         }
         if (relocation.moved.length > 0 || stale) {
-          log(project.id, "system", `Preparing the app for recipe ${project.recipe.version ?? locked ?? ""}.`);
+          log(project.id, "system", `Preparing the app for recipe ${project.recipe?.version ?? locked ?? ""}.`);
           yield* phase(project.id, "install", state, parsed, options.installTimeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS);
           state = { ...state, ...(locked !== undefined ? { installedFor: locked } : {}) };
           yield* writeState(project.id, state);

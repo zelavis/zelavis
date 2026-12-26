@@ -53,12 +53,12 @@ test("TLS Project dispatch reaches only the signed destination and refuses repla
   const recipePackage = join(sourceProject, ".zelavis", "recipe", "package");
   await mkdir(join(recipePackage, "dist"), { recursive: true });
   await writeFile(join(recipePackage, "package.json"), JSON.stringify({
-    name: "@zelavis/app", version: "1.0.0", type: "module",
+    name: "@acme/site", version: "1.0.0", type: "module",
   }));
   await writeFile(join(recipePackage, "dist", "index.js"), "export default {};\n");
   await writeFile(join(sourceProject, "project.json"), JSON.stringify({
-    id: "project-a", kind: "zelavis", runtimeKind: "native",
-    recipe: { name: "@zelavis/app", version: "1.0.0",
+    id: "project-a", kind: "acme-site", runtimeKind: "native",
+    recipe: { name: "@acme/site", version: "1.0.0",
       artifact: { digest: await digestArtifactDirectory(recipePackage) } },
   }));
   const leases = createRemotePlacementLeaseStore({

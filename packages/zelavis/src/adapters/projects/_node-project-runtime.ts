@@ -1,4 +1,4 @@
-import { isUnknown, optional, objectFields, parseJson } from "../../core/json-validation.js";
+import { isRecord, isUnknown, optional, objectFields, parseJson } from "../../core/json-validation.js";
 import { compareVersions, isExactVersion } from "../../updates.js";
 import { IntegrationFailure, unwrapFailure } from "../../core/runtime/effect-boundary.js";
 import type { TaggedFailure } from "../../core/runtime/effect-boundary.js";
@@ -7,14 +7,15 @@ import type { ProjectPlacementToken } from "../../platform/project-placement-aut
 import { defineEffectProjectRuntime } from "../project-runtime.js";
 import { Cause, Deferred, Effect } from "effect";
 import { integration, singleFlight, type EffectOperations } from "../../core/runtime/effect-boundary.js";
-import { chmod, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureRecipeArtifact } from "../recipes/_recipe-artifact.js";
 import { projectProcessEnvironment } from "./_project-process-environment.js";
 import { ZELAVIS_VERSION } from "../../version.js";
 import { describeInstallation } from "../../cli/installation.js";
-import { createNodeRuntimeCatalog } from "../runtime/_node-runtime-catalog.js";
+import { createNodeRuntimeCatalog, FORMAT_OF_UNLOCKED_PROJECTS } from "../runtime/_node-runtime-catalog.js";
 import { engineConvergence } from "../../core/runtime/engine-convergence.js";
 import { chooseBoundEngine } from "../runtime/_node-bound-engine.js";
 import type { VerifiedRuntimeArtifacts } from "../runtime/_node-runtime-catalog.js";
@@ -22,6 +23,7 @@ import { migrateDataLayout } from "../storage/_node-data-migration.js";
 import { commitDataSwap, dataFormatOnDisk, dataLayoutOnDisk, listRetainedData, recordDataLayout, removeRetainedData, settleDataSwap, startOnSwappedData, swapInMigratedData, undoDataSwap } from "../storage/_node-data-layout.js";
 import { readNodeRuntimeJournalSelection } from "../runtime/_node-runtime-journal.js";
 import { CURRENT_FORMAT } from "../../db/format.js";
+import { publishedDataFormat } from "../storage/_published-data-format.js";
 import { freezeNodeProjectRelease, restoreNodeProjectRelease, verifyNodeProjectRelease } from "./_node-project-release.js";
 import { prepareManagedRecipeUpdate } from "../recipes/_managed-recipe-update.js";
 import { cloneNativeProjectData } from "./_node-project-clone.js";
@@ -34,8 +36,10 @@ import { proveNodeRuntimeUnowned } from "../runtime/_node-runtime-ownership.js";
 import { createGatewayAuthorityNonce, createGatewayAuthoritySecret, signGatewayDispatch, ZELAVIS_GATEWAY_AUTHORITY_TTL_MS, } from "../../platform/gateway-authority.js";
 import { createLocalAgentProcessRunner } from "../agent/_agent-process-runner.js";
 import type { ZelavisAgentProcess, ZelavisAgentProcessRunner, } from "../../core/agent/process-command.js";
-import { ZelavisProjectValidationError } from "../../project.js";
-import type { ZelavisProjectDataMigration, ZelavisProjectLogEntry, ZelavisProjectRecipeLock, ZelavisProjectRecord, ZelavisProjectRuntimeDriver, ZelavisProjectRuntimeSnapshot, ZelavisProjectStartOptions } from "../../project.js";
+import { isNativeProjectDescriptor } from "../_node-project-role.js";
+import { isPreRoleProjectDescriptor, preRoleEngineVersion, type PreRoleProjectDescriptor } from "../_pre-role-engine.js";
+import { isNativeProject, ZelavisProjectValidationError } from "../../project.js";
+import type { ZelavisProjectDataMigration, ZelavisProjectDescriptor, ZelavisProjectLogEntry, ZelavisProjectRecipeLock, ZelavisProjectRecord, ZelavisProjectRuntimeDriver, ZelavisProjectRuntimeSnapshot, ZelavisProjectStartOptions } from "../../project.js";
 import { standbyWorkloadId } from "../../core/agent/project-dispatch.js";
 export interface NodeProcessProjectRuntimeOptions {
     directory: string;
@@ -205,6 +209,7 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
         const since = RECIPE_CONTRACT_SINCE[contract];
         return since !== undefined && compareVersions(version, since) >= 0;
     });
+    const hostKnowsProjectRole = (runner: string | undefined) => runner === undefined || existsSync(join(dirname(runner), "_node-project-role.js"));
     const installation = describeInstallation(fileURLToPath(new URL("../../cli.js", import.meta.url)));
     const catalogConfiguration = Effect.fn("NodeProjects.catalogConfiguration")(function* () {
         if (options.runtimeCatalog) return options.runtimeCatalog;
@@ -259,10 +264,9 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
             stoppedAt: state?.snapshot.stoppedAt ?? new Date().toISOString(),
         };
     }
-    const capabilities = {
+    const baseCapabilities = {
         independentRuntimeVersion: Boolean(options.runtimeCatalog || installation.kind === "packaged"),
         zeroDowntimeUpdates: true,
-        recipeUpdateMode: "engine" as const,
         movable: false,
         liveMigration: false,
         secureIsolation: false,
@@ -278,6 +282,9 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
         survivesControlPlaneRestart: agent.survivesControlPlaneRestart === true,
         description: "Runs each trusted project in a separate Node.js process and data directory. This is operational isolation, not a security sandbox.",
     };
+    const capabilitiesFor = (project: Readonly<ZelavisProjectDescriptor>) => isNativeProject(project)
+        ? baseCapabilities
+        : { ...baseCapabilities, recipeUpdateMode: "engine" as const };
     const adopt = Effect.fn("NodeProjects.adopt")(function* (onlyProjectId?: string) {
             if (!agent.attach)
                 return;
@@ -286,16 +293,18 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
                 .map(entry => entry.name);
             for (const projectId of directories) {
                 if (processes.get(projectId)?.process?.running) continue;
-                const frozenManifest = yield* integration(() => readFile(join(projectDirectory(projectId), ".zelavis", "recipe", "package", "package.json"), "utf8")).pipe(Effect.catchIf(isMissingFileError, () => Effect.void));
-                if (frozenManifest) {
-                    const customRuntime = yield* evaluate(() => Boolean(JSON.parse(frozenManifest).zelavis?.project?.runtime));
-                    if (options.integrationOnly ? !customRuntime : customRuntime) continue;
-                }
-                // A canonical recipe swap can be interrupted while a verified
-                // snapshot is serving. Adoption must still reach that host so
-                // durable intent recovery can restore the selected recipe.
                 const descriptor = yield* integration(() => readFile(join(projectDirectory(projectId), "project.json"), "utf8"));
-                if ((yield* evaluate(() => JSON.parse(descriptor).kind)) === "frontend") continue;
+                const parsedDescriptor = yield* evaluate(() => parseJson(descriptor, isRecord, "Project descriptor"));
+                if (parsedDescriptor.kind === "frontend") continue;
+                if (parsedDescriptor.kind === "zelavis") {
+                    if (options.integrationOnly || !isNativeProjectDescriptor(parsedDescriptor) && !isPreRoleProjectDescriptor(parsedDescriptor)) continue;
+                } else {
+                    const frozenManifest = yield* integration(() => readFile(join(projectDirectory(projectId), ".zelavis", "recipe", "package", "package.json"), "utf8")).pipe(Effect.catchIf(isMissingFileError, () => Effect.void));
+                    if (frozenManifest) {
+                        const customRuntime = yield* evaluate(() => Boolean(JSON.parse(frozenManifest).zelavis?.project?.runtime));
+                        if (options.integrationOnly ? !customRuntime : customRuntime) continue;
+                    }
+                }
                 const attached = yield* integration(() => agent.attach!(projectId));
                 for (const { process: child, command, replay } of attached) {
                     const runner = command.args?.[0];
@@ -390,10 +399,12 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
      * stopped; its data is exported by the engine that wrote it, recreated by the current one, verified, and swapped in with the
      * old data kept beside it. Nothing is migrated when the layouts agree or the Project has no database yet.
      */
-    const migrateLayout = Effect.fn("NodeProjects.migrateLayout")(function* (root: string, catalog: ReturnType<typeof createNodeRuntimeCatalog>, previous: RuntimeRelease, target: { readonly version: string }, onPhase?: (phase: string) => void) {
+    const migrateLayout = Effect.fn("NodeProjects.migrateLayout")(function* (root: string, catalog: ReturnType<typeof createNodeRuntimeCatalog>, previous: { readonly version: string; readonly digest?: string }, target: { readonly version: string }, onPhase?: (phase: string) => void) {
         const paths = { zelavis: root }, stamp = stampNow();
-        yield* settleDataSwap(paths, yield* catalog.dataFormat(previous.version), stamp);
-        const from = yield* dataFormatOnDisk(paths, yield* catalog.dataFormat(previous.version));
+        // Without a recorded engine no upgrade was recorded either, so an unsettled swap belongs to one that did not finish.
+        yield* previous.digest === undefined ? undoDataSwap(paths, stamp) : settleDataSwap(paths, yield* catalog.dataFormat(previous.version), stamp);
+        const written = previous.digest === undefined ? yield* unlockedDataFormat(root) : yield* catalog.dataFormat(previous.version);
+        const from = yield* dataFormatOnDisk(paths, written);
         const to = yield* catalog.dataFormat(target.version);
         if (from === to) return undefined;
         const shards = join(root, "data", "primary", "shards");
@@ -403,10 +414,12 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
             yield* recordDataLayout(paths, to);
             return undefined;
         }
-        const earlier = yield* catalog.resolve(previous, "project", {}, {});
+        const earlier = yield* previous.digest === undefined ? catalog.exporterForUnlocked(previous.version, from)
+            : catalog.resolve({ version: previous.version, digest: previous.digest }, "project", {}, {}).pipe(
+                Effect.map(engine => ({ executable: engine.executable, platform: join(engine.cwd, "platform") })));
         onPhase?.("verify the earlier engine");
         const work = join(root, `migration-${stamp}`);
-        const report = yield* migrateDataLayout({ sourceShards: shards, sourceFormat: from, workDirectory: work, oldNode: earlier.executable, oldPlatform: join(earlier.cwd, "platform"), ...(onPhase ? { onPhase } : {}),
+        const report = yield* migrateDataLayout({ sourceShards: shards, sourceFormat: from, workDirectory: work, oldNode: earlier.executable, oldPlatform: earlier.platform, ...(onPhase ? { onPhase } : {}),
             exportWorker: fileURLToPath(new URL("../storage/_data-export-worker.js", import.meta.url)) });
         onPhase?.("recreate and verify the data");
         const { retained } = yield* swapInMigratedData(paths, { migratedShards: report.shardsDirectory, from, to, stamp, engine: previous.version }).pipe(Effect.onError(() => undoDataSwap(paths, stamp).pipe(Effect.orElseSucceed(() => false))));
@@ -478,8 +491,16 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
                         const { record } = yield* verifyNodeProjectRelease(projectDirectory(project.id), project.id, target);
                         const canonical = yield* integration(() => readFile(join(projectDirectory(project.id), "project.json"), "utf8"));
                         const unchanged = yield* evaluate(() => {
-                            const value = JSON.parse(canonical);
-                            return value.id === project.id && value.recipe?.name === record.recipe.name && value.recipe?.version === record.recipe.version && value.recipe?.artifact?.digest === record.recipe.artifact.digest;
+                            const value = parseJson(canonical, isRecord, "Project descriptor");
+                            const valueRecipe = isRecord(value.recipe) ? value.recipe : undefined;
+                            const valueArtifact = valueRecipe && isRecord(valueRecipe.artifact) ? valueRecipe.artifact : undefined;
+                            const recordRecipe = isRecord(record.recipe) ? record.recipe : undefined;
+                            const recordArtifact = recordRecipe && isRecord(recordRecipe.artifact) ? recordRecipe.artifact : undefined;
+                            return value.id === project.id &&
+                                valueRecipe !== undefined && recordRecipe !== undefined &&
+                                valueRecipe.name === recordRecipe.name &&
+                                valueRecipe.version === recordRecipe.version &&
+                                valueArtifact?.digest === recordArtifact?.digest;
                         });
                         // Convergence never changes recipe selection. Refuse a
                         // pending canonical recipe swap rather than adopting it.
@@ -656,8 +677,10 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
         runtimeKinds: Object.freeze(["native"]),
         defaultRuntimeKind: "native",
         startupConcurrency,
-        supportsLiveUpdate: () => true,
-        capabilities: () => capabilities,
+        // The Project's persistent host must read the release it hands over to. One started by a Platform from before the
+        // direct Project role reads only recipe locks, so that Project is stopped for its upgrade and starts under this host.
+        supportsLiveUpdate: (project) => !isNativeProject(project) || hostKnowsProjectRole(processes.get(project.id)?.runner),
+        capabilities: (project) => capabilitiesFor(project),
         versions: Effect.fn("NodeProjects.versions")(function* (project) {
             const configuration = yield* catalogConfiguration();
             if (options.integrationOnly && configuration && project) {
@@ -670,26 +693,29 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
                 return { selectable: false, reason: "This recipe manages its own runtime version.", versions: [],
                     ...(currentDataFormat === undefined ? {} : { currentDataFormat, latestDataFormat: CURRENT_FORMAT }) };
             }
-            if (!configuration || project && (project.recipe.name !== "@zelavis/app" || project.runtimeKind !== "native"))
-                return { selectable: false, reason: "Engine version selection requires an installer-managed native Zelavis App.", versions: [] };
-            const catalog = createNodeRuntimeCatalog(configuration);
-            const versions = yield* catalog.list();
-            const current = project ? (yield* readCreationEngine(projectDirectory(project.id))).runtime?.version : undefined;
+            if (!configuration || (project && (!isNativeProject(project) || project.runtimeKind !== "native")))
+                return { selectable: false, reason: "Engine version selection requires an installer-managed native Zelavis Project.", versions: [] };
+            const catalog = createNodeRuntimeCatalog({ ...configuration, requireProjectRole: true });
+            const listed = yield* catalog.list();
+            const created = project ? yield* readCreationEngine(projectDirectory(project.id)) : undefined;
+            const current = created?.runtime?.version ?? (project && created ? project.engineVersion : undefined);
+            // The engine a Project is locked to keeps running it, also one from before the direct Project role. No other Project may move to that one.
+            const installed = listed.some(value => value.version === current && value.status !== "available") ? yield* createNodeRuntimeCatalog(configuration).list() : listed;
+            const versions = listed.map(value => value.version === current ? installed.find(entry => entry.version === current) ?? value : value);
             const currentDataFormat = project && current
-                ? yield* dataFormatOnDisk({ zelavis: join(projectDirectory(project.id), ".zelavis") }, yield* catalog.dataFormat(current)).pipe(Effect.orElseSucceed(() => undefined))
+                ? yield* dataFormatOnDisk({ zelavis: join(projectDirectory(project.id), ".zelavis") }, created?.runtime ? yield* catalog.dataFormat(current) : yield* unlockedDataFormat(join(projectDirectory(project.id), ".zelavis"))).pipe(Effect.orElseSucceed(() => undefined))
                 : undefined;
             return { selectable: true, current, ...(currentDataFormat === undefined ? {} : { currentDataFormat }), latest: versions.find(value => value.status === "available")?.version, versions };
         }),
         resolveVersion: Effect.fn("NodeProjects.resolveVersion")(function* (project, version) {
             const configuration = yield* catalogConfiguration();
-            if (!configuration || project.recipe.name !== "@zelavis/app" || project.runtimeKind !== "native") {
-                if (version !== undefined) return yield* Effect.fail(new ZelavisProjectValidationError("Engine version selection requires an installer-managed native Zelavis App."));
+            if (!configuration || !isNativeProject(project) || project.runtimeKind !== "native") {
+                if (version !== undefined) return yield* Effect.fail(new ZelavisProjectValidationError("Engine version selection requires an installer-managed native Zelavis Project."));
                 return undefined;
             }
-            const catalog = createNodeRuntimeCatalog(configuration, new Map());
+            const catalog = createNodeRuntimeCatalog({ ...configuration, requireProjectRole: true }, new Map());
             const selected = yield* (version === undefined ? catalog.latest() : catalog.select(version)).pipe(Effect.mapError(error => new ZelavisProjectValidationError(error.message)));
-            const app = yield* catalog.app(selected.version).pipe(Effect.mapError(error => new ZelavisProjectValidationError(error.message)));
-            return { engineVersion: selected.version, recipe: app.recipe };
+            return { engineVersion: selected.version };
         }),
         prepareUpdate: Effect.fn("NodeProjects.prepareUpdate")(function* (previous, candidate, placement) {
             // A managed app's integration host outlives Platform updates by design (its supervision is kept
@@ -697,8 +723,8 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
             // one still running an earlier release's runner would judge it by older rules, so it is replaced
             // first; the app's own processes are separate and keep serving.
             const existing = processes.get(previous.id);
-            if (options.integrationOnly && existing?.process?.running && existing.runner !== undefined &&
-                !(yield* hostReadsRecipe(existing.runner, candidate))) {
+            if (options.integrationOnly && candidate.recipe && existing?.process?.running && existing.runner !== undefined &&
+                !(yield* hostReadsRecipe(existing.runner, { recipe: candidate.recipe }))) {
                 appendLog(existing, "system", "Replacing the integration host, which runs an earlier release's code.");
                 existing.stopping = true;
                 yield* integration(() => existing.process!.stop()).pipe(Effect.uninterruptible);
@@ -717,26 +743,36 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
             });
             const directory = projectDirectory(previous.id);
             if (options.integrationOnly) {
+                if (!candidate.recipe) return yield* new IntegrationFailure(new Error("Managed recipe update requires a recipe lock."));
                 const source = yield* integration(() => options.recipePackageDirectory?.(candidate.recipe.name, candidate.recipe.version));
                 if (!source) return yield* new IntegrationFailure(new Error("Managed recipe source is unavailable."));
                 return yield* prepareManagedRecipeUpdate(directory, previous, candidate, source, selected);
             }
             const engine = yield* readCreationEngine(directory);
             const installedCatalog = yield* catalogConfiguration();
+            if (isNativeProject(candidate)) {
+                const catalog = installedCatalog && createNodeRuntimeCatalog({ ...installedCatalog, requireProjectRole: true }, new Map());
+                if (catalog) {
+                    engine.runtime = yield* catalog.select(candidate.engineVersion);
+                }
+                const staging = join(directory, ".zelavis", "update-preparation", randomUUID());
+                yield* integration(() => mkdir(staging, { recursive: true, mode: 0o700 }));
+                return yield* Effect.gen(function* () {
+                    yield* integration(() => writeFile(join(staging, "project.json"), JSON.stringify({ ...candidate, engine,
+                        runtime: { driver: driver.name, capabilities: driver.capabilities(candidate) } }), { mode: 0o600 }));
+                    const target = yield* freezeNodeProjectRelease(directory, staging, engine.runtime?.version ?? candidate.engineVersion);
+                    return { mode: "engine" as const, previous: selected, target };
+                }).pipe(Effect.ensuring(integration(() => rm(staging, { recursive: true, force: true })).pipe(Effect.orDie)));
+            }
             const catalog = installedCatalog && createNodeRuntimeCatalog(installedCatalog, new Map());
-            // A deliberate App upgrade selects the latest qualified engine as
-            // well as its recipe. Parent replacement alone never changes this pin.
-            if (catalog) {
-                engine.runtime = yield* (candidate.engineVersion ? catalog.select(candidate.engineVersion) : catalog.latest());
+            // Parent replacement alone never changes this pin.
+            if (catalog && engine.runtime) {
+                engine.runtime = yield* catalog.select(engine.runtime.version);
             }
             const staging = join(directory, ".zelavis", "update-preparation", randomUUID());
             yield* integration(() => mkdir(staging, { recursive: true, mode: 0o700 }));
             return yield* Effect.gen(function* () {
-                const app = catalog && candidate.recipe.name === "@zelavis/app" && engine.runtime
-                    ? yield* catalog.app(engine.runtime.version) : undefined;
-                if (app && app.recipe.version !== candidate.recipe.version) return yield* new IntegrationFailure(new Error("Selected engine and App recipe do not match."));
-                const artifact = yield* integration(() => ensureRecipeArtifact(candidate.recipe, staging, join(staging, ".zelavis"),
-                    app ? () => app.packageDirectory : options.recipePackageDirectory));
+                const artifact = yield* integration(() => ensureRecipeArtifact(candidate.recipe, staging, join(staging, ".zelavis"), options.recipePackageDirectory));
                 const manifest = yield* integration(() => readFile(join(staging, ".zelavis", "recipe", "package", "package.json"), "utf8"));
                 if (yield* evaluate(() => JSON.parse(manifest).zelavis?.project?.runtime !== undefined)) return yield* new IntegrationFailure(new Error("A live App update cannot switch to a recipe with another runtime contract."));
                 const recipe = { ...candidate.recipe, artifact };
@@ -800,46 +836,63 @@ export function createNodeProcessProjectRuntime(options: NodeProcessProjectRunti
             yield* restrictDirectoryPermissions(directory);
             yield* restrictDirectoryPermissions(dataDirectory);
             yield* integration(() => options.handDownAllowlist?.(dataDirectory));
-            // Freeze the recipe into the Project so a Platform upgrade cannot change
-            // what it runs. Preparing fails, with the reason, when it cannot be frozen.
             const engine = yield* readCreationEngine(directory);
             const catalogOptions = yield* catalogConfiguration();
+            const native = isNativeProject(project);
+            const preRole = native && !options.integrationOnly && project.engineVersion !== ZELAVIS_VERSION ? yield* readPreRoleDescriptor(directory, project.id, project.engineVersion) : undefined;
+            // Without installed releases there is one engine, this one, and every Project runs on it.
+            if (preRole && catalogOptions) {
+                yield* preparePreRole(directory, project, preRole, catalogOptions);
+                return;
+            }
+            if (native && recipe !== undefined) {
+                return yield* Effect.fail(new ZelavisProjectValidationError("Native Zelavis Projects must not be prepared with a recipe lock."));
+            }
+            if (!native && recipe === undefined) {
+                return yield* Effect.fail(new ZelavisProjectValidationError("Recipe-backed Projects require a recipe lock for preparation."));
+            }
             let migrated = false;
-            let app: { packageDirectory: string; recipe: ZelavisProjectRecipeLock } | undefined;
             if (catalogOptions) {
-                const catalog = createNodeRuntimeCatalog(catalogOptions);
-                const selected = project.engineVersion ? yield* catalog.select(project.engineVersion)
+                const catalog = createNodeRuntimeCatalog({ ...catalogOptions, ...(native ? { requireProjectRole: true as const } : {}) });
+                const selected = native
+                    ? yield* catalog.select(project.engineVersion)
                     : engine.runtime ? yield* catalog.select(engine.runtime.version) : yield* catalog.latest();
-                if (engine.runtime && (!project.engineVersion || project.engineVersion === engine.runtime.version) && engine.runtime.digest !== selected.digest)
+                if (engine.runtime && (!native || project.engineVersion === engine.runtime.version) && engine.runtime.digest !== selected.digest)
                     return yield* new IntegrationFailure(new Error("The installed engine differs from this Project's exact runtime lock."));
-                const previousRuntime = engine.runtime;
+                const previousRuntime = engine.runtime ?? (native && !options.integrationOnly ? yield* unlockedEngine(directory) : undefined);
+                if (native) yield* keepPreRoleDescriptor(directory);
                 engine.runtime = selected;
                 if (!options.integrationOnly && previousRuntime !== undefined && previousRuntime.version !== selected.version) {
-                    const report = yield* migrateLayout(join(directory, ".zelavis"), catalog, previousRuntime, selected);
+                    const report = yield* migrateLayout(join(directory, ".zelavis"), createNodeRuntimeCatalog(catalogOptions), previousRuntime, selected);
                     migrated = report !== undefined;
                     if (report) migrations.set(project.id, report);
                 }
-                if (recipe.name === "@zelavis/app") {
-                    const selectedApp = yield* catalog.app(selected.version);
-                    app = selectedApp;
-                    if (selectedApp.recipe.version !== recipe.version) return yield* new IntegrationFailure(new Error("Selected engine and App recipe do not match."));
-                }
             }
             yield* Effect.gen(function* () {
-            const artifact = yield* integration(() => ensureRecipeArtifact(recipe, directory, dataDirectory,
-                app ? () => app!.packageDirectory : options.recipePackageDirectory));
-            yield* integration(() => writeFile(join(directory, "project.json"), `${JSON.stringify({
-                ...project,
-                recipe: {
-                    ...(recipe satisfies ZelavisProjectRecipeLock),
-                    artifact,
-                },
-                engine,
-                runtime: {
-                    driver: driver.name,
-                    capabilities: driver.capabilities(project),
-                },
-            }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 }));
+                if (native) {
+                    yield* integration(() => writeFile(join(directory, "project.json"), `${JSON.stringify({
+                        ...project,
+                        engine,
+                        runtime: {
+                            driver: driver.name,
+                            capabilities: driver.capabilities(project),
+                        },
+                    }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 }));
+                } else {
+                    const artifact = yield* integration(() => ensureRecipeArtifact(recipe!, directory, dataDirectory, options.recipePackageDirectory));
+                    yield* integration(() => writeFile(join(directory, "project.json"), `${JSON.stringify({
+                        ...project,
+                        recipe: {
+                            ...(recipe! satisfies ZelavisProjectRecipeLock),
+                            artifact,
+                        },
+                        engine,
+                        runtime: {
+                            driver: driver.name,
+                            capabilities: driver.capabilities(project),
+                        },
+                    }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 }));
+                }
             // The migrated data goes back if the lock that makes it current could not be written.
             }).pipe(Effect.onError(() => migrated ? undoDataSwap({ zelavis: join(directory, ".zelavis") }, stampNow()).pipe(Effect.orElseSucceed(() => false)) : Effect.void));
         }),
@@ -1024,4 +1077,50 @@ const readCreationEngine = Effect.fn("NodeProjects.readCreationEngine")(function
         });
     }
     return { createdWith: ZELAVIS_VERSION };
+});
+
+/** The descriptor a Project's engine from before the direct Project role starts from, kept beside its data once an upgrade replaces it. */
+const KEPT_DESCRIPTOR = join(".zelavis", "pre-role-project.json");
+const readDescriptorFile = Effect.fn("NodeProjects.readDescriptorFile")(function* (path: string) {
+    const source = yield* integration(() => readFile(path, "utf8")).pipe(Effect.catchIf(isMissingFileError, () => Effect.succeed(undefined)));
+    return source === undefined ? undefined : yield* evaluate(() => parseJson(source, isRecord, "Project descriptor"));
+});
+/** The files of `engineVersion` when that engine is one from before the direct Project role: the current ones, or those an upgrade kept. */
+const readPreRoleDescriptor = Effect.fn("NodeProjects.readPreRoleDescriptor")(function* (directory: string, projectId: string, engineVersion: string) {
+    for (const path of [join(directory, "project.json"), join(directory, KEPT_DESCRIPTOR)]) {
+        const value = yield* readDescriptorFile(path);
+        if (isPreRoleProjectDescriptor(value) && value.id === projectId && preRoleEngineVersion(value) === engineVersion) return value;
+    }
+    return undefined;
+});
+const keepPreRoleDescriptor = Effect.fn("NodeProjects.keepPreRoleDescriptor")(function* (directory: string) {
+    const value = yield* readDescriptorFile(join(directory, "project.json"));
+    if (isPreRoleProjectDescriptor(value)) yield* writeProjectDescriptor(join(directory, KEPT_DESCRIPTOR), value);
+});
+/** A Project created before engine locks existed: the release that created it, whose data only an explicit upgrade brings forward. */
+const unlockedEngine = Effect.fn("NodeProjects.unlockedEngine")(function* (directory: string) {
+    const value = yield* readDescriptorFile(join(directory, "project.json"));
+    return isPreRoleProjectDescriptor(value) && value.engine.runtime === undefined ? { version: value.engine.createdWith } : undefined;
+});
+/** What wrote that Project's data. Data that does not say is from before shards did, or not there yet. */
+const unlockedDataFormat = (zelavis: string) => publishedDataFormat(zelavis).pipe(Effect.map(format => format ?? FORMAT_OF_UNLOCKED_PROJECTS));
+const writeProjectDescriptor = Effect.fn("NodeProjects.writeDescriptor")(function* (path: string, value: Readonly<Record<string, unknown>>) {
+    const temporary = `${path}.${randomUUID()}`;
+    yield* integration(() => writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 })).pipe(
+        Effect.andThen(integration(() => rename(temporary, path))),
+        Effect.ensuring(integration(() => rm(temporary, { force: true })).pipe(Effect.orDie)));
+});
+/** Readies a Project for its locked engine from before the direct Project role: that engine's own descriptor, with what may change under a lock. */
+const preparePreRole = Effect.fn("NodeProjects.preparePreRole")(function* (
+    directory: string, project: Readonly<ZelavisProjectRecord>, descriptor: PreRoleProjectDescriptor,
+    catalog: { readonly directory: string; readonly rootOwned: boolean },
+) {
+    const locked = descriptor.engine.runtime;
+    if (locked) {
+        const selected = yield* createNodeRuntimeCatalog(catalog).select(locked.version);
+        if (selected.digest !== locked.digest) return yield* new IntegrationFailure(new Error("The installed engine differs from this Project's exact runtime lock."));
+    }
+    yield* writeProjectDescriptor(join(directory, "project.json"), { ...descriptor, name: project.name, desiredState: project.desiredState, updatedAt: project.updatedAt });
+    if (!locked) return yield* Effect.fail(new ZelavisProjectValidationError(
+        `Project "${project.id}" was created by Zelavis ${descriptor.engine.createdWith}, which recorded no engine of its own. Upgrade the Project to start it; its data is brought forward.`));
 });

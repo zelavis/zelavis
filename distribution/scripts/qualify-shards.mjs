@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Qualifies a remote App shard across machines: a Platform with a real @zelavis/app Project in one container, the Agent that
+// Qualifies a remote App shard across machines: a Platform with a real native Zelavis Project in one container, the Agent that
 // hosts its shard in another, on a private Docker network. The drill places a shard, cuts the Agent's network while the
 // Project keeps running (the remote shard must refuse writes and lose no acknowledged one), brings it back, and releases the
 // shard (every acknowledged write must read, and the Agent's storage must be gone). Before the release it also makes the Agent

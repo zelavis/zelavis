@@ -72,6 +72,10 @@ export const selectNodeInstallationRuntime = Effect.fn("RuntimeSelection.select"
     yield* assertProductionEdgePortsProgram({ host, paths, port: Number(receipt.port), edge: true });
     for (const step of planZelavisProductionEdgeDirectories(paths)) yield* integration(() => host.execute(step.action));
   }
+  const targetRelease = yield* integration(() => realpath(join(options.prefix, "releases", options.version)));
+  yield* evaluate(() => {
+    if (targetRelease !== join(releases, options.version)) throw new Error("Runtime inventory cannot select a linked or external release.");
+  });
   const completed = Deferred.makeUnsafe<Readonly<Record<string, unknown>>, TaggedFailure>();
   let agentUpdate: Effect.Effect<void, TaggedFailure> | undefined;
   const result = yield* Effect.scoped(Effect.gen(function* () {

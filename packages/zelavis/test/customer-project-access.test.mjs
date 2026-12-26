@@ -35,7 +35,7 @@ test("Platform customers see only the Projects granted to their current session"
   });
   const owner = client(ownerSession.accessToken);
   for (const id of ["visible-app", "hidden-app"]) {
-    await owner.projects.create({ id, name: id, recipeName: "@zelavis/app", start: false });
+    await owner.projects.create({ id, name: id, start: false });
   }
   assert.deepEqual(ids(await owner.projects.list()).sort(), ["hidden-app", "visible-app"]);
   await assert.rejects(anonymous.projects.list(), { status: 401 });
@@ -58,7 +58,7 @@ test("Platform customers see only the Projects granted to their current session"
   assert.equal((await granted.projects.get("visible-app")).id, "visible-app");
   await assert.rejects(granted.projects.get("hidden-app"), { status: 403 });
   await assert.rejects(granted.projects.start("visible-app"), { status: 403 });
-  await assert.rejects(granted.projects.create({ name: "unapproved-app", recipeName: "@zelavis/app" }), { status: 403 });
+  await assert.rejects(granted.projects.create({ name: "unapproved-app" }), { status: 403 });
   await assert.rejects(granted.auth.admin.accounts(), { status: 403 });
 
   const { token: listToken } = await owner.auth.serviceAccounts.create({ name: "List all", permissions: ["projects.list"] });

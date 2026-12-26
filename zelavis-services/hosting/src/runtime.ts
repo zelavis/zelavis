@@ -33,7 +33,7 @@ export function isDatabase(value: unknown): value is DatabaseRuntimeApi {
 
 type Documents = ReturnType<DatabaseRuntimeApi["forTenant"]>["documents"];
 export type Transaction = Parameters<Parameters<Documents["transaction"]>[0]>[0];
-type Fields = Parameters<Transaction["insert"]>[0]["data"];
+export type Fields = Parameters<Transaction["insert"]>[0]["data"];
 
 const databaseFailure = (error: unknown) => {
   if (error instanceof HostingError) return error;

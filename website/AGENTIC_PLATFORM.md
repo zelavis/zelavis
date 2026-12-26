@@ -54,7 +54,7 @@ prepare an Astro marketing storefront."
 ```
 
 #### Under the Hood: What Zelavis Does
-1. **Recipe Version Locking**: Locks the exact recipe `{ name: "@zelavis/app", version: "1.0.4" }` in the project runtime database (`.zelavis/runtime/zelavis.sqlite`). Future platform upgrades will never rewrite or break this project.
+1. **Engine Version Pinning**: Pins the exact `engineVersion` (e.g. `"2.0.0"`) on the native Project record (`kind: "zelavis"`, no recipe lock). Future platform upgrades will never rewrite or break this project.
 2. **Runtime Isolation**: Prepares an isolated process envelope under `.zelavis/projects/northstar/` with dedicated file storage, isolated memory, and non-privileged credentials.
 3. **App Data Fabric Topology**: Initializes 64 virtual shard ranges routed across 4 physical SQLite shards with deterministic virtual hash mapping.
 4. **Project Gateway Binding**: Mounts proxy routes under `/zelavis/projects/northstar/*` with strict cryptographic authentication.
@@ -64,7 +64,8 @@ prepare an Astro marketing storefront."
 {
   "status": "ready",
   "project": "northstar",
-  "recipe": "@zelavis/app@1.0.4",
+  "kind": "zelavis",
+  "engineVersion": "2.0.0",
   "envelope": "process:14920",
   "data_boundary": ".zelavis/projects/northstar/.zelavis/data",
   "shards": { "physical": 4, "virtual_ranges": 64 },

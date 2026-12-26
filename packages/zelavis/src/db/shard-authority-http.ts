@@ -4,6 +4,7 @@ import { arrayOf, isFiniteNumber, isRecord, isString, literal, objectFields, opt
 import { integration } from "../core/runtime/effect-boundary.js";
 import { ShardPlacementRefused, ShardPlacementUnavailable, StoreError } from "./errors.js";
 import type { ShardPlacementHost, ShardPlacementView, ShardResources } from "./shard-placement.js";
+import { isStorageEngine } from "./storage-engine.js";
 
 /**
  * The Project's channel to the Platform for its own remote shards (`/runtime/project-shards/:projectId/...`),
@@ -49,7 +50,7 @@ const isAccess = objectFields<ShardAccessAnswer>({ token: isString, expiresAt: i
 const isEntry = objectFields<ShardPlacementView["placements"][number]>({
   shardId: isString, operationId: isString, state: isString, nodeId: isString, epoch: isFiniteNumber,
   virtualRanges: arrayOf(isFiniteNumber), role: literal("primary", "replica"), of: optional(isString),
-  engine: optional(literal("sqlite", "rocksdb")),
+  engine: optional(isStorageEngine),
 });
 
 export const httpShardChannel = (options: ShardChannelOptions): ShardChannel => {

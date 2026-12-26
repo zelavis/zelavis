@@ -227,3 +227,28 @@ test("reconcile() never auto-migrates backwards when bound data layout is newer 
   assert.deepEqual(fake.calls, []);
   assert.equal(fake.layout.value, 6);
 });
+
+test("dataLayout stays running until migrateData finishes finalization after the layout format flips", async (t) => {
+  const fake = driver();
+  let releaseFinalize;
+  const flipped = new Promise((resolve) => {
+    fake.runtime.migrateData = async () => {
+      fake.layout.value = 4;
+      resolve();
+      await new Promise((done) => { releaseFinalize = done; });
+      return { from: 2, to: 4, tenants: 0, collections: 0, documents: 0, eventsCarried: 0, tenantsWithoutHistory: 0, documentsWithHistoryDropped: 0 };
+    };
+  });
+  const manager = await createProjectManager({ store: createMemorySystemStore(), projectRecipes: () => Promise.resolve([recipe("1.0.0")]), runtime: fake.runtime, autoReconcile: false,
+    installHost: async () => ({ drivers: ["js"], requirements: [] }), synchronizeIngress: async () => ({ status: "ready", port: 18081 }) });
+  t.after(() => manager.close());
+  await manager.create({ id: "blogger", name: "Blogger", recipeName: "@acme/blog" });
+
+  await manager.reconcile();
+  await flipped;
+  assert.equal(fake.layout.value, 4);
+  assert.equal((await manager.get("blogger")).dataLayout?.autoMigration?.state, "running");
+
+  releaseFinalize();
+  await waitFor(async () => (await manager.get("blogger")).dataLayout === undefined);
+});

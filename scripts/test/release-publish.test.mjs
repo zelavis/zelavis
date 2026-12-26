@@ -12,7 +12,7 @@ const publisher = resolve(dirname(fileURLToPath(import.meta.url)), "../release-p
 // A workspace of two packages to release (the app names the Platform through a workspace range),
 // one already on npm and one private.
 const WORKSPACE = [
-  { dir: "packages/app", manifest: { name: "@zelavis/app", version: "1.0.1-alpha.12", peerDependencies: { zelavis: "workspace:*" } } },
+  { dir: "packages/auth", manifest: { name: "@zelavis/auth", version: "1.0.1-alpha.12", peerDependencies: { zelavis: "workspace:*" } } },
   { dir: "packages/zelavis", manifest: { name: "zelavis", version: "2.0.0-alpha.12" } },
   { dir: "zelavis-services/wiki", manifest: { name: "@zelavis/wiki", version: "1.0.0", peerDependencies: { zelavis: "workspace:*" } } },
   { dir: "website", manifest: { name: "@zelavis/website", version: "0.0.1", private: true } },
@@ -108,7 +108,7 @@ test("an alpha release packs with pnpm and publishes with npm, only what npm lac
     ["git", "diff", "--quiet"],
     ["git", "diff", "--cached", "--quiet"],
   ]);
-  assert.deepEqual(result.publishes.map(tarballOf), ["zelavis-2.0.0-alpha.12.tgz", "zelavis-app-1.0.1-alpha.12.tgz"],
+  assert.deepEqual(result.publishes.map(tarballOf), ["zelavis-2.0.0-alpha.12.tgz", "zelavis-auth-1.0.1-alpha.12.tgz"],
     "the already published package is skipped, the private one never considered, and the Platform goes first");
   for (const publish of result.publishes) {
     assert.deepEqual(publish.slice(3), ["--tag", "alpha", "--access", "public", "--registry=https://registry.npmjs.org"]);
@@ -124,7 +124,7 @@ test("an alpha release packs with pnpm and publishes with npm, only what npm lac
 test("changed services are published in the same run as the Platform, each checked against the shipped allow-list", (t) => {
   const result = fixture(t, { pre: "alpha", published: [] })("alpha");
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.publishes.map(tarballOf), ["zelavis-2.0.0-alpha.12.tgz", "zelavis-app-1.0.1-alpha.12.tgz", "zelavis-wiki-1.0.0.tgz"]);
+  assert.deepEqual(result.publishes.map(tarballOf), ["zelavis-2.0.0-alpha.12.tgz", "zelavis-auth-1.0.1-alpha.12.tgz", "zelavis-wiki-1.0.0.tgz"]);
 });
 
 test("a service whose tarball is not the one the allow-list names stops the release before anything is published", (t) => {
@@ -142,7 +142,7 @@ test("a service the allow-list does not name stops the release before anything i
 });
 
 test("a changed service is never published without the Platform that ships its listing", (t) => {
-  const result = fixture(t, { pre: "alpha", published: ["zelavis@2.0.0-alpha.12", "@zelavis/app@1.0.1-alpha.12"] })("alpha");
+  const result = fixture(t, { pre: "alpha", published: ["zelavis@2.0.0-alpha.12", "@zelavis/auth@1.0.1-alpha.12"] })("alpha");
   assert.equal(result.status, 1);
   assert.match(result.stderr, /version zelavis too/);
   assert.equal(result.publishes.length, 0);
@@ -182,7 +182,7 @@ test("a packed package that still names a workspace range stops the release befo
 });
 
 test("with every version already on npm, nothing is published", (t) => {
-  const result = fixture(t, { pre: "alpha", published: ["zelavis@2.0.0-alpha.12", "@zelavis/app@1.0.1-alpha.12", "@zelavis/wiki@1.0.0"] })("alpha");
+  const result = fixture(t, { pre: "alpha", published: ["zelavis@2.0.0-alpha.12", "@zelavis/auth@1.0.1-alpha.12", "@zelavis/wiki@1.0.0"] })("alpha");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.publishes.length, 0);
   assert.match(result.stdout, /nothing to publish/);

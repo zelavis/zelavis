@@ -14,6 +14,7 @@ import { createNodeRuntimeSupervisor, type NodeRuntimeExecution } from "./_node-
 import { createNodeRuntimeIngress } from "./_node-runtime-ingress.js";
 import { firstRoutableAddress } from "../network/_host-address.js";
 import { loadOrCreatePlatformTls } from "../network/_platform-tls.js";
+import { transferPlatformState, validateCutoverTarget } from "./_node-platform-state-cutover.js";
 
 /** The only path the enrollment listener forwards to the engine. */
 export const ENROLLMENT_PATH = "/zelavis/api/v1/runtime/nodes/enroll";
@@ -88,9 +89,11 @@ export const createNodePlatformHost = Effect.fn("PlatformHost.create")(function*
   }
   const previews = new Map<string, ReturnType<typeof createNodeRuntimeIngress>>();
   const previewLifecycle = Semaphore.makeUnsafe(1), transitions = Semaphore.makeUnsafe(1);
+  let activeDataDirectory = directory;
+  let pendingCutover: { readonly targetDirectory: string; readonly installationId?: string } | undefined;
   let handover = false, shuttingDown = false;
   let requireInventoryCommit = false;
-  let inventoryCommit: { nonce: string; release: RuntimeRelease; generation: number; acknowledgement: Deferred.Deferred<void, TaggedFailure> } | undefined;
+  let inventoryCommit: { nonce: string; release: RuntimeRelease; generation: number; targetDataDirectory?: string; acknowledgement: Deferred.Deferred<void, TaggedFailure> } | undefined;
   let supervisor: Effect.Success<ReturnType<typeof createNodeRuntimeSupervisor>> | undefined;
   const headers = (projectId?: string) => Effect.fn("PlatformHost.ingressAuthority")(function* (input: import("node:http").IncomingHttpHeaders) {
     const sanitized = { ...input }; delete sanitized[NODE_RUNTIME_PREVIEW_ID]; delete sanitized[NODE_RUNTIME_PREVIEW_KEY];
@@ -169,11 +172,36 @@ export const createNodePlatformHost = Effect.fn("PlatformHost.create")(function*
     if (input.action === "status") {
       if (!supervisor) return { ready: false };
       const state = supervisor.snapshot();
-      return { ready: true, protocol: "zelavis-runtime/1", supervisorPid: process.pid, release: state.release, generation: state.generation, requiresRecovery: state.requiresRecovery,
+      return { ready: true, protocol: "zelavis-runtime/1", supervisorPid: process.pid, dataDirectory: activeDataDirectory, release: state.release, generation: state.generation, requiresRecovery: state.requiresRecovery,
         cleanupFailures: state.cleanupFailures, admission: admission.snapshot(),
-        ...(inventoryCommit ? { pendingCommit: { nonce: inventoryCommit.nonce, release: inventoryCommit.release, generation: inventoryCommit.generation } } : {}) };
+        ...(inventoryCommit ? { pendingCommit: { nonce: inventoryCommit.nonce, release: inventoryCommit.release, generation: inventoryCommit.generation,
+          ...(inventoryCommit.targetDataDirectory ? { targetDataDirectory: inventoryCommit.targetDataDirectory } : {}) } } : {}) };
     }
     if (input.action === "versions" && options.versions) return { versions: yield* options.versions };
+    if (input.action === "cutover" && typeof input.targetDirectory === "string") {
+      const targetDirectory = input.targetDirectory;
+      const installationId = typeof input.installationId === "string" ? input.installationId : undefined;
+      const validated = yield* validateCutoverTarget(activeDataDirectory, targetDirectory, installationId);
+      const requireCommit = input.commit === true;
+      return yield* transitions.withPermit(Effect.acquireUseRelease(
+        Effect.sync(() => {
+          pendingCutover = { targetDirectory: validated.target, installationId: validated.installationId };
+          requireInventoryCommit = requireCommit;
+          handover = true;
+        }),
+        () => supervisor ? supervisor.reload().pipe(Effect.map((result) => ({
+          ...result,
+          previousDataDirectory: validated.source,
+          dataDirectory: activeDataDirectory,
+          installationId: validated.installationId,
+        }))) : Effect.fail(new IntegrationFailure(new Error("Platform host is not ready."))),
+        () => Effect.sync(() => {
+          pendingCutover = undefined;
+          requireInventoryCommit = false;
+          handover = false;
+        }),
+      ));
+    }
     if (input.action === "select" && typeof input.version === "string" && options.select) {
       const selected = yield* options.select(input.version);
       // Installed callers acknowledge their receipt/current selection before
@@ -220,18 +248,35 @@ export const createNodePlatformHost = Effect.fn("PlatformHost.create")(function*
     agent: engineAgent, workloadId: "platform", initial: recovered.release, generation: recovered.generation,
     admission, headers: headers(), startupTimeoutMs: options.startupTimeoutMs,
     trustForwardedFor: (options.configuration?.installation as { edge?: boolean } | undefined)?.edge === true,
-    resolve: selected => options.resolve(selected, { ...options.configuration, dataDirectory: directory, host: options.host, handover,
+    resolve: selected => options.resolve(selected, { ...options.configuration, dataDirectory: pendingCutover?.targetDirectory ?? activeDataDirectory, controlDirectory: directory, host: options.host, handover,
       ...(enrollmentEndpoint ? { enrollmentEndpoint } : {}),
       custody: { ownerSession, endpoint, token, preserveOnShutdown: Boolean(options.environment.ZELAVIS_AGENT_ENDPOINT) } }, { ...options.environment, ZELAVIS_AGENT_ENDPOINT: agentEndpoint! }),
+    beforeActivate: Effect.fn("PlatformHost.beforeActivate")(function* () {
+      if (!pendingCutover) return;
+      yield* transferPlatformState({
+        sourceDirectory: activeDataDirectory,
+        targetDirectory: pendingCutover.targetDirectory,
+        ...(pendingCutover.installationId ? { installationId: pendingCutover.installationId } : {}),
+      });
+    }),
+    onRollback: () => Effect.sync(() => {
+      if (pendingCutover) {
+        pendingCutover = undefined;
+        requireInventoryCommit = false;
+      }
+    }),
     checkpoint: journal.checkpoint,
     commit: Effect.fn("PlatformHost.commit")(function* (release, generation) {
       if (options.commit) yield* options.commit(release, generation);
       if (requireInventoryCommit) yield* Effect.acquireUseRelease(Effect.sync(() => {
-        const pending = { nonce: randomUUID(), release, generation, acknowledgement: Deferred.makeUnsafe<void, TaggedFailure>() };
+        const pending = { nonce: randomUUID(), release, generation,
+          ...(pendingCutover ? { targetDataDirectory: pendingCutover.targetDirectory } : {}),
+          acknowledgement: Deferred.makeUnsafe<void, TaggedFailure>() };
         inventoryCommit = pending; return pending;
       }), pending => Deferred.await(pending.acknowledgement).pipe(Effect.timeoutOrElse({ duration: 30_000,
         orElse: () => Effect.fail(new IntegrationFailure(new Error("Installer inventory acknowledgement timed out."))),
       })), () => Effect.sync(() => { inventoryCommit = undefined; }));
+      if (pendingCutover) activeDataDirectory = pendingCutover.targetDirectory;
       yield* journal.commit(release, generation);
     }),
     output: options.output,

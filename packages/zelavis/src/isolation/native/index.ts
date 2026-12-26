@@ -16,7 +16,7 @@ import {
 export type ZelavisNativeIsolationMode = "process" | "hardened-os" | "microvm";
 
 export interface ZelavisNativeIsolationQualification {
-  supports(recipe: Readonly<ZelavisProjectRecipeLock>): boolean;
+  supports(target: { readonly kind: "zelavis"; readonly recipe?: never } | { readonly kind: "recipe"; readonly recipe: ZelavisProjectRecipeLock }): boolean;
   probe(): Promise<{ readonly ready: boolean; readonly error?: string }>;
 }
 export type ZelavisMicroVmQualification = ZelavisNativeIsolationQualification;

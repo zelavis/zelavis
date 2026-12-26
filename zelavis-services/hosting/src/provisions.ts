@@ -10,21 +10,26 @@ const readInput = Schema.decodeUnknownSync(Schema.Struct({ name, recipeName: Sch
 const provisionSchema = Schema.Struct({
   principalId: Schema.String.check(Schema.isBetweenLength(1, 200)),
   projectId: Schema.String.check(Schema.isPattern(/^h-[a-z2-7]{12}$/u)),
-  name, recipeName: RecipeName, state: Schema.Literals(["reserved", "created", "granted", "released"]),
+  name,
+  kind: Schema.Literals(["zelavis", "recipe"]),
+  recipeName: Schema.optional(RecipeName),
+  state: Schema.Literals(["reserved", "created", "granted", "released"]),
   createdAt: dateString, updatedAt: dateString,
-});
+}).check(Schema.makeFilter(value => value.kind === "zelavis" ? value.recipeName === undefined : value.recipeName !== undefined));
 type Provision = typeof provisionSchema.Type;
 const provisions = table("hosting_provisions", Schema.decodeUnknownSync(provisionSchema));
 const readProject = Schema.decodeUnknownSync(Schema.Struct({
   project: Schema.Struct({
-    id: Schema.String, name: Schema.String, recipe: Schema.Struct({ name: Schema.String }),
+    id: Schema.String,
+    name: Schema.String,
+    kind: Schema.String,
+    recipe: Schema.optional(Schema.Struct({ name: Schema.String })),
     runtime: Schema.Struct({ status: Schema.String }),
   }),
 }));
 const base32 = "abcdefghijklmnopqrstuvwxyz234567";
 const generatedId = () => `h-${Array.from(crypto.getRandomValues(new Uint8Array(12)), value => base32[value & 31]).join("")}`;
 export const projectPath = (id: string) => `/runtime/projects/${encodeURIComponent(id)}`;
-const nativeRecipe = "@zelavis/app";
 const retryReservationMs = 600_000;
 
 export function hostingProvisions(
@@ -33,16 +38,28 @@ export function hostingProvisions(
 ) {
   const timestamp = () => new Date(now()).toISOString();
   const reserve = Effect.fn(function* (principalId: string, input: ReturnType<typeof readInput>) {
-    const recipeName = input.recipeName ?? nativeRecipe;
+    const kind: Provision["kind"] = input.recipeName === undefined ? "zelavis" : "recipe";
     const projectId = generatedId();
     const createdAt = timestamp();
-    const provision: Provision = { principalId, projectId, name: input.name, recipeName,
-      state: "reserved", createdAt, updatedAt: createdAt };
+    const provision: Provision = {
+      principalId,
+      projectId,
+      name: input.name,
+      kind,
+      ...(input.recipeName !== undefined ? { recipeName: input.recipeName } : {}),
+      state: "reserved",
+      createdAt,
+      updatedAt: createdAt,
+    };
     yield* store.transaction(tx => Effect.gen(function* () {
       const customer = yield* subscriptions.get(principalId, tx);
       if (!canProvision(customer, now())) return yield* inactive();
       const plan = yield* plans.requirePlan(customer.planId, tx);
-      if (plan.limits.recipes && !plan.limits.recipes.includes(recipeName)) {
+      if (kind === "zelavis") {
+        if (!plan.limits.zelavis) {
+          return yield* hostingError(409, "recipe_not_in_plan", "Native Zelavis Projects are outside your hosting plan.");
+        }
+      } else if (!plan.limits.recipes?.includes(input.recipeName!)) {
         return yield* hostingError(409, "recipe_not_in_plan", "This Project recipe is outside your hosting plan.");
       }
       if (customer.billedProjects.length + customer.reserved >= plan.limits.projects) {
@@ -101,7 +118,12 @@ export function hostingProvisions(
       // A first attempt already owns a fresh id. Recovery after a crash must check the Platform first.
       if (reconcile && now() - Date.parse(current.createdAt) < retryReservationMs) return false;
       const existing = reconcile ? yield* getProject(current.projectId) : undefined;
-      if (existing && (existing.name !== current.name || existing.recipe.name !== current.recipeName)) {
+      const matchesTarget = existing !== undefined && existing.name === current.name && (
+        current.kind === "zelavis"
+          ? existing.kind === "zelavis" && existing.recipe === undefined
+          : existing.recipe?.name === current.recipeName
+      );
+      if (existing && !matchesTarget) {
         yield* release(current);
         return yield* platformFailure(409);
       }
@@ -113,7 +135,10 @@ export function hostingProvisions(
           return yield* inactive();
         }
         const response = yield* platform("POST", "/runtime/projects", {
-          id: current.projectId, name: current.name, recipeName: current.recipeName, start: true,
+          id: current.projectId,
+          name: current.name,
+          ...(current.kind === "recipe" ? { recipeName: current.recipeName } : {}),
+          start: true,
         });
         if (!response.ok) {
           // A validation refusal can be freed only after proving that no Project was created.
@@ -170,7 +195,12 @@ export function hostingProvisions(
       const plan = yield* plans.requirePlan(customer.planId);
       const projects = yield* Effect.forEach(customer.billedProjects, getProject, { concurrency: 4 });
       return ok({ limit: plan.limits.projects, reserved: customer.reserved, projects: projects.flatMap(project =>
-        project ? [{ id: project.id, name: project.name, recipeName: project.recipe.name, status: project.runtime.status }] : []) });
+        project ? [{
+          id: project.id,
+          name: project.name,
+          ...(project.recipe ? { recipeName: project.recipe.name } : {}),
+          status: project.runtime.status,
+        }] : []) });
     })),
     route("projects", "create", "POST", { authenticated: true }, ({ principal, body }) => Effect.gen(function* () {
       const id = yield* human(principal);

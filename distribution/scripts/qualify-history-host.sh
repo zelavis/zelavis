@@ -7,6 +7,11 @@ FROM=$(sed -n 's/.*"from": *"\([^"]*\)".*/\1/p' "$HISTORY")
 VIA=$(sed -n 's/.*"via": *\[\(.*\)\].*/\1/p' "$HISTORY" | tr -d '" ' | tr ',' ' ')
 TO=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' /workspace/packages/zelavis/package.json | head -1)
 TO=${ZELAVIS_QUALIFY_CANDIDATE_VERSION:-$TO}
+case "$1" in
+  native) FROM=2.0.0-alpha.42 ;;
+  managed) test -f /input/native-completed.json ;;
+  *) exit 2 ;;
+esac
 cd /opt
 node_version=$(sed -n 's/.*"nodeVersion": "\([^"]*\)".*/\1/p' /workspace/distribution/release.json)
 case "$(uname -m)" in aarch64) architecture=arm64 ;; x86_64) architecture=x64 ;; *) exit 2 ;; esac
@@ -41,8 +46,6 @@ ready
 "$NODE" /workspace/zelavis-services/wordpress/scripts/check-wordpress-provisioning.mjs claim
 chown zelavis:zelavis /var/lib/zelavis/qualification-session
 check() { runuser -u zelavis -- env ZELAVIS_PROVISIONING_DISPOSABLE=1 ZELAVIS_HISTORY_PREVIOUS="$ZELAVIS_HISTORY_PREVIOUS" ZELAVIS_HISTORY_TO="$TO" "$NODE" /workspace/distribution/scripts/qualify-history.mjs "$@"; }
-check create-wordpress
-printf 'PASS: %s made a WordPress site with its own runtime, and opened it.\n' "$FROM"
 # Live updates, the way Update now moves a server: stage the release, then hand over to it. Never the
 # installer, which restarts what a real server keeps running.
 hop() {
@@ -51,18 +54,36 @@ hop() {
   "/opt/zelavis/releases/$1/runtime/node/bin/node" "/opt/zelavis/releases/$1/platform/dist/cli.js" install --from-release "/opt/zelavis/releases/$1" --installed-by script --live >> "/opt/hop-$1.log" 2>&1 || { tail -20 "/opt/hop-$1.log"; exit 1; }
   ready
   NODE=/opt/zelavis/current/runtime/node/bin/node
-  check serving
-  printf 'PASS: live update to %s; every site still serves.\n' "$1"
+  printf 'PASS: live update to %s.\n' "$1"
 }
+# Use a clean layout-2 writer with its own Agent for the native migration.
+# The managed history must keep its original Agent for candidate conversion.
+if [ "$1" = native ]; then
+  check create-native
+  hop 2.0.0-alpha.46
+  check native-held
+  systemctl restart zelavis.service
+  ready
+  check native-held
+  check native-upgrade
+  check native-migrated
+  systemctl restart zelavis.service
+  ready
+  check native-migrated
+  check native-retained-cleanup
+  check native-remove
+  exit 0
+fi
+check create-wordpress
+printf 'PASS: %s made a WordPress site with its own runtime, and opened it.\n' "$FROM"
 FIRST=yes
 for VERSION in $VIA; do
   hop "$VERSION"
+  check serving
   if [ "$FIRST" = yes ]; then check create-dokuwiki; printf 'PASS: %s made a DokuWiki site in its layout, and opened it.\n' "$VERSION"; FIRST=no; fi
-  # The native App is made by 2.0.0-alpha.42, the last release that writes layout 2, so
-  # its upgrade onto the candidate migrates its data across the layout change.
-  if [ "$VERSION" = "2.0.0-alpha.42" ]; then check create-native; fi
 done
 [ "$ZELAVIS_HISTORY_PREVIOUS" = "$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' /opt/zelavis/installation.json)" ] || hop "$ZELAVIS_HISTORY_PREVIOUS"
+check serving
 check open
 # The candidate, through the installed release's own updater, as the update gate does.
 env ZELAVIS_PROVISIONING_DISPOSABLE=1 ZELAVIS_HISTORY_TO="$TO" "$NODE" /workspace/distribution/scripts/qualify-history.mjs candidate
@@ -70,14 +91,12 @@ NODE=/opt/zelavis/current/runtime/node/bin/node
 check serving
 printf 'PASS: live update to the candidate %s; every site still serves.\n' "$TO"
 check auto-migrated
-check native-held
-# A restart of the whole Platform must keep a held native app on its engine and keep auto-migrated managed apps converged.
+# A restart of the whole Platform must keep auto-migrated managed apps converged.
 systemctl restart zelavis.service
 ready
 check serving
 check auto-migrated
-check native-held
-printf 'PASS: after a Platform restart auto-migrated managed apps stay converged and held native apps stay on the engine that wrote their data.\n'
+printf 'PASS: after a Platform restart auto-migrated managed apps stay converged.\n'
 # A server whose WordPress came with an earlier Platform holds it only as a Marketplace listing.
 systemctl stop zelavis.service zelavis.socket
 env ZELAVIS_PROVISIONING_DISPOSABLE=1 "$NODE" /workspace/distribution/scripts/qualify-history.mjs unlist
@@ -91,16 +110,13 @@ if [ "$(uname -m)" != x86_64 ] && ! command -v mariadb-dump >/dev/null 2>&1; the
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mariadb-server-core mariadb-client-core mariadb-client >/dev/null 2>&1 || { echo "FAIL: could not install the MariaDB package set for the upgrade step"; exit 1; }
 fi
 check upgrade
-check native-upgrade
-check native-migrated
 check migrated
-printf 'PASS: Update recipe migrated each held app: its host follows the Platform, its format-2 data is kept.\n'
+printf 'PASS: Update recipe migrated each held managed app: its host follows the Platform, its format-2 data is kept.\n'
 systemctl restart zelavis.service
 ready
 check serving
-check native-migrated
 check migrated
-printf 'PASS: after a Platform restart each migrated app is still on the Platform engine with its migrated data.\n'
+printf 'PASS: after a Platform restart each migrated managed app is still on the Platform engine with its migrated data.\n'
 check retained-cleanup
 check serving
 # The restarted Platform adopts what runs; it never starts a second copy of a process (a second Caddy shares its
@@ -113,4 +129,4 @@ for PROJECT in blogger wiki; do
   done
 done
 printf 'PASS: after a Platform restart each site runs exactly one of each process.\n'
-printf 'PASS: a server with a history (%s via %s and %s to %s) upgrades every recipe without a failed request.\n' "$FROM" "$VIA" "$ZELAVIS_HISTORY_PREVIOUS" "$TO"
+printf 'PASS: a server with a history (%s via %s and %s to %s) upgrades every managed recipe without a failed request (historical native layout-2 migration completed and removed on 2.0.0-alpha.46 in a separate installation).\n' "$FROM" "$VIA" "$ZELAVIS_HISTORY_PREVIOUS" "$TO"

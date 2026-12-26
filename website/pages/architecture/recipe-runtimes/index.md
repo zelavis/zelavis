@@ -6,10 +6,11 @@ description: "How a Project recipe ships its own runtime, why it is frozen into 
 
 # Recipe Runtimes and Managed Apps
 
-A **Project recipe** is a service with `kind: "app"`: the unit a Project is
-created from. `@zelavis/app` is the official one and ships with the Platform.
-Others, such as `@zelavis/wordpress`, are ordinary npm packages that reach an
-installation through the [marketplace allow-list](/architecture/marketplace-allowlist/).
+A **Project recipe** is a service with `kind: "app"`: the package third-party
+Projects are created from. Native Zelavis Projects run Zelavis directly in the
+Project role with no recipe. Third-party recipes such as `@zelavis/wordpress`
+are ordinary npm packages that reach an installation through the
+[marketplace allow-list](/architecture/marketplace-allowlist/).
 
 ## A recipe can bring its own runtime
 

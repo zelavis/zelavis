@@ -6,6 +6,7 @@ import { accountAccess } from "./accounts.js";
 import { hostingStore, isDatabase, platformClient, platformFailure, unavailable, type HostingError } from "./runtime.js";
 import { hostingPlans } from "./plans.js";
 import { hostingSettings } from "./settings.js";
+import { upgradeHostingState } from "./state-upgrade.js";
 import { hostingSubscriptions } from "./subscriptions.js";
 import { hostingProvisions } from "./provisions.js";
 import { hostingEntitlements } from "./entitlements.js";
@@ -65,6 +66,7 @@ export function createHostingPlugin({ now = Date.now, workerIntervalMs }: {
         for (const collection of [settings.settings.collection, plans.collection]) yield* store.ensure(collection);
         yield* store.ensure(subscriptions.collection, ["allocatedProjects", "planId", "reviewAfter"]);
         yield* store.ensure(provisions.collection, ["state"]);
+        yield* upgradeHostingState(store, [plans.collection, provisions.collection]);
         registration.subscriptions = subscriptions;
         const reconcileEntitlements = hostingEntitlements(store, subscriptions, provisions, platform, now);
         context.addRuntimePlugin(hostingWorker("Project and plan", workerIntervalMs ?? 60_000, () =>

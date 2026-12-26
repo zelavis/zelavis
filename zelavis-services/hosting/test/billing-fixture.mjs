@@ -157,7 +157,7 @@ export async function platform(t, options = {}) {
 
 export const starter = {
   title: "Starter", price: { amount: 1200, currency: "usd", interval: "month" },
-  limits: { projects: 2, recipes: ["@zelavis/app"] },
+  limits: { projects: 2, zelavis: true },
   projectPermissions: ["project.view", "project.runtime.manage", "project.logs.read", "project.delete"],
   active: true,
 };

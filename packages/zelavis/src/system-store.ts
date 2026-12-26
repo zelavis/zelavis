@@ -72,6 +72,15 @@ export interface ZelavisSystemStore {
     | Promise<readonly ZelavisSystemStoreRecord[]>
     | readonly ZelavisSystemStoreRecord[];
   /**
+   * Optional engine-native consistent snapshot into `destinationPath` with
+   * integrity and record-count verification, used by live HA cutover when
+   * available. Stores without a native snapshot primitive can be transferred
+   * logically through `namespaces()`, `page()`, and `set()`.
+   */
+  exportSnapshot?(
+    destinationPath: string,
+  ): Promise<{ readonly recordCount: number }> | { readonly recordCount: number };
+  /**
    * Releases resources the store holds, such as a local database handle.
    *
    * Optional and idempotent, so embeddable and custom stores stay valid without

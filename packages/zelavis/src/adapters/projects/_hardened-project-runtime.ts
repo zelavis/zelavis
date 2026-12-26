@@ -29,7 +29,7 @@ export function createHardenedProjectRuntime(options: {
   readonly retainedProxyPort?: (id: string) => Promise<number | undefined>;
 }) {
   const operation = (action: string, project = "probe", release = ZELAVIS_VERSION, descriptor?: ZelavisProjectDescriptor) => {
-    const limits = descriptor?.recipe.isolation?.resources;
+    const limits = descriptor?.recipe?.isolation?.resources;
     return integration(() => options.execute(HARDENED_PROJECT_OPERATION, {
       action, project, release,
       cpu: String(Math.min(1000, limits?.cpuMillicores?.limit ?? 1000)),
@@ -55,13 +55,11 @@ export function createHardenedProjectRuntime(options: {
   });
   const assertProject = (project: Readonly<ZelavisProjectDescriptor>) => evaluate(() => {
     sockets(project.id);
-    if (!options.supportsLocalProjects || project.runtimeKind !== "native" || project.isolationMode !== "hardened-os" ||
-        !isExactVersion(project.engineVersion) || project.recipe.name !== "@zelavis/app" ||
-        project.recipe.managed || project.recipe.install || project.ownerProjectId) {
-      throw new ZelavisProjectRuntimeError("Hardened Linux supports only local bundled Zelavis Apps with an exact engine release.");
+    if (!options.supportsLocalProjects || project.kind !== "zelavis" || project.recipe !== undefined ||
+        project.runtimeKind !== "native" || project.isolationMode !== "hardened-os" ||
+        !isExactVersion(project.engineVersion) || project.ownerProjectId) {
+      throw new ZelavisProjectRuntimeError("Hardened Linux supports only local native Zelavis Projects with an exact engine release.");
     }
-    const limits = project.recipe.isolation?.resources;
-    if (limits?.diskMiB?.enforcement === "required") throw new ZelavisProjectRuntimeError("Hardened Linux does not enforce a persistent disk quota.");
     return project.engineVersion;
   });
   const proxies = new Map<string, { url: string; close(): void }>();
@@ -107,11 +105,11 @@ export function createHardenedProjectRuntime(options: {
   const driver = defineEffectProjectRuntime({
     name: "hardened-linux-project", runtimeKinds: ["native"], startupConcurrency: 1,
     capabilities: () => CAPABILITIES,
-    resolveVersion: Effect.fn("HardenedProjects.resolveVersion")(function* (project, version) {
+    resolveVersion: Effect.fn("HardenedProjects.resolveVersion")(function* (_project, version) {
       if (version !== undefined && version !== ZELAVIS_VERSION) {
-        return yield* Effect.fail(new ZelavisProjectRuntimeError("New Hardened Linux Projects use this Platform's exact App release."));
+        return yield* Effect.fail(new ZelavisProjectRuntimeError("New Hardened Linux Projects use this Platform's exact Zelavis release."));
       }
-      return { engineVersion: ZELAVIS_VERSION, recipe: project.recipe };
+      return { engineVersion: ZELAVIS_VERSION };
     }),
     preflight: Effect.fn("HardenedProjects.preflight")(function* (project) {
       const release = yield* assertProject(project);
@@ -135,13 +133,13 @@ export function createHardenedProjectRuntime(options: {
         for (let attempt = 0; attempt < 40; attempt++) {
           const state = yield* health(project.id);
           if (!state) { yield* Effect.sleep("500 millis"); continue; }
-          if (state.version !== release || state.appVersion !== project.recipe.version) {
-            return yield* Effect.fail(new ZelavisProjectRuntimeError("Hardened Linux service versions differ from the Project's locks."));
+          if (state.version !== release) {
+            return yield* Effect.fail(new ZelavisProjectRuntimeError("Hardened Linux service version differs from the Project's lock."));
           }
           if (state.projectId !== project.id || state.running !== true) {
             yield* request(project.id, "/start", {
-              id: project.id, name: project.name, kind: project.kind, runtimeKind: project.runtimeKind,
-              isolationMode: project.isolationMode, engineVersion: release, recipe: project.recipe,
+              id: project.id, name: project.name, kind: "zelavis", runtimeKind: "native",
+              isolationMode: project.isolationMode, engineVersion: release,
             }, 90_000);
           }
           const snapshot = yield* status(project.id);

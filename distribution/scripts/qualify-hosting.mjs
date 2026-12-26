@@ -234,7 +234,7 @@ async function qualify() {
     await owner.plugins.hosting.settings.set({ publicBaseUrl: origin, provider: "stripe", graceDays: 1 });
     await owner.plugins.hosting.plans.save({
       title: "Hosting Qualification", price: { amount: 1200, currency: "usd", interval: "month" },
-      limits: { projects: 1, recipes: ["@zelavis/app"] },
+      limits: { projects: 1, zelavis: true },
       projectPermissions: ["project.view", "project.runtime.manage", "project.logs.read"], active: true,
     }, { params: { planId: "qualification" } });
     const { browserSecret } = await anonymous.auth.emailPassword.signUp({ email, password });

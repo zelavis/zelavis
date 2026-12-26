@@ -49,7 +49,7 @@ function allHostControls(overrides = {}) {
   return { ...controls, ...overrides };
 }
 
-async function createProfileFixture(baseDir, { release = ZELAVIS_VERSION, appVersion = "1.0.0" } = {}) {
+async function createProfileFixture(baseDir, { release = ZELAVIS_VERSION } = {}) {
   const profileDir = join(baseDir, release);
   await mkdir(profileDir, { recursive: true, mode: 0o755 });
   await chmod(profileDir, 0o755);
@@ -60,7 +60,6 @@ async function createProfileFixture(baseDir, { release = ZELAVIS_VERSION, appVer
     vmlinux: "fake-vmlinux-bytes",
     "rootfs.ext4": "fake-rootfs-bytes",
     VERSION: `${release}\n`,
-    APP_VERSION: `${appVersion}\n`,
   };
 
   const sumLines = [];
@@ -192,14 +191,13 @@ test("kvm-preflight.py verifies descriptor lifetimes and error mapping across al
 test("profile validation refuses mismatched release, invalid digest, missing control, UID collision, and shared disk before claiming or changing mode", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "zelavis-kvm-profile-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const profileDir = await createProfileFixture(dir, { release: ZELAVIS_VERSION, appVersion: "1.0.0" });
+  const profileDir = await createProfileFixture(dir, { release: ZELAVIS_VERSION });
   const id = computeFirecrackerIdentity("tenant-app");
 
   // Valid baseline passes
   const valid = await validateFirecrackerProfile({
     profileDir,
     expectedRelease: ZELAVIS_VERSION,
-    expectedAppVersion: "1.0.0",
     projectId: "tenant-app",
     hostControls: allHostControls(),
   });
@@ -210,7 +208,6 @@ test("profile validation refuses mismatched release, invalid digest, missing con
   const badRelease = await validateFirecrackerProfile({
     profileDir,
     expectedRelease: "9.9.9",
-    expectedAppVersion: "1.0.0",
     projectId: "tenant-app",
     hostControls: allHostControls(),
   });
@@ -221,7 +218,6 @@ test("profile validation refuses mismatched release, invalid digest, missing con
   const missingControl = await validateFirecrackerProfile({
     profileDir,
     expectedRelease: ZELAVIS_VERSION,
-    expectedAppVersion: "1.0.0",
     projectId: "tenant-app",
     hostControls: allHostControls({ cgroupV2: false }),
   });
@@ -232,7 +228,6 @@ test("profile validation refuses mismatched release, invalid digest, missing con
   const hostUidCollision = await validateFirecrackerProfile({
     profileDir,
     expectedRelease: ZELAVIS_VERSION,
-    expectedAppVersion: "1.0.0",
     projectId: "tenant-app",
     hostControls: allHostControls(),
     existingHostUids: [id.uid],
@@ -243,7 +238,6 @@ test("profile validation refuses mismatched release, invalid digest, missing con
   const projectUidCollision = await validateFirecrackerProfile({
     profileDir,
     expectedRelease: ZELAVIS_VERSION,
-    expectedAppVersion: "1.0.0",
     projectId: "tenant-app",
     hostControls: allHostControls(),
     reservedProjectUids: { "p-000000000000000000000000": id.uid },
@@ -256,7 +250,6 @@ test("profile validation refuses mismatched release, invalid digest, missing con
   const sharedDisk = await validateFirecrackerProfile({
     profileDir,
     expectedRelease: ZELAVIS_VERSION,
-    expectedAppVersion: "1.0.0",
     projectId: "second-app",
     hostControls: allHostControls(),
     diskPath,
@@ -270,7 +263,6 @@ test("profile validation refuses mismatched release, invalid digest, missing con
   const badDigest = await validateFirecrackerProfile({
     profileDir,
     expectedRelease: ZELAVIS_VERSION,
-    expectedAppVersion: "1.0.0",
     projectId: "tenant-app",
     hostControls: allHostControls(),
   });
@@ -359,7 +351,6 @@ test("simulated microVM fixture verifies vsock request assertions, restart durab
     runtimeKind: "native",
     isolationMode: "microvm",
     engineVersion: ZELAVIS_VERSION,
-    recipe: { name: "@zelavis/app", title: "Zelavis App", specifier: "@zelavis/app", version: "1.0.0", runtimeKinds: ["native"] },
   };
   const identity = computeFirecrackerIdentity(project.id);
   const socketPath = join(fcStateDir, "jails", "firecracker", identity.jail, "root", "sock", "guest.sock");
@@ -374,7 +365,7 @@ test("simulated microVM fixture verifies vsock request assertions, restart durab
   const control = httpServer(async (req, res) => {
     let response = {};
     if (req.url === "/health") {
-      response = { projectId: project.id, running: guestRunning, version: ZELAVIS_VERSION, appVersion: "1.0.0", migrationVersion: 1 };
+      response = { projectId: project.id, running: guestRunning, version: ZELAVIS_VERSION, migrationVersion: 1 };
     } else {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
@@ -439,11 +430,10 @@ test("simulated microVM fixture verifies vsock request assertions, restart durab
   const { driver, qualification } = createFirecrackerProjectRuntime({
     stateDirectory: fcStateDir,
     projectsDirectory: join(fcStateDir, "projects"),
-    bundledAppVersion: "1.0.0",
     async execute(operation, args) {
       assert.equal(operation, "zelavis.firecracker-project");
       if (args.action === "probe") {
-        return profileAvailable ? { ready: true, version: args.release, appVersion: "1.0.0" } : { ready: false };
+        return profileAvailable ? { ready: true, version: args.release } : { ready: false };
       }
       if (args.action === "start" || args.action === "resume") {
         if (!profileAvailable) throw new Error("Firecracker host profile is unavailable.");
@@ -491,12 +481,12 @@ test("simulated microVM fixture verifies vsock request assertions, restart durab
   const result = await runKvmQualification(lab, {
     ...linuxWslOptions,
     lifecycleDriver: async (_lab, ctx) => {
-      assert.equal(qualification.supports(project.recipe), true);
+      assert.equal(qualification.supports({ kind: "zelavis" }), true);
       await ctx.registerResource(`project:${project.id}`, async () => {
         await driver.destroy(project.id);
       });
 
-      await driver.prepare(project, project.recipe);
+      await driver.prepare(project, undefined);
       const first = await driver.start(project);
       assert.equal(first.status, "running");
 
@@ -611,7 +601,7 @@ test("profile verification rejects unrelated checksums and oversized metadata", 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const profileDir = await createProfileFixture(dir);
   const verify = () => validateFirecrackerProfile({
-    profileDir, expectedRelease: ZELAVIS_VERSION, expectedAppVersion: "1.0.0", hostControls: allHostControls(),
+    profileDir, expectedRelease: ZELAVIS_VERSION, hostControls: allHostControls(),
   });
   const sums = join(profileDir, "SHA256SUMS");
   await writeFile(sums, (await readFile(sums, "utf8")) + "0".repeat(64) + "  ../outside\n");

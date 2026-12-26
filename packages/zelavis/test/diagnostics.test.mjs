@@ -134,8 +134,6 @@ test("an API key made with the debug permissions reads diagnostics over HTTP, th
 
 test("one Project's diagnostics gather its record, runtime log, Platform log entries and processes, and need server.debug.read", async (t) => {
   const { createMemorySystemStore, zelavis } = await import("../dist/index.js");
-  const digest = `sha256:${"a".repeat(64)}`;
-  const recipe = { name: "@zelavis/app", title: "Zelavis App", version: "1.0.0", specifier: "@zelavis/app", runtimeKinds: ["native"], artifact: { digest } };
   const running = new Set();
   const runtime = {
     name: "fixture", runtimeKinds: ["native"],
@@ -154,7 +152,6 @@ test("one Project's diagnostics gather its record, runtime log, Platform log ent
     duplicates: [{ command: "caddy run", projectId: "alpha", pids: [7, 9] }, { command: "caddy run", projectId: "other", pids: [8, 10] }] };
   const zv = await zelavis({
     systemStore: createMemorySystemStore(), projectRuntime: runtime,
-    serviceRegistry: { catalog: [{ service: { ...recipe, kind: "app", project: { runtimeKinds: ["native"] } }, specifier: "@zelavis/app", source: "official", status: "available" }] },
     diagnostics: { processes: async () => copies },
   });
   t.after(() => zv.close());

@@ -127,10 +127,10 @@ test('recovery refuses a reused PID even within the former age tolerance', { ski
   assert.equal(child.running, true, 'detached old handle receives no fabricated exit');
 });
 
+import { ZELAVIS_VERSION } from '../dist/version.js';
 for (const signal of ['SIGTERM', 'SIGKILL']) test(`real App survives Agent ${signal} and accepts re-keying without changing PID`, { skip: !linux, timeout: 30000 }, async t => {
   const directory = await root(t), projects = join(directory, 'projects');
-  const recipe = { name: '@zelavis/app', title: 'App', version: JSON.parse(await readFile(new URL('../services/zelavis-app/package.json', import.meta.url), 'utf8')).version, specifier: '@zelavis/app', runtimeKinds: ['native'] };
-  const project = { id: 'sample', name: 'Sample', kind: 'zelavis', runtimeKind: 'native', recipe };
+  const project = { id: 'sample', name: 'Sample', kind: 'zelavis', runtimeKind: 'native', engineVersion: ZELAVIS_VERSION };
   const first = await agent(t, directory, true);
   const store = createLocalSqliteSystemStore({ filename: join(directory, 'system', 'zelavis.sqlite') });
   cleanAfter(t, () => store.close());
@@ -148,7 +148,7 @@ for (const signal of ['SIGTERM', 'SIGKILL']) test(`real App survives Agent ${sig
     return processHandle;
   } };
   const driver = createNodeProcessProjectRuntime({ directory: projects, agent: supervised });
-  await driver.prepare(project, recipe);
+  await driver.prepare(project, undefined);
   const frontend = join(projects, project.id, '.zelavis', 'services', 'proof');
   await mkdir(join(frontend, 'dist'), { recursive: true });
   await writeFile(join(frontend, 'package.json'), JSON.stringify({ name: '@test/proof', version: '1.0.0',
@@ -254,8 +254,7 @@ test('runner truncates append logs and excludes a second live Agent from the end
 
 test('native retry adopts a host whose start reply was lost instead of starting a duplicate', { skip: !linux, timeout: 25000 }, async t => {
   const directory = await root(t), projects = join(directory, 'projects');
-  const recipe = { name: '@zelavis/app', title: 'App', version: JSON.parse(await readFile(new URL('../services/zelavis-app/package.json', import.meta.url), 'utf8')).version, specifier: '@zelavis/app', runtimeKinds: ['native'] };
-  const project = { id: 'sample', name: 'Sample', kind: 'zelavis', runtimeKind: 'native', recipe };
+  const project = { id: 'sample', name: 'Sample', kind: 'zelavis', runtimeKind: 'native', engineVersion: ZELAVIS_VERSION };
   await agent(t, directory);
   let client = await createAgentProcessClient({ directory: join(directory, 'agent') }); cleanAfter(t, () => client.close());
   let ambiguous = true;
@@ -266,7 +265,7 @@ test('native retry adopts a host whose start reply was lost instead of starting 
       return child;
     } };
   const driver = createNodeProcessProjectRuntime({ directory: projects, agent: delegated }); cleanAfter(t, () => driver.close());
-  await driver.prepare(project, recipe);
+  await driver.prepare(project, undefined);
   await assert.rejects(driver.start(project), /lost start reply/);
   const before = await record(join(directory, 'projects', '.agent-processes'));
   client = await createAgentProcessClient({ directory: join(directory, 'agent') });

@@ -11,6 +11,8 @@ import { fileDigest } from "../storage/_node-file-digest.js";
 import {
   executableArtifactFiles,
   inventoryRuntimeArtifact,
+  PROJECT_ENGINE_FILE,
+  PROJECT_ROLE_VALIDATOR_FILE,
   REQUIRED_RUNTIME_ARTIFACT_FILES,
   RUNTIME_ARTIFACT_MANIFEST,
   type VerifyReply,
@@ -66,10 +68,12 @@ export const sealNodeRuntimeArtifact = Effect.fn("RuntimeArtifact.seal")(functio
   const entries = yield* Effect.forEach(tree.files, path => fileDigest(join(tree.root, path)).pipe(Effect.map(digest => [path, digest] as const)), { concurrency: 8 });
   const packageSource = yield* integration(() => readFile(join(tree.root, "platform", "package.json"), "utf8"));
   const compatibilityDate = yield* evaluate(() => JSON.parse(packageSource).zelavis?.compatibilityDate as string | undefined);
+  const hasProjectRole = tree.files.includes(PROJECT_ROLE_VALIDATOR_FILE) && tree.files.includes(PROJECT_ENGINE_FILE);
   const input: ZelavisRuntimeArtifactManifest = { formatVersion: "ZELAVIS_RUNTIME_ARTIFACT_V1", name: `zelavis-${release.platform}-${release.architecture}`,
     version: release.version, runtime: "node", entrypoint: "bin/zelavis", files: tree.files, fileDigests: Object.fromEntries(entries),
     ...(compatibilityDate ? { compatibilityDate } : {}),
     metadata: { platform: release.platform, architecture: release.architecture, nodeVersion: release.nodeVersion, protocol: NODE_RUNTIME_PROTOCOL, dataFormat: CURRENT_FORMAT,
+      ...(hasProjectRole ? { projectRole: true } : {}),
       edgeDefaultAdapter: "traefik", ...(release.edge?.traefikVersion ? { traefikVersion: release.edge.traefikVersion } : {}), links: tree.links } };
   const digest = yield* integration(() => createRuntimeArtifactManifestDigest(input));
   const artifact = yield* evaluate(() => defineRuntimeArtifact({ ...input, digest }));
@@ -90,5 +94,5 @@ export const verifyNodeRuntimeArtifact = Effect.fn("RuntimeArtifact.verify")(fun
   if (reply.error !== undefined || reply.root === undefined || reply.release === undefined) {
     return yield* new IntegrationFailure(new Error(reply.error ?? "Verifying the runtime artifact failed."));
   }
-  return { root: reply.root, release: reply.release };
+  return { root: reply.root, release: reply.release, projectRole: reply.projectRole === true };
 });

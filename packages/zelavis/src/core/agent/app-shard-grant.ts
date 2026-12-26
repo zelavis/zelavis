@@ -4,8 +4,15 @@ import { present, integrationValue, type IntegrationFailure } from "../runtime/e
 import { resolveTrustedEd25519Key, type ZelavisHostOperationTrustStore } from "../deployment/index.js";
 import type { ZelavisSystemStore, ZelavisSystemStoreValue } from "../../system-store.js";
 
+import {
+  DEFAULT_STORAGE_ENGINE,
+  SCALE_OUT_STORAGE_ENGINE,
+  isStorageEngine,
+  storageEngineLabel,
+  type EngineName,
+} from "../../db/storage-engine.js";
+
 const GRANT_CONTEXT = "zelavis-app-shard-grant-v1\n";
-const ROCKSDB_GRANT_CONTEXT = "zelavis-app-shard-rocksdb-grant-v1\n";
 const ACCESS_CONTEXT = "zelavis-app-shard-access-v1\n";
 const NAMESPACE = "agent.app-shard.v1";
 
@@ -13,10 +20,15 @@ export const APP_SHARD_GRANT_MAX_MS = 30_000;
 export const APP_SHARD_ACCESS_MAX_MS = 120_000;
 
 export type AppShardGrantState = "preparing" | "committed" | "released";
-export type AppShardEngine = "sqlite" | "rocksdb";
-export const APP_SHARD_ROCKSDB_LABEL = "zelavis.storage.rocksdb";
-export const isAppShardEngine = (value: unknown): value is AppShardEngine => value === "sqlite" || value === "rocksdb";
+export type AppShardEngine = EngineName;
+export const APP_SHARD_ROCKSDB_LABEL = storageEngineLabel(SCALE_OUT_STORAGE_ENGINE);
+export const isAppShardEngine = isStorageEngine;
 type Durability = "crash" | "power";
+
+const grantContextFor = (engine: AppShardEngine | undefined): string =>
+  engine === undefined || engine === DEFAULT_STORAGE_ENGINE
+    ? GRANT_CONTEXT
+    : `zelavis-app-shard-${engine}-grant-v1\n`;
 
 export interface AppShardGrant {
   readonly keyId: string;
@@ -79,7 +91,7 @@ export const appShardKey = (projectId: string, incarnation: string, shardId: str
 const grantPayload = (grant: AppShardGrant) => JSON.stringify([
   grant.keyId, grant.agentId, grant.nodeId, grant.projectId, grant.incarnation, grant.shardId,
   grant.epoch, grant.state, grant.durability, grant.issuedAt, grant.expiresAt,
-  ...(grant.engine === "rocksdb" ? [grant.engine] : []),
+  ...(grant.engine !== undefined && grant.engine !== DEFAULT_STORAGE_ENGINE ? [grant.engine] : []),
 ]);
 const accessPayload = (access: AppShardAccess) => JSON.stringify([
   access.keyId, access.agentId, access.nodeId, access.projectId, access.incarnation, access.shardId,
@@ -132,7 +144,7 @@ export function signAppShardGrant(privateKey: CryptoKey, grant: AppShardGrant): 
       !boundedWindow(grant.issuedAt, grant.expiresAt, APP_SHARD_GRANT_MAX_MS)) {
     return Promise.reject(new TypeError("App shard grant is invalid or unbounded."));
   }
-  return sign(privateKey, grant.engine === "rocksdb" ? ROCKSDB_GRANT_CONTEXT : GRANT_CONTEXT, grantPayload(grant));
+  return sign(privateKey, grantContextFor(grant.engine), grantPayload(grant));
 }
 
 export function verifyAppShardGrant(
@@ -146,18 +158,21 @@ export function verifyAppShardGrant(
     const opened = open(token, 11, agentId, nodeId, now) ?? open(token, 12, agentId, nodeId, now);
     if (!opened) return undefined;
     const [keyId, audience, destination, projectId, incarnation, shardId, epoch, state, durability, issuedAt, expiresAt, engine] = opened.values;
+    const nonDefaultEngine = opened.values.length === 12
+      ? (isAppShardEngine(engine) && engine !== DEFAULT_STORAGE_ENGINE ? engine : undefined)
+      : undefined;
     if (!identity({ keyId, agentId: audience, nodeId: destination, projectId, incarnation, shardId, epoch }) ||
         audience !== agentId || destination !== nodeId || !validState(state) || !validDurability(durability) ||
-        (opened.values.length === 12 && engine !== "rocksdb") ||
+        (opened.values.length === 12 && nonDefaultEngine === undefined) ||
         !boundedWindow(issuedAt, expiresAt, APP_SHARD_GRANT_MAX_MS) ||
         (issuedAt as number) > now + 5_000 || (expiresAt as number) <= now) return undefined;
-    const context = engine === "rocksdb" ? ROCKSDB_GRANT_CONTEXT : GRANT_CONTEXT;
+    const context = grantContextFor(nonDefaultEngine);
     if (!(yield* integrationValue(check(trust, keyId as string, context, opened, now)))) return undefined;
     return {
       keyId: keyId as string, agentId: audience as string, nodeId: destination as string,
       projectId: projectId as string, incarnation: incarnation as string, shardId: shardId as string,
       epoch: epoch as number, state, durability, issuedAt: issuedAt as number, expiresAt: expiresAt as number,
-      ...(engine === "rocksdb" ? { engine } : {}),
+      ...(nonDefaultEngine !== undefined ? { engine: nonDefaultEngine } : {}),
     };
   }));
 }
@@ -212,13 +227,15 @@ export function createAppShardHighWaterStore(store: ZelavisSystemStore) {
   const parse = (key: string, value: ZelavisSystemStoreValue): AppShardHighWater => {
     const v = value as unknown as Partial<AppShardHighWater> | null;
     if (!v || typeof v !== "object" || Array.isArray(v) ||
-        (v.schemaVersion === 1 ? v.engine !== undefined && v.engine !== "sqlite" : v.schemaVersion !== 2 || v.engine !== "rocksdb") ||
+        (v.schemaVersion === 1
+          ? v.engine !== undefined && v.engine !== DEFAULT_STORAGE_ENGINE
+          : v.schemaVersion !== 2 || !isAppShardEngine(v.engine) || v.engine === DEFAULT_STORAGE_ENGINE) ||
         !validId(v.projectId) || !validId(v.incarnation) || !validId(v.shardId) ||
         appShardKey(v.projectId, v.incarnation, v.shardId) !== key ||
         !validEpoch(v.epoch) || !validState(v.state) || !validDurability(v.durability)) {
       throw new Error("Malformed app shard high-water record.");
     }
-    return { ...(v as AppShardHighWater), engine: v.engine ?? "sqlite" };
+    return { ...(v as AppShardHighWater), engine: v.engine ?? DEFAULT_STORAGE_ENGINE };
   };
   const read = (key: string): Promise<AppShardHighWater | undefined> =>
     present(Effect.gen(function* (): Effect.fn.Return<AppShardHighWater | undefined, IntegrationFailure> {
@@ -255,10 +272,10 @@ export function createAppShardHighWaterStore(store: ZelavisSystemStore) {
     accept(grant: AppShardGrant): Promise<AppShardHighWater> {
       return present(Effect.gen(function* (): Effect.fn.Return<AppShardHighWater, IntegrationFailure> {
         const key = appShardKey(grant.projectId, grant.incarnation, grant.shardId);
-        const engine = grant.engine ?? "sqlite";
+        const engine = grant.engine ?? DEFAULT_STORAGE_ENGINE;
         const next: AppShardHighWater = {
-          // Older Agents understand SQLite records and refuse RocksDB records.
-          schemaVersion: engine === "rocksdb" ? 2 : 1, projectId: grant.projectId, incarnation: grant.incarnation, shardId: grant.shardId,
+          // Schema 1 represents default-engine records; schema 2 represents non-default engines.
+          schemaVersion: engine === DEFAULT_STORAGE_ENGINE ? 1 : 2, projectId: grant.projectId, incarnation: grant.incarnation, shardId: grant.shardId,
           epoch: grant.epoch, state: grant.state, durability: grant.durability, engine,
         };
         for (let attempt = 0; attempt < 8; attempt += 1) {

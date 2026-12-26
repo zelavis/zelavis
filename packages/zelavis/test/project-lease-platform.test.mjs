@@ -58,7 +58,7 @@ test("a real Platform runs a real App Project under its writer lease", { timeout
     process.env.ZELAVIS_PROJECT_LEASES_TTL_MILLIS = "3000";
     zv = new Zelavis({ adapter: nodeAdapter({ dataDirectory: directory }) });
 
-    const created = await json("POST", "/projects", { id: "leased", name: "Leased", recipeName: "@zelavis/app", start: true });
+    const created = await json("POST", "/projects", { id: "leased", name: "Leased", start: true });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     await until(status, (value) => value === "running", "the Project to run");
 

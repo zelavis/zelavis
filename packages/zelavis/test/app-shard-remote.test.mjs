@@ -1,5 +1,5 @@
 // An App Project places a shard on another Node, end to end: a real Platform, a real remote Agent behind a TCP proxy that
-// can be cut, and a real `@zelavis/app` Project process. Each scenario names the contract invariant it proves
+// can be cut, and a real native Zelavis Project process. Each scenario names the contract invariant it proves
 // (`docs/references/two-fabrics-placement-contract.md`, "Invariants").
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -171,7 +171,7 @@ async function setup(t, { allocate = true, projects = ["sharded"], readLimits, a
   self.running = (id) => until(async () => (await self.call("GET", `/projects/${id}`)).body?.project, (project) => project?.runtime?.status === "running", `${id} to run`, 90_000);
   self.allocate = (id) => self.client.shardPlacement.setAllocation(id, { allowedNodeIds: agents, cpuCores: 4, memoryBytes: 8 * 2 ** 30, diskBytes: 64 * 2 ** 30, expectedGeneration: 0 });
   for (const id of projects) {
-    const created = await self.call("POST", "/projects", { id, name: id, recipeName: "@zelavis/app", start: true });
+    const created = await self.call("POST", "/projects", { id, name: id, start: true });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     await self.running(id);
     if (allocate) await self.allocate(id);

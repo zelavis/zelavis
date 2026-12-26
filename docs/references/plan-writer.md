@@ -1,6 +1,6 @@
 <!-- plan-writer supplement
-verified-at: ed75d3eac3
-verified-on: 2026-12-12
+verified-at: bb47a3589a
+verified-on: 2026-12-23
 sources:
   - AGENTS.md
   - docs/references/service-loading-rules.md
@@ -61,7 +61,7 @@ production host, and Bun has an adapter (`AGENTS.md § Runtime Independence Rule
 
 ## 2. Layout
 
-Workspaces: `packages/**`, `zelavis-services/**`, `examples/*` and `website`
+Workspaces: `packages/**`, `zelavis-services/**`, `apps/*`, `examples/*` and `website`
 (`pnpm-workspace.yaml`).
 
 - `packages/zelavis`: the unified package.
@@ -74,12 +74,13 @@ Workspaces: `packages/**`, `zelavis-services/**`, `examples/*` and `website`
   - `src/sdk` is the SDK.
   - `test/*.test.mjs` are its tests.
 - `packages/zelavis/services/*`: first-party services bundled with the Platform.
-  - `zelavis-app` is the `@zelavis/app` recipe.
   - `zelavis-ui` is the dashboard.
   - The others are `zelavis-auth` and `zelavis-marketplace`.
+  - Native Zelavis Projects run Zelavis directly in the Project role with one exact `engineVersion` (no bundled recipe package).
 - `packages/create-zelavis`: the create bootstrap.
 - `zelavis-services/*`: optional services published to npm on their own release cycle, such as
   the recipes (wordpress, drupal, joomla and others), `ecommerce` and `auth-oidc`.
+- `apps/*`: official client applications, separate from the bundled dashboard.
 - `examples/*`: framework examples. `website/`: public docs. `distribution/`: installer and
   release staging.
 
@@ -101,7 +102,8 @@ Workspaces: `packages/**`, `zelavis-services/**`, `examples/*` and `website`
 
 - **No runtime compatibility shims.** For a published API or format break, plan the packaged
   automatic upgrader and release tests for the current major and ten preceding published majors
-  under the [upgrade policy](../../AGENTS.md#upgrade-policy). Include the separate ten-layout
+  under the [upgrade policy](../../AGENTS.md#upgrade-policy). An exception is valid only when
+  `AGENTS.md` names that exact break. Include the separate ten-layout
   minimum for Project data. Preserve Project locks until explicit Project upgrade.
 - **No workarounds** around `check:tigerstyle`, `check:effect-usage`, repo rules or the parity
   test. Migrate touched legacy code and add its file to `migratedFiles` (`AGENTS.md § Effect Version`).
@@ -113,7 +115,7 @@ Workspaces: `packages/**`, `zelavis-services/**`, `examples/*` and `website`
   - System Store vs Project database;
   - control plane vs data plane;
   - runtime-neutral core (no `node:` imports) vs `adapters`;
-  - Fabric is the one placement authority. Project defaults apply at creation. Qualify changes to Linux sandboxing on systemd and guest changes on KVM;
+  - Fabric is the one placement authority. Project defaults apply at creation. Qualify Linux sandbox changes on systemd and guest changes on KVM. Record WSL 2 and native Linux separately. See the [trust rules](distribution-trust-model.md) for automatic guest preparation;
   - the dashboard is a client.
 - **JS, HTTP and CLI parity**: one domain operation exposed through the SDK, `/zelavis/api/v1/`
   and the CLI together. Plugin APIs use `plugins.<namespace>`
@@ -188,7 +190,7 @@ Run everything from the repository root, never from a package (`AGENTS.md § Ver
 - `pnpm run verify` always runs, and covers:
   - `check:effect-source`, `check:effect-usage`, `check:tigerstyle` and `test:repo-rules`;
   - build, typecheck and test (`package.json`).
-- `pnpm run ci:ui` when the dashboard changed.
+- `pnpm run ci:ui` when the dashboard or its called APIs changed. Install Chromium before browser-dependent runtime and UI suites (CI, `.github/workflows/ci.yml`).
 - `pnpm run docs:check` when docs changed.
 - How an executor works and reports is `AGENTS.md § Executing Changes` (validate at milestones,
   stop only the piece a conflict touches, pre-existing failures only with evidence, the

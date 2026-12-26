@@ -17,7 +17,7 @@ profile_ready() {
     root_entry /etc/zelavis && root_entry "$profiles" && root_entry "$profile" &&
     [ -c /dev/kvm ] && ( : <>/dev/kvm ) &&
     [ -f /sys/fs/cgroup/cgroup.controllers ] && systemctl show-environment >/dev/null 2>&1 || return 1
-  for file in firecracker jailer vmlinux rootfs.ext4 VERSION APP_VERSION SHA256SUMS; do
+  for file in firecracker jailer vmlinux rootfs.ext4 VERSION SHA256SUMS; do
     [ -f "$profile/$file" ] && root_entry "$profile/$file" || return 1
   done
   [ -x "$profile/firecracker" ] && [ -x "$profile/jailer" ] &&
@@ -50,9 +50,8 @@ case "$project" in ''|*[!a-z0-9-]*|-*|*-|*--*) die 'Invalid Firecracker Project 
 [ "${#project}" -le 256 ] || die 'Invalid Firecracker Project identifier.'
 
 if [ "$action" = probe ]; then
-  if profile_ready && [ "$(cat "$profile/VERSION")" = "$release" ] &&
-    app_version=$(cat "$profile/APP_VERSION") && [ "${#app_version}" -le 64 ] && exact_version "$app_version"; then
-    printf '{"ready":true,"version":"%s","appVersion":"%s"}\n' "$release" "$app_version"
+  if profile_ready && [ "$(cat "$profile/VERSION")" = "$release" ]; then
+    printf '{"ready":true,"version":"%s"}\n' "$release"
   else
     printf '{"ready":false}\n'
   fi
@@ -174,7 +173,7 @@ printf '%s' "$uid" > "$state/$jail.uid"
 # Verify exactly the files used for boot and execution. The root-owned profile
 # is independent of the writable disks and can be verified without mounting them.
 (cd "$profile" && sha256sum --strict --status -c SHA256SUMS) || die 'Firecracker profile digest verification failed.'
-for file in firecracker jailer vmlinux rootfs.ext4 VERSION APP_VERSION; do
+for file in firecracker jailer vmlinux rootfs.ext4 VERSION; do
   awk -v file="$file" '$2 == file || $2 == "*" file { matches++ } END { exit (matches == 1 ? 0 : 1) }' "$profile/SHA256SUMS" || die 'Firecracker profile is missing a unique digest.'
 done
 for folder in "$base" "$base/firecracker" "$home"; do

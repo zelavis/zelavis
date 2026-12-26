@@ -1,14 +1,14 @@
 /** Entry point inside the immutable Firecracker guest image. */
 import { createServer, type IncomingMessage } from "node:http";
-import { fstatSync, readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
+import { fstatSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Semaphore } from "effect";
 import { evaluate, integration, IntegrationFailure, present } from "../../core/runtime/effect-boundary.js";
 import { arrayOf, isNonNegativeInteger, isString, objectFields, optional, parseJson } from "../../core/json-validation.js";
 import { createNodeProcessProjectRuntime } from "../projects/_node-project-runtime.js";
+import { isNativeProjectDescriptor } from "../_node-project-role.js";
 import { projectDescriptorRecord } from "../projects/_project-record-validation.js";
-import { resolveBundledServiceDirectory } from "../services/local-services.js";
 import { createNodeRuntimeIngress } from "../runtime/_node-runtime-ingress.js";
 import { ZELAVIS_VERSION } from "../../version.js";
 import type { ZelavisProjectGatewayAuthorityInput, ZelavisProjectRecord } from "../../project.js";
@@ -33,10 +33,7 @@ const gatewayClaims = objectFields<ZelavisProjectGatewayAuthorityInput>({
   subject: isString, subjectType: isString, tenantId: isString, permissions: arrayOf(isString),
   accountAccessDigest: optional(isString), clientAddress: optional(isString),
 });
-const app = resolveBundledServiceDirectory("@zelavis/app");
-if (!app) throw new Error("Firecracker guest image is missing its bundled Zelavis App.");
-const { version: appVersion } = parseJson(readFileSync(join(app, "package.json"), "utf8"), objectFields<{ version: string }>({ version: isString }));
-const runtime = createNodeProcessProjectRuntime({ directory: join(DATA, "projects"), recipePackageDirectory: () => app });
+const runtime = createNodeProcessProjectRuntime({ directory: join(DATA, "projects") });
 let current: ZelavisProjectRecord | undefined;
 let target = "http://127.0.0.1:1";
 const ingress = createNodeRuntimeIngress({ target: () => target });
@@ -64,9 +61,8 @@ function readBody(request: IncomingMessage, limit = MAX_BYTES) {
 const configure = Effect.fn("FirecrackerGuest.configure")(function* (body: string) {
   const descriptor = yield* evaluate(() => {
     const value = parseJson(body, projectDescriptorRecord);
-    if (value.id.length > 256 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.id) || value.recipe.name !== "@zelavis/app" ||
-        value.recipe.version !== appVersion || value.runtimeKind !== "native" || value.isolationMode !== isolationMode ||
-        value.recipe.managed || value.recipe.install || value.engineVersion !== ZELAVIS_VERSION) {
+    if (!isNativeProjectDescriptor(value) || value.kind !== "zelavis" || value.runtimeKind !== "native" ||
+        value.isolationMode !== isolationMode || value.engineVersion !== ZELAVIS_VERSION) {
       throw new Error("Firecracker guest received an incompatible Project assignment.");
     }
     return value;
@@ -81,11 +77,11 @@ const configure = Effect.fn("FirecrackerGuest.configure")(function* (body: strin
   else if (identity !== descriptor.id) return yield* new IntegrationFailure(new Error("Firecracker disk belongs to a different Project."));
   const now = new Date().toISOString();
   const project: ZelavisProjectRecord = {
-    ...descriptor, engineVersion: hardened ? ZELAVIS_VERSION : undefined,
+    ...descriptor,
     capabilities: runtime.capabilities(descriptor), desiredState: "running",
     runtime: { driver: runtime.name, status: "provisioning" }, createdAt: now, updatedAt: now,
   };
-  yield* integration(() => runtime.prepare(project, project.recipe));
+  yield* integration(() => runtime.prepare(project, undefined));
   const result = yield* integration(() => runtime.start(project));
   if (result.status !== "running" || !result.url) return yield* new IntegrationFailure(new Error("Project engine did not start in the guest."));
   current = project;
@@ -97,7 +93,7 @@ function route(request: IncomingMessage) {
   return Effect.gen(function* () {
     if (request.method === "GET" && request.url === "/health") {
       const state = current && (yield* integration(() => runtime.status(current!.id)));
-      return { status: 200, body: { version: ZELAVIS_VERSION, appVersion, ...(hardened ? {} : { migrationVersion: 1 }),
+      return { status: 200, body: { version: ZELAVIS_VERSION, ...(hardened ? {} : { migrationVersion: 1 }),
         projectId: current?.id, running: state?.status === "running" } };
     }
     if (hardened && request.method === "POST" && request.url === "/shutdown") {

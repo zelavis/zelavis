@@ -1,7 +1,8 @@
 import { parseJson, isJsonValue } from "../../core/json-validation.js";
+import { randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import { integration, present } from "../../core/runtime/effect-boundary.js";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
   type ZelavisSystemStore,
@@ -164,6 +165,35 @@ export function createBunSqliteSystemStore(options: {
     },
     list(namespace) {
       return listStatement.all(namespace).map(toRecord);
+    },
+    exportSnapshot(destinationPath) {
+      const destination = resolve(destinationPath);
+      mkdirSync(dirname(destination), { recursive: true });
+      const staged = `${destination}.snapshot-${randomUUID()}`;
+      try {
+        const countRow = database.query("SELECT COUNT(*) AS total FROM zelavis_system_records").get() as { total: number };
+        const sourceCount = Number(countRow.total);
+        database.query("VACUUM INTO ?").run(staged);
+        const verified = new Database(staged, { create: false });
+        try {
+          const check = verified.query("PRAGMA quick_check").get() as { quick_check?: string } | undefined;
+          if (check?.quick_check !== "ok") {
+            throw new Error(`System Store SQLite integrity check failed: ${String(check?.quick_check ?? "unknown")}`);
+          }
+          const targetRow = verified.query("SELECT COUNT(*) AS total FROM zelavis_system_records").get() as { total: number };
+          if (Number(targetRow.total) !== sourceCount) {
+            throw new Error(`System Store record count mismatch (${Number(targetRow.total)} !== ${sourceCount}).`);
+          }
+        } finally {
+          verified.close?.();
+        }
+        rmSync(`${destination}-wal`, { force: true });
+        rmSync(`${destination}-shm`, { force: true });
+        renameSync(staged, destination);
+        return { recordCount: sourceCount };
+      } finally {
+        rmSync(staged, { force: true });
+      }
     },
     close() {
       // Idempotent: shutdown paths may call this more than once.

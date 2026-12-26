@@ -83,25 +83,116 @@ After conversion, ordinary dashboard updates use the persistent host. A full
 installer rerun remains a maintenance/repair operation and may stop the
 Platform. Plain npm/source copies report that updates are manual.
 
+### Updating from a release up to 2.0.0-alpha.47
+
+Up to `2.0.0-alpha.47` a native Zelavis App was stored as the recipe `@zelavis/app`. Every later release
+stores it as an engine version and nothing else. The Platform converts these records itself. You do not
+recreate Projects, and you do not edit files.
+
+| Installed release | How to update | What native Projects do |
+| --- | --- | --- |
+| `alpha.16` to `alpha.47` | **Update now**, or `zelavis update apply` | They stay on the engine they had, keep running and keep their address. |
+| up to `alpha.15` | Run the installer once (see above). The Platform restarts. | They wait, stopped, until you upgrade each one. |
+| npm or source copy, data from `alpha.45` on | As before, with the package manager | They run on the Platform's own engine, as before. |
+| npm or source copy, older data | Move it to a server installation (below) | They wait, stopped, until you upgrade each one there. |
+
+A Project keeps its old engine until you upgrade it with **Manage version** or
+`zelavis projects upgrade <id>`. That upgrade also brings its data to the current layout and keeps the
+earlier data beside it. Releases up to `alpha.15` stored no engine a Project could stay on, so its first
+start on a newer Platform asks for that upgrade. Do it before the next Platform update, which removes the
+old release that reads the data. If that release is gone, stage one that reads the same data and retry:
+
+```bash
+sudo sh /opt/zelavis/current/platform/dist/installation-assets/install.sh --version 2.0.0-alpha.42 --stage-only
+```
+
+A copy from npm, or a source checkout, has only its own engine, so nothing there can read data in an older
+layout. It stops at startup, names the Projects, and changes nothing: the release that ran the copy starts
+again. To bring such data forward, stop the copy and give its data directory to a server that never ran a
+Platform:
+
+```bash
+sudo cp -R <data directory>/. /var/lib/zelavis/
+```
+
+Then [install Zelavis](/getting-started/installation/) there, stage the release the copy ran with the command
+above, and upgrade each Project.
+
+The conversion runs while no older engine has the System Store open:
+
+- Until the new release has started and the update is committed, the records on disk keep the form the old
+  release reads. An update that fails, or a server that loses power, returns to the old release with its
+  own records.
+- Right before the records are converted, the whole store is copied to
+  `<data>/system/zelavis.sqlite.before-project-upgrade`.
+- A record the new release cannot place is never guessed. The update stops, names every Project it is
+  about, and the old release keeps serving. This happens for an unfinished engine update, for a Project
+  whose record and files name different engines, and for a native Project placed on another server.
+- A Platform backup made by one of these releases is converted by the first start after
+  `zelavis system-store import`.
+
+#### Going back
+
+The Platform can return to `alpha.26` or later. It writes the Projects back in the form that release
+stores, with everything that changed in the meantime:
+
+```bash
+sudo /opt/zelavis/current/runtime/node/bin/node /opt/zelavis/current/platform/dist/cli.js install --from-release /opt/zelavis/releases/<version> --allow-downgrade --live
+```
+
+It refuses, changes nothing and keeps serving in these cases:
+
+- A native Project was created on, or upgraded to, an engine the old release cannot run. Remove that
+  Project, or stay on the new release.
+- A Project was given an isolation mode other than a plain process.
+- The old release is `alpha.16` to `alpha.25`. Their own installer cannot read the installation receipt
+  that every release since `alpha.26` writes.
+- The command lacks `--live`. The old release would then start on records it cannot read.
+
+Never run an old release's own installer over a newer Platform. It knows nothing of these checks. If it
+happened, install the newer release again.
+
+#### Your own code
+
+Client code no longer names a recipe for a native Project. The CLI rewrites your source tree:
+
+```bash
+zelavis migrate-source ./my-app
+```
+
+It lists what it would change; `--write` applies it. It rewrites literal uses of `@zelavis/app` in
+`recipeName`, `--recipe`, `recipe.name` comparisons and Hosting plan limits. Anything computed is listed
+with its line, and the command then exits with status 1.
+
+#### Hosting Provider
+
+`@zelavis/hosting` `1.0.0-alpha.1` creates and lists native Projects through the old contract, so update
+it in the Marketplace right after the Platform. Until then customers cannot create or list Projects;
+existing Projects keep running. Its next start converts the stored plans and the record of each Project
+customers created. A plan that named no recipes now sells native Projects only, as its customers' page already
+showed. Add any recipes it should also allow. Zelavis logs the names of such plans.
+
 ## Updating a Zelavis App
 
-**Upgrade recipe** updates a running native App when its reported
+**Manage version** updates a running native App when its reported
 `zeroDowntimeUpdates` capability is true. The same operation is
-`client.projects.upgrade(id)`, `POST /runtime/projects/:id/upgrade`, or
-`zelavis projects upgrade <id>`.
+`client.projects.upgrade(id, { engineVersion?, restart? })`,
+`POST /runtime/projects/:id/upgrade`, or
+`zelavis projects upgrade <id> [--engine-version EXACT]`.
 
-Installed Apps lock both their recipe artifact and their complete Zelavis engine
-artifact, including its private Node. An explicit App upgrade selects the latest
-qualified installed engine along with the chosen recipe. New Apps use that same
-engine default, even if their parent runs an older version. Parent updates and
-rollbacks preserve existing App locks.
+Installed native Apps pin one exact Zelavis engine artifact (including its
+private Node) with no recipe lock. An explicit upgrade selects the latest
+qualified installed engine (or the exact requested version). New Apps use that
+same engine default, even if their parent runs an older version. Parent updates
+and rollbacks preserve existing App engine pins.
 
 The create form offers **Zelavis version**, defaulting to the latest available
 engine. An existing native App offers **Manage version** on its Project card.
-These controls select exact, already installed and qualified engine versions;
-they do not download arbitrary npm versions. Every selection uses that engine's
-bundled App recipe. Source installations and unsupported drivers explain why
-independent version selection is unavailable.
+These controls select exact, already installed and qualified engine versions
+carrying the Project-role capability; they do not download arbitrary npm
+versions. Opt-in automatic engine updates select the greatest eligible stable
+version within the configured channel and UTC window. Source installations and
+unsupported drivers explain why independent version selection is unavailable.
 
 The same controls are available through:
 
@@ -472,11 +563,26 @@ authority. No new Zelavis release-delivery trust source or signing key is
 introduced (see the KVM-only Firecracker guest preparation scope in
 `docs/references/distribution-trust-model.md`).
 
-`pnpm release:check` includes `release:qualify:update`: a disposable Linux/systemd
-installation starts with the actual previous npm release, runs the installed
-updater against the packed candidate, and checks continuous dashboard, App and
-WordPress traffic, data, addresses, process custody and App engine selection in
-both directions. Before publication only candidate acquisition is substituted;
+`pnpm release:check` includes `release:qualify:native` (a clean candidate install with
+no source package and no overrides, proving two independent native engines across a
+disposable sibling release with executing-worker probes, isolation, tamper refusal,
+parent rollback, and child rollback) and `release:qualify:update`: a disposable
+Linux/systemd installation starts with the actual previous npm release, runs the
+installed updater against the packed candidate, and classifies the installed source
+from its immutable `runtime-artifact.json` inventory (`metadata.projectRole` and
+`_node-project-role.js`). Two current-format releases prove continuous dashboard,
+native Project and WordPress traffic, data, addresses, process custody and native
+engine selection in both directions (`nativeEvidence: "current-pair"`). For a source up
+to `2.0.0-alpha.47` that gate proves fresh native creation on the candidate and emits
+`nativeEvidence: "separate-current-install"`; `release:qualify:native-upgrade` carries
+those releases' own native Projects onto the candidate. It installs one published release
+per stored shape from npm, lets it make Projects and data, kills the candidate and then
+the whole Platform during an update, updates, goes back, updates again and upgrades the
+Projects, checking every document after each step.
+In `release:qualify:history`, a separate installation tests native layout migration
+from `2.0.0-alpha.42` to `2.0.0-alpha.46`, and the managed installation with WordPress
+and DokuWiki goes on to the candidate.
+Before publication only candidate acquisition is substituted;
 this is distinct from claiming an npm end-to-end check. After publication, run
 the same qualification with `ZELAVIS_QUALIFY_UPDATE=npm` and
 `ZELAVIS_PROVISIONING_FROM_NPM` set to that previous exact release. This uses the

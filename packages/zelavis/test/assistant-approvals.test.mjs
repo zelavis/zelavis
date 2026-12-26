@@ -188,7 +188,7 @@ test("over HTTP: the model asks, a person decides, the thread records it", async
   const made = await zv.fetch(
     new Request("http://localhost/zelavis/api/v1/runtime/projects", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: "p1", name: "P1", recipeName: "@zelavis/app", start: false }),
+      body: JSON.stringify({ id: "p1", name: "P1", start: false }),
     }),
     { principal: { id: "root", type: "user", permissions: ["*"] } },
   );

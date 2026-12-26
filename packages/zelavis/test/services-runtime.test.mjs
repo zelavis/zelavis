@@ -261,7 +261,7 @@ test("a frontend dropped into the Platform's folder cannot take over its root", 
 });
 
 test("a folder package cannot shadow an official bundled package", async () => {
-  for (const name of ["@zelavis/marketplace", "@zelavis/auth", "@zelavis/app"]) {
+  for (const name of ["@zelavis/marketplace", "@zelavis/auth"]) {
     const root = await dataDirectory();
     await dropPackage(
       root,

@@ -2,6 +2,7 @@ import { httpReplicaResources } from "./project-isolation.js";
 import { selectRecipeMethod, selectRecipeSoftware } from "./core/recipe/index.js";
 import type { TaggedFailure } from "./core/runtime/effect-boundary.js";
 import { compareVersions, isExactVersion } from "./updates.js";
+import { ZELAVIS_VERSION } from "./version.js";
 import type { RuntimeRelease } from "./core/runtime/handover.js";
 import { Cause, Deferred, Effect, Exit, Fiber, Scope, type Semaphore } from "effect";
 import { IntegrationFailure, effectOperations, unwrapFailure, evaluate, integration, lifecycleGate, present, presentOperations, singleFlight, type EffectOperations } from "./core/runtime/effect-boundary.js";
@@ -170,13 +171,25 @@ export interface ZelavisProjectRecipeLock {
   artifact?: { digest: string };
 }
 
-export interface ZelavisProjectDescriptor {
+export type ZelavisProjectTarget =
+  | { kind: "zelavis"; engineVersion: string; recipe?: never }
+  | { kind: ZelavisProjectKind; recipe: ZelavisProjectRecipeLock; engineVersion?: never };
+
+export function isNativeProject(
+  project: Readonly<ZelavisProjectTarget>,
+): project is { kind: "zelavis"; engineVersion: string; recipe?: never } {
+  return project.kind === "zelavis" && project.recipe === undefined;
+}
+
+export function isRecipeProject(
+  project: Readonly<ZelavisProjectTarget>,
+): project is { kind: ZelavisProjectKind; recipe: ZelavisProjectRecipeLock; engineVersion?: never } {
+  return project.recipe !== undefined;
+}
+
+export type ZelavisProjectDescriptor = {
   id: string;
   name: string;
-  kind: ZelavisProjectKind;
-  recipe: ZelavisProjectRecipeLock;
-  /** Explicit engine selection. The driver locks and verifies its complete artifact. */
-  engineVersion?: string;
   /** Explicit host runtime assignment. Never infer this from live processes. */
   runtimeKind: ZelavisProjectRuntimeKind;
   /** Immutable Project isolation mode. */
@@ -194,7 +207,7 @@ export interface ZelavisProjectDescriptor {
    * of it.
    */
   ownerProjectId?: string;
-}
+} & ZelavisProjectTarget;
 
 /**
  * Where a Project is placed, when that is not this host.
@@ -369,16 +382,16 @@ export function isAutoUpdateEligible(
   return tgtMinor === curMinor && tgtPatch > curPatch;
 }
 
-export interface ZelavisProjectRecord extends ZelavisProjectDescriptor {
+export type ZelavisProjectRecord = {
   /** Derived Edge ingress state, never the Agent's private runtime target. */
   preview?: ZelavisProjectPreview;
   capabilities: ZelavisProjectDriverCapabilities;
-  /** Opt-in automatic recipe update policy; defaults to `{ mode: "manual" }` when unset. */
+  /** Opt-in automatic update policy; defaults to `{ mode: "manual" }` when unset. */
   updatePolicy?: ZelavisProjectUpdatePolicy;
   firecrackerMigration?: FirecrackerMigrationState;
   /** Present when this Project was created as a clone or preview branch of another Project. */
   clone?: ZelavisProjectCloneMetadata;
-  /** Whether a newer recipe is available for this Project. Derived on every read. */
+  /** Whether a newer recipe is available for this Project. Derived on every read for recipe-backed Projects. */
   recipeStatus?: ZelavisProjectRecipeStatus;
   /** Recipe upgrades this Project has been through, oldest first, most recent ten. */
   recipeHistory?: readonly ZelavisProjectRecipeUpgrade[];
@@ -417,7 +430,7 @@ export interface ZelavisProjectRecord extends ZelavisProjectDescriptor {
   runtimeUpdate?: ZelavisProjectRuntimeUpdateIntent;
   createdAt: string;
   updatedAt: string;
-}
+} & ZelavisProjectDescriptor;
 
 /** The longest a public request waits for a Project whose serving processes are being replaced. */
 export const INGRESS_HOLD_LIMIT_MS = 15_000;
@@ -447,28 +460,22 @@ export interface ZelavisProjectRuntimeSnapshot {
 }
 
 /** Prepared immutable identities, separate from the persisted Project lock. */
-export interface ZelavisProjectRuntimeUpdate {
-  /** Engine handover or a recipe integration refresh which leaves the workload alone. */
-  readonly mode: "engine" | "integration" | "recipe";
-  /** A running Project-scoped integration host participates in this transaction. */
-  readonly host?: true;
+export type ZelavisProjectRuntimeUpdate = {
   readonly previous: RuntimeRelease;
   readonly target: RuntimeRelease;
-  readonly recipe: ZelavisProjectRecipeLock;
-  /**
-   * The Project's own workload, upgraded in the same transaction as the integration host: a recipe
-   * that supervises a third-party app's processes (`mode: "recipe"`). The host's handover is the one
-   * commit point; the workload is reconciled before it and settled by its outcome.
-   */
-  readonly workload?: ZelavisProjectRuntimeUpdate;
-}
+} & (
+  | { readonly mode: "engine"; readonly recipe?: never; readonly host?: never; readonly workload?: never }
+  | { readonly mode: "engine"; readonly recipe: ZelavisProjectRecipeLock; readonly host?: never; readonly workload?: never }
+  | { readonly mode: "recipe"; readonly recipe: ZelavisProjectRecipeLock; readonly host?: true; readonly workload?: never }
+  | { readonly mode: "integration"; readonly recipe: ZelavisProjectRecipeLock; readonly host?: true; readonly workload?: ZelavisProjectRuntimeUpdate }
+);
 
 export interface ZelavisProjectRuntimeUpdateIntent {
   readonly id: string;
   readonly startedAt: string;
   readonly execution: ZelavisProjectRuntimeUpdate;
-  readonly previous: Pick<ZelavisProjectRecord, "kind" | "recipe" | "recipeHistory" | "engineVersion">;
-  readonly target: Pick<ZelavisProjectRecord, "kind" | "recipe" | "recipeHistory" | "engineVersion">;
+  readonly previous: ZelavisProjectTarget & { readonly recipeHistory?: readonly ZelavisProjectRecipeUpgrade[] };
+  readonly target: ZelavisProjectTarget & { readonly recipeHistory?: readonly ZelavisProjectRecipeUpgrade[] };
   readonly error?: string;
 }
 
@@ -562,8 +569,8 @@ export interface ZelavisProjectRuntimeDriver {
   /** A qualified local handover for this exact Project, never a stop/start alias. */
   supportsLiveUpdate?(project: Readonly<ZelavisProjectDescriptor>): boolean;
   versions?(project?: Readonly<ZelavisProjectDescriptor>): Promise<ZelavisProjectVersions>;
-  /** Resolves only a verified installed engine and its bundled App recipe. */
-  resolveVersion?(project: Readonly<ZelavisProjectDescriptor>, version?: string): Promise<{ engineVersion: string; recipe: ZelavisProjectRecipeLock } | undefined>;
+  /** Resolves only a verified installed engine for direct native Zelavis Projects. */
+  resolveVersion?(project: Readonly<ZelavisProjectDescriptor>, version?: string): Promise<{ engineVersion: string } | undefined>;
   prepareUpdate?(previous: ZelavisProjectRecord, candidate: ZelavisProjectRecord, placement?: ProjectPlacementToken): Promise<ZelavisProjectRuntimeUpdate>;
   /**
    * Brings a managed app's bound App across a data-layout change, whether or not its recipe changes: its host is stopped, its
@@ -606,7 +613,7 @@ export interface ZelavisProjectRuntimeDriver {
   preflight?(project: ZelavisProjectRecord): Promise<void>;
   prepare(
     project: ZelavisProjectRecord,
-    recipe: ZelavisProjectRecipeLock,
+    recipe: ZelavisProjectRecipeLock | undefined,
   ): Promise<void>;
   start(
     project: ZelavisProjectRecord,
@@ -699,15 +706,9 @@ export interface ZelavisProjectGatewayAuthorityInput {
   readonly clientAddress?: string;
 }
 
-export interface ZelavisProjectCreateInput {
-  engineVersion?: string;
-  /** Install method id, for a recipe that offers several. Refused when this host cannot run it. */
-  method?: string;
-  /** Software version to install, for a recipe that offers several. Defaults to the newest. */
-  softwareVersion?: string;
+export type ZelavisProjectCreateInput = {
   name: string;
   id?: string;
-  recipeName?: string;
   start?: boolean;
   /**
    * Project that will own this one.
@@ -716,7 +717,10 @@ export interface ZelavisProjectCreateInput {
    * would never be cleaned up, because deletion reaches it through the owner.
    */
   ownerProjectId?: string;
-}
+} & (
+  | { engineVersion?: string; recipeName?: never; method?: never; softwareVersion?: never }
+  | { recipeName: string; engineVersion?: never; method?: string; softwareVersion?: string }
+);
 
 export interface ZelavisProjectUpdateInput {
   /** Human-readable label. Project identity and runtime placement do not change. */
@@ -899,7 +903,6 @@ export class ZelavisProjectDeletionError extends Error {
 }
 
 const PROJECTS_NAMESPACE = "projects";
-const DEFAULT_PROJECT_RECIPE_NAME = "@zelavis/app";
 const DEFAULT_STARTUP_CONCURRENCY = 1;
 const DEFAULT_RUNTIME_KIND: ZelavisProjectRuntimeKind = "native";
 const OWNED_PROJECTS_CLEANUP_PARTICIPANT = "owned-projects";
@@ -1030,7 +1033,7 @@ function applySnapshot(
 ): ZelavisProjectRecord {
   return {
     ...project,
-    ...(snapshot.status === "running" && (project.isolationMode === "microvm" || (project.isolationMode === "hardened-os" && !project.recipe.install?.httpModule) || project.recipe.install?.persistent) ? { storageReady: true as const } : {}),
+    ...(snapshot.status === "running" && (project.isolationMode === "microvm" || (project.isolationMode === "hardened-os" && !project.recipe?.install?.httpModule) || project.recipe?.install?.persistent) ? { storageReady: true as const } : {}),
     runtime: {
       driver: project.runtime.driver,
       ...snapshot,
@@ -1040,17 +1043,19 @@ function applySnapshot(
 }
 
 function projectKindFromRecipe(recipeName: string): ZelavisProjectKind {
-  if (recipeName === "@zelavis/app") {
-    return "zelavis";
-  }
-
-  return recipeName
+  const kind = recipeName
     .replace(/^@/, "")
     .replace(/^zelavis\//, "")
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "") || "generic";
+  if (kind === "zelavis") {
+    throw new ZelavisProjectValidationError(
+      `Project recipe "${recipeName}" collides with the reserved native "zelavis" Project kind.`,
+    );
+  }
+  return kind;
 }
 
 function recipeTitleFromService(
@@ -1406,7 +1411,11 @@ export interface ZelavisProjectManagerOptions {
     sampleReplicaLoad?: (id: string) => number | undefined;
     remoteHttpReplicas?: boolean;
     isolationCapabilities?: (runtimeKind: ZelavisProjectRuntimeKind, isolationMode?: string) => ZelavisIsolationCapabilities | undefined;
-    resolveRuntimeIsolationMode?: (recipe: ZelavisProjectRecipeLock, engineVersion?: string, ownerProjectId?: string) => Promise<string | undefined>;
+    resolveRuntimeIsolationMode?: (
+      target: { readonly kind: "zelavis"; readonly recipe?: never } | { readonly kind: "recipe"; readonly recipe: ZelavisProjectRecipeLock },
+      engineVersion?: string,
+      ownerProjectId?: string,
+    ) => Promise<string | undefined>;
     /** Coordinates the durable assignment claim with isolation policy changes. */
     isolationPolicyPermit?: Semaphore.Semaphore;
     firecrackerMigration?: FirecrackerMigrationHost;
@@ -1476,35 +1485,42 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
     const localPlacementNodeId = options.dispatch?.()?.localNodeId ?? "local";
     const ownedPlacements = new Map<string, ProjectPlacementToken>();
     function assessIsolation(descriptor: Readonly<ZelavisProjectDescriptor>): ZelavisProjectIsolationAssessment | undefined {
+        if (!descriptor.recipe) return undefined;
         const intent = descriptor.recipe.isolation;
         if (!intent) return undefined;
         const capabilities = options.isolationCapabilities?.(descriptor.runtimeKind, descriptor.isolationMode);
         return assessProjectIsolation(intent, descriptor.runtimeKind, capabilities && descriptor.recipe.install?.outbound
             ? { ...capabilities, networkIsolation: "unavailable" } : capabilities);
     }
-    const selectRuntimeAssignment = Effect.fn("Projects.selectRuntimeAssignment")(function* (recipe: ZelavisProjectRecipeLock, defaultKind: ZelavisProjectRuntimeKind, engineVersion?: string, ownerProjectId?: string) {
-        if (!recipe.runtimeKinds.includes(defaultKind)) {
+    const selectRuntimeAssignment = Effect.fn("Projects.selectRuntimeAssignment")(function* (
+        target: { readonly kind: "zelavis"; readonly recipe?: never } | { readonly kind: "recipe"; readonly recipe: ZelavisProjectRecipeLock },
+        defaultKind: ZelavisProjectRuntimeKind,
+        engineVersion?: string,
+        ownerProjectId?: string,
+    ) {
+        const recipe = target.kind === "recipe" ? target.recipe : undefined;
+        if (recipe && !recipe.runtimeKinds.includes(defaultKind)) {
             return yield* Effect.fail(new ZelavisProjectValidationError(`Project recipe "${recipe.name}" does not support the "${defaultKind}" runtime. Supported runtimes: ${recipe.runtimeKinds.join(", ")}.`));
         }
         if (!availableRuntimeKinds.includes(defaultKind)) {
             return yield* Effect.fail(new ZelavisProjectValidationError(`Project runtime "${defaultKind}" is not available on this Zelavis server. Available runtimes: ${availableRuntimeKinds.join(", ")}.`));
         }
-        if (recipe.install?.driver === "oci" && !options.resolveRuntimeIsolationMode) {
+        if (recipe?.install?.driver === "oci" && !options.resolveRuntimeIsolationMode) {
             return yield* Effect.fail(new ZelavisProjectConflictError("Docker image execution is unavailable."));
         }
         const mode = options.resolveRuntimeIsolationMode
-            ? yield* integration(() => options.resolveRuntimeIsolationMode!(recipe, engineVersion, ownerProjectId)).pipe(
+            ? yield* integration(() => options.resolveRuntimeIsolationMode!(target, engineVersion, ownerProjectId)).pipe(
                 Effect.mapError(failure => {
                     const error = unwrapFailure(failure);
                     return error instanceof ZelavisProjectConflictError ? error : new ZelavisProjectConflictError(error instanceof Error ? error.message : "Project isolation is unavailable.");
                 }))
             : "process";
-        if (!isProjectIsolationMode(mode) || (recipe.install?.httpModule && mode !== "hardened-os") || (mode === "container") !== (recipe.install?.driver === "oci")) {
+        if (!isProjectIsolationMode(mode) || (recipe?.install?.httpModule && mode !== "hardened-os") || (mode === "container") !== (recipe?.install?.driver === "oci")) {
             return yield* Effect.fail(new ZelavisProjectConflictError("Missing or incompatible isolation assignment."));
         }
         const assignment = { runtimeKind: defaultKind, isolationMode: mode };
         const capabilities = options.isolationCapabilities?.(defaultKind, mode);
-        const assessment = recipe.isolation && assessProjectIsolation(recipe.isolation, defaultKind, capabilities && recipe.install?.outbound
+        const assessment = recipe?.isolation && assessProjectIsolation(recipe.isolation, defaultKind, capabilities && recipe.install?.outbound
             ? { ...capabilities, networkIsolation: "unavailable" } : capabilities);
         if (assessment && !assessment.satisfied) return yield* Effect.fail(new ZelavisProjectIsolationError(`Project recipe "${recipe.name}"`, assessment));
         return assignment;
@@ -1549,6 +1565,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
     });
     /** The refusal for a Project whose locked install method this host can no longer run. */
     const installRefusal = Effect.fn("Projects.installRefusal")(function* (project: Readonly<ZelavisProjectDescriptor>) {
+        if (!project.recipe) return undefined;
         const install = project.recipe.install;
         if (!install) return undefined;
         const host = options.installHost ? yield* integration(() => options.installHost!()) : undefined;
@@ -1617,7 +1634,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
     // gets a directory, a lifecycle, logs, and a routed target — and differs only
     // in what it runs and in being owned by the Project it fronts. Excluding it
     // here is what made an installed frontend package unselectable.
-    const recipeMapOf = (entries: readonly Readonly<ZelavisServiceRegistryEntry<ZelavisServiceSetupContext>>[]) => new Map(entries
+    const recipeMapOf = (entries: readonly Readonly<ZelavisServiceRegistryEntry<ZelavisServiceSetupContext>>[] = []) => new Map(entries
         .filter((entry) => entry.service.kind === "app" || entry.service.kind === "frontend")
         .flatMap((entry) => [
         [entry.service.name, entry] as const,
@@ -1680,10 +1697,23 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                 : [];
         }).slice(-10);
     }
-    function readEngineVersion(value: Record<string, unknown>): { engineVersion?: string } {
-        if (value.engineVersion === undefined) return {};
-        if (!isExactVersion(value.engineVersion)) throw new ZelavisProjectValidationError("Engine selection requires an exact version.");
-        return { engineVersion: value.engineVersion };
+    function readStoredTarget(value: Record<string, unknown>, label: string): ZelavisProjectTarget {
+        if (typeof value.kind !== "string" || value.kind.trim().length === 0) {
+            throw new ZelavisProjectValidationError(`${label} requires an explicit Project kind.`);
+        }
+        if (value.kind === "zelavis") {
+            if (value.recipe !== undefined) {
+                throw new ZelavisProjectValidationError(`${label} for a native Zelavis Project must not include a recipe lock.`);
+            }
+            if (!isExactVersion(value.engineVersion)) {
+                throw new ZelavisProjectValidationError(`${label} for a native Zelavis Project requires an exact engineVersion.`);
+            }
+            return { kind: "zelavis", engineVersion: value.engineVersion };
+        }
+        if (value.engineVersion !== undefined) {
+            throw new ZelavisProjectValidationError(`${label} for a recipe-backed Project must not include engineVersion.`);
+        }
+        return { kind: value.kind, recipe: readStoredRecipeLock(value) };
     }
     function readStoredExecution(value: unknown, depth: number): ZelavisProjectRuntimeUpdate {
         if (!isObjectRecord(value)) throw new ZelavisProjectValidationError("Malformed persisted Project handover.");
@@ -1693,9 +1723,38 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         };
         if (value.mode !== "engine" && value.mode !== "integration" && value.mode !== "recipe") throw new ZelavisProjectValidationError("Project update requires an explicit execution mode.");
         if (value.workload !== undefined && (depth > 0 || value.mode !== "integration")) throw new ZelavisProjectValidationError("Only an integration update carries one workload update.");
-        return { mode: value.mode, ...(value.host === true ? { host: true as const } : {}), previous: identity(value.previous), target: identity(value.target),
-            recipe: readStoredRecipeLock({ recipe: value.recipe }),
-            ...(value.workload !== undefined ? { workload: readStoredExecution(value.workload, depth + 1) } : {}) };
+        const previous = identity(value.previous);
+        const target = identity(value.target);
+        if (value.mode === "engine" && value.recipe === undefined) {
+            if (value.host !== undefined || value.workload !== undefined) {
+                throw new ZelavisProjectValidationError("Native engine handover cannot include host or workload updates.");
+            }
+            return { mode: "engine", previous, target };
+        }
+        const recipe = readStoredRecipeLock({ recipe: value.recipe });
+        if (value.mode === "engine") {
+            if (value.host !== undefined || value.workload !== undefined) {
+                throw new ZelavisProjectValidationError("Engine handover cannot include host or workload updates.");
+            }
+            return { mode: "engine", previous, target, recipe };
+        }
+        if (value.mode === "recipe") {
+            if (value.workload !== undefined || (value.host !== undefined && value.host !== true)) {
+                throw new ZelavisProjectValidationError("Recipe handover has an invalid host or workload field.");
+            }
+            return { mode: "recipe", ...(value.host === true ? { host: true as const } : {}), previous, target, recipe };
+        }
+        if (value.host !== undefined && value.host !== true) {
+            throw new ZelavisProjectValidationError("Integration handover has an invalid host field.");
+        }
+        return {
+            mode: "integration",
+            ...(value.host === true ? { host: true as const } : {}),
+            previous,
+            target,
+            recipe,
+            ...(value.workload !== undefined ? { workload: readStoredExecution(value.workload, depth + 1) } : {}),
+        };
     }
     function readStoredRuntimeUpdate(raw: Record<string, unknown>): ZelavisProjectRuntimeUpdateIntent | undefined {
         if (raw.runtimeUpdate === undefined) return undefined;
@@ -1703,13 +1762,37 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         if (!isObjectRecord(update) || typeof update.id !== "string" || update.id.length > 128 || typeof update.startedAt !== "string" ||
             !isObjectRecord(update.execution) || !isObjectRecord(update.previous) || !isObjectRecord(update.target)) throw new ZelavisProjectValidationError("Malformed persisted Project handover.");
         const state = (value: Record<string, unknown>) => {
-            if (typeof value.kind !== "string") throw new ZelavisProjectValidationError("Project handover requires an explicit recipe kind.");
-            return { kind: value.kind, recipe: readStoredRecipeLock(value), recipeHistory: readStoredRecipeHistory(value), engineVersion: readEngineVersion(value).engineVersion };
+            const targetIdentity = readStoredTarget(value, "Project handover");
+            if (targetIdentity.kind === "zelavis") {
+                if (value.recipeHistory !== undefined) {
+                    throw new ZelavisProjectValidationError("Native Zelavis Project handover must not include recipeHistory.");
+                }
+                return targetIdentity;
+            }
+            const recipeHistory = readStoredRecipeHistory(value);
+            return { ...targetIdentity, ...(recipeHistory.length ? { recipeHistory } : {}) };
         };
         const previous = state(update.previous), target = state(update.target);
         const execution = readStoredExecution(update.execution, 0);
-        const recipe = execution.recipe;
-        if (recipe.name !== target.recipe.name || recipe.version !== target.recipe.version || recipe.artifact?.digest !== target.recipe.artifact?.digest) throw new ZelavisProjectValidationError("Project handover target differs from its persisted recipe lock.");
+        if (previous.kind === "zelavis" || target.kind === "zelavis") {
+            if (previous.kind !== "zelavis" || target.kind !== "zelavis") {
+                throw new ZelavisProjectValidationError("Project handover cannot cross between native and recipe identities.");
+            }
+            if (execution.mode !== "engine" || execution.recipe !== undefined) {
+                throw new ZelavisProjectValidationError("Native Project handover requires a recipe-free engine execution.");
+            }
+            if (execution.previous.version !== previous.engineVersion || execution.target.version !== target.engineVersion) {
+                throw new ZelavisProjectValidationError("Native Project handover versions differ from their persisted target locks.");
+            }
+        } else {
+            if (execution.recipe === undefined || target.recipe === undefined) {
+                throw new ZelavisProjectValidationError("Recipe Project handover requires a recipe lock on target and execution.");
+            }
+            const recipe = execution.recipe;
+            if (recipe.name !== target.recipe.name || recipe.version !== target.recipe.version || recipe.artifact?.digest !== target.recipe.artifact?.digest) {
+                throw new ZelavisProjectValidationError("Project handover target differs from its persisted recipe lock.");
+            }
+        }
         return { id: update.id, startedAt: update.startedAt, previous, target,
             execution,
             ...(typeof update.error === "string" ? { error: update.error.slice(0, 4000) } : {}) };
@@ -1720,19 +1803,22 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
     } {
         const rawProject = parseStoredProject(value);
         const rawRecord = rawProject as unknown as Record<string, unknown>;
-        const storedRecipe = readStoredRecipeLock(rawRecord);
+        const target = readStoredTarget(rawRecord, "Stored Project record");
         const deletion = readStoredDeletionState(rawRecord);
         if (rawRecord.storageReady !== undefined && rawRecord.storageReady !== true) throw new ZelavisProjectValidationError("Malformed storage state.");
         const isolationMode = rawRecord.isolationMode;
         if (isolationMode !== undefined && !isProjectIsolationMode(isolationMode)) {
             throw new ZelavisProjectValidationError("Malformed persisted Project isolation mode.");
         }
-        const definition = runtime.recipeDefinition?.({ id: rawProject.id, name: rawProject.name,
-            kind: rawProject.kind, recipe: storedRecipe, runtimeKind: normalizeRuntimeKind(rawRecord.runtimeKind ?? DEFAULT_RUNTIME_KIND), isolationMode });
-        // The selected frozen package owns its definition. Catalogue metadata is
-        // only a pre-acquisition preview, never authority over running routing.
-        const recipe = definition ? { ...storedRecipe, runtimeKinds: normalizeRecipeRuntimeKinds(definition.runtimeKinds),
-            managed: definition.managed, hostPackages: definition.hostPackages, isolation: definition.isolation } : storedRecipe;
+        const runtimeKind = rawRecord.runtimeKind === undefined
+            ? DEFAULT_RUNTIME_KIND
+            : normalizeRuntimeKind(rawRecord.runtimeKind);
+        if (target.kind === "zelavis" && runtimeKind !== "native") {
+            throw new ZelavisProjectValidationError("Native Zelavis Projects require runtimeKind \"native\".");
+        }
+        if (target.kind === "zelavis" && (rawRecord.recipeStatus !== undefined || rawRecord.recipeHistory !== undefined)) {
+            throw new ZelavisProjectValidationError("Native Zelavis Projects must not store recipeStatus or recipeHistory.");
+        }
         const storedOwner = typeof (rawProject as {
             ownerProjectId?: unknown;
         }).ownerProjectId === "string"
@@ -1740,24 +1826,45 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                 ownerProjectId: string;
             }).ownerProjectId)
             : undefined;
-        const descriptor: ZelavisProjectDescriptor = {
-            id: rawProject.id,
-            name: rawProject.name,
-            kind: rawProject.kind || projectKindForRecipe(recipe.name),
-            recipe,
-            ...readEngineVersion(rawRecord),
-            // Ownership must survive a restart. Dropping it here would orphan every
-            // owned runtime, because deletion reaches them through their owner.
-            ...(storedOwner ? { ownerProjectId: storedOwner } : {}),
-            runtimeKind: rawRecord.runtimeKind === undefined
-                ? DEFAULT_RUNTIME_KIND
-                : normalizeRuntimeKind(rawRecord.runtimeKind),
-            ...(rawRecord.storageReady === true ? { storageReady: true } : {}),
-            ...(isolationMode ? { isolationMode } : {}),
-        };
+        let descriptor: ZelavisProjectDescriptor;
+        let recipeStatus: ZelavisProjectRecipeStatus | undefined;
+        let history: ZelavisProjectRecipeUpgrade[] = [];
+        let recipeChanged = false;
+        if (target.kind === "zelavis" && target.recipe === undefined) {
+            descriptor = {
+                id: rawProject.id,
+                name: rawProject.name,
+                kind: "zelavis",
+                engineVersion: target.engineVersion,
+                ...(storedOwner ? { ownerProjectId: storedOwner } : {}),
+                runtimeKind: "native",
+                ...(rawRecord.storageReady === true ? { storageReady: true } : {}),
+                ...(isolationMode ? { isolationMode } : {}),
+            };
+        } else {
+            const storedRecipe = target.recipe!;
+            const definition = runtime.recipeDefinition?.({ id: rawProject.id, name: rawProject.name,
+                kind: target.kind, recipe: storedRecipe, runtimeKind, isolationMode });
+            // The selected frozen package owns its definition. Catalogue metadata is
+            // only a pre-acquisition preview, never authority over running routing.
+            const recipe: ZelavisProjectRecipeLock = definition ? { ...storedRecipe, runtimeKinds: normalizeRecipeRuntimeKinds(definition.runtimeKinds),
+                managed: definition.managed, hostPackages: definition.hostPackages, isolation: definition.isolation } : storedRecipe;
+            recipeChanged = JSON.stringify(rawRecord.recipe) !== JSON.stringify(recipe);
+            descriptor = {
+                id: rawProject.id,
+                name: rawProject.name,
+                kind: target.kind,
+                recipe,
+                ...(storedOwner ? { ownerProjectId: storedOwner } : {}),
+                runtimeKind,
+                ...(rawRecord.storageReady === true ? { storageReady: true } : {}),
+                ...(isolationMode ? { isolationMode } : {}),
+            };
+            recipeStatus = recipeStatusOf(recipe);
+            history = readStoredRecipeHistory(rawRecord);
+        }
         const capabilities = runtime.capabilities(descriptor);
         const isolation = assessIsolation(descriptor);
-        const history = readStoredRecipeHistory(rawRecord);
         const updatePolicy = rawRecord.updatePolicy !== undefined
             ? normalizeProjectUpdatePolicy(rawRecord.updatePolicy)
             : undefined;
@@ -1765,9 +1872,15 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         const clone = isObjectRecord(rawRecord.clone) && typeof rawRecord.clone.sourceProjectId === "string" && typeof rawRecord.clone.clonedAt === "string" && isObjectRecord(rawRecord.clone.summary)
             ? (rawRecord.clone as unknown as ZelavisProjectCloneMetadata)
             : undefined;
+        const runtimeUpdate = rawRecord.runtimeUpdate !== undefined ? readStoredRuntimeUpdate(rawRecord) : undefined;
+        if (runtimeUpdate) {
+            if ((descriptor.kind === "zelavis") !== (runtimeUpdate.target.kind === "zelavis")) {
+                throw new ZelavisProjectValidationError("Stored Project runtimeUpdate does not match the Project identity.");
+            }
+        }
         const project: ZelavisProjectRecord = {
             ...descriptor,
-            recipeStatus: recipeStatusOf(recipe),
+            ...(recipeStatus ? { recipeStatus } : {}),
             ...(updatePolicy ? { updatePolicy } : {}),
             ...(firecrackerMigration ? { firecrackerMigration } : {}),
             ...(clone ? { clone } : {}),
@@ -1784,14 +1897,14 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                     status: "stopped",
                 },
             ...(deletion ? { deletion } : {}),
-            ...(rawRecord.runtimeUpdate !== undefined ? { runtimeUpdate: readStoredRuntimeUpdate(rawRecord) } : {}),
+            ...(runtimeUpdate ? { runtimeUpdate } : {}),
             ...(rawProject.placement ? { placement: rawProject.placement } : {}),
             createdAt: rawProject.createdAt,
             updatedAt: rawProject.updatedAt,
         };
         return {
             project,
-            repaired: JSON.stringify(rawRecord.recipe) !== JSON.stringify(recipe) ||
+            repaired: recipeChanged ||
                 rawRecord.app !== undefined ||
                 rawRecord.runtimeKind !== project.runtimeKind ||
                 rawProject.kind !== project.kind ||
@@ -1860,7 +1973,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
     const write = Effect.fn("Projects.write")(function* (project: ZelavisProjectRecord): Effect.fn.Return<ZelavisProjectRecord, TaggedFailure> {
         const { preview: _preview, ...record } = project;
         if (project.desiredState !== "running" || project.deletion) requestWindows.delete(project.id);
-        else if (project.recipe.install?.requestsPerSecondPerReplica && !requestWindows.has(project.id)) {
+        else if (project.recipe?.install?.requestsPerSecondPerReplica && !requestWindows.has(project.id)) {
             requestWindows.set(project.id, { started: migrationTime(), count: 0 });
         }
         yield* store.set(PROJECTS_NAMESPACE, project.id, toStoreValue(record));
@@ -1896,7 +2009,23 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
             : undefined;
         const choice = yield* runtimeEffects.recoverUpdate(project.id, intent.execution, placement);
         const { runtimeUpdate: _intent, ...settled } = project;
-        const selected = { ...settled, ...intent[choice] };
+        const chosen = intent[choice];
+        const selected: ZelavisProjectRecord = chosen.kind === "zelavis" && chosen.recipe === undefined
+            ? {
+                ...settled,
+                kind: "zelavis",
+                engineVersion: chosen.engineVersion,
+                recipe: undefined,
+                recipeStatus: undefined,
+                recipeHistory: undefined,
+            }
+            : {
+                ...settled,
+                kind: chosen.kind,
+                recipe: chosen.recipe!,
+                engineVersion: undefined,
+                ...(chosen.recipeHistory ? { recipeHistory: chosen.recipeHistory } : {}),
+            };
         return yield* write({ ...selected, capabilities: runtime.capabilities(selected), updatedAt: new Date().toISOString() });
     });
     function assertProjectIsOperable(project: ZelavisProjectRecord, operation: string): void {
@@ -1969,16 +2098,17 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
     /** A managed app whose bound integration data layout differs from the Platform's reports it along with automatic migration status. */
     const withDataLayout = Effect.fn("Projects.withDataLayout")(function* (project: ZelavisProjectRecord | undefined): Effect.fn.Return<ZelavisProjectRecord | undefined, TaggedFailure> {
         const listVersions = runtimeEffects.versions;
-        if (!project || !project.recipe.managed || project.deletion || project.runtimeUpdate || isUpgradeRunning(project.id) || listVersions === undefined) return project;
+        if (!project || !project.recipe?.managed || project.deletion || project.runtimeUpdate || isUpgradeRunning(project.id) || listVersions === undefined) return project;
         const versions = yield* Effect.orElseSucceed(listVersions(project), () => undefined);
-        if (versions?.currentDataFormat === undefined || versions.latestDataFormat === undefined || versions.currentDataFormat === versions.latestDataFormat) {
+        const running = autoMigrationRuns.has(project.id);
+        if (!running && (versions?.currentDataFormat === undefined || versions.latestDataFormat === undefined || versions.currentDataFormat === versions.latestDataFormat)) {
             if (versions?.currentDataFormat !== undefined && versions.currentDataFormat === versions.latestDataFormat) {
                 autoMigrationFailures.delete(project.id);
                 autoMigrationBackoff.delete(project.id);
             }
             return project;
         }
-        const autoMigration = autoMigrationRuns.has(project.id)
+        const autoMigration = running
             ? { state: "running" as const }
             : autoMigrationFailures.has(project.id)
                 ? { state: "failed" as const, error: autoMigrationFailures.get(project.id)! }
@@ -1987,8 +2117,8 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
             ...project,
             dataLayout: {
                 state: "upgradeRequired" as const,
-                from: versions.currentDataFormat,
-                to: versions.latestDataFormat,
+                from: versions?.currentDataFormat ?? 0,
+                to: versions?.latestDataFormat ?? 0,
                 ...(autoMigration ? { autoMigration } : {}),
             },
         };
@@ -2145,12 +2275,12 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         }).pipe(Effect.asVoid, Effect.orDie)));
     });
     const projectReplicaRequest = (project: ZelavisProjectRecord, sample = false) => {
-        const lock = project.recipe.install;
+        const lock = project.recipe?.install;
         const replicas = lock?.replicas ?? 1;
         const ceiling = lock?.maxReplicas ?? replicas;
         const eligible = ceiling > 1 && project.capabilities.statelessRuntimeReplicas &&
             !project.capabilities.managedDatabase && !lock?.persistent && !project.ownerProjectId;
-        const share = httpReplicaResources(project.recipe.isolation?.resources, ceiling);
+        const share = httpReplicaResources(project.recipe?.isolation?.resources, ceiling);
         const currentReplicas = project.runtime.replicaNodes?.length || replicas;
         const peak = eligible && sample && lock?.maxReplicas ? options.sampleReplicaLoad?.(project.id) : undefined;
         let pressure = peak === undefined ? undefined : peak / (currentReplicas * (lock?.connectionsPerReplica ?? 16));
@@ -2586,14 +2716,14 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
     const autoMigrateManagedLayout = Effect.fn("Projects.autoMigrateManagedLayout")(function* (projectId: string) {
         yield* Effect.gen(function* () {
             const ahead = yield* read(projectId);
-            if (closing || !ahead || !ahead.recipe.managed || ahead.deletion || ahead.runtimeUpdate || ahead.placement || isUpgradeRunning(projectId)) return;
+            if (closing || !ahead || !ahead.recipe?.managed || ahead.deletion || ahead.runtimeUpdate || ahead.placement || isUpgradeRunning(projectId)) return;
             if (!runtimeEffects.migrateData || !runtimeEffects.versions) return;
             if (runtimeEffects.prepareData) {
                 yield* runtimeEffects.prepareData(ahead);
             }
             yield* withProjectLifecycle(projectId, Effect.fn("Projects.autoMigrate")(function* () {
                 const latest = yield* read(projectId);
-                if (closing || !latest || !latest.recipe.managed || latest.deletion || latest.runtimeUpdate || latest.placement || isUpgradeRunning(projectId)) return;
+                if (closing || !latest || !latest.recipe?.managed || latest.deletion || latest.runtimeUpdate || latest.placement || isUpgradeRunning(projectId)) return;
                 const versions = yield* Effect.orElseSucceed(runtimeEffects.versions!(latest), () => undefined);
                 if (versions?.currentDataFormat === undefined || versions.latestDataFormat === undefined || versions.currentDataFormat >= versions.latestDataFormat) {
                     autoMigrationBackoff.delete(projectId);
@@ -2622,7 +2752,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         }));
     });
     const scheduleAutoMigration = Effect.fn("Projects.scheduleAutoMigration")(function* (project: ZelavisProjectRecord) {
-        if (closing || !project.recipe.managed || project.deletion || project.runtimeUpdate || project.placement) return;
+        if (closing || !project.recipe?.managed || project.deletion || project.runtimeUpdate || project.placement) return;
         if (!runtimeEffects.migrateData || !runtimeEffects.versions) return;
         if (isUpgradeRunning(project.id) || autoMigrationRuns.has(project.id)) return;
         const backoff = autoMigrationBackoff.get(project.id);
@@ -2640,17 +2770,36 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
             lifecycleScope,
         );
     });
-    const maybeAutoUpdateProject = Effect.fn("Projects.maybeAutoUpdateProject")(function* (project: ZelavisProjectRecord) {
-        if (closing || project.ownerProjectId || project.deletion || project.runtimeUpdate || isUpgradeRunning(project.id)) return;
+    const maybeAutoUpdateProject = Effect.fn("Projects.maybeAutoUpdateProject")(function* (
+        project: ZelavisProjectRecord,
+        inventory?: ZelavisProjectVersions,
+    ) {
+        if (closing || project.ownerProjectId || project.deletion || project.runtimeUpdate || project.placement || isUpgradeRunning(project.id)) return;
         const policy = project.updatePolicy;
         if (!policy || policy.mode !== "auto") return;
-        const status = project.recipeStatus;
-        if (status?.state !== "upgradeAvailable") return;
         const currentDate = options.now?.() ?? new Date();
-        if (!isAutoUpdateEligible(project.recipe.version, status.version, policy, currentDate.getUTCHours())) return;
         const backoff = autoUpdateBackoff.get(project.id);
         if (backoff && currentDate.getTime() < backoff.nextAttemptAt) return;
-        const outcome = yield* Effect.result(manager.upgrade(project.id, { restart: true }));
+        let upgradeInput: Parameters<ZelavisProjectManager["upgrade"]>[1];
+        if (isNativeProject(project)) {
+            if (!runtimeEffects.versions || (project.isolationMode && project.isolationMode !== "process")) return;
+            const versions = inventory ?? (yield* Effect.orElseSucceed(runtimeEffects.versions(), () => undefined));
+            if (!versions?.selectable) return;
+            const eligible = versions.versions
+                .filter((entry) => entry.status === "available" && isExactVersion(entry.version) &&
+                    compareVersions(entry.version, project.engineVersion) > 0 &&
+                    isAutoUpdateEligible(project.engineVersion, entry.version, policy, currentDate.getUTCHours()))
+                .sort((left, right) => compareVersions(right.version, left.version));
+            const target = eligible[0];
+            if (!target) return;
+            upgradeInput = { engineVersion: target.version, restart: true };
+        } else {
+            const status = project.recipeStatus;
+            if (status?.state !== "upgradeAvailable") return;
+            if (!isAutoUpdateEligible(project.recipe.version, status.version, policy, currentDate.getUTCHours())) return;
+            upgradeInput = { restart: true };
+        }
+        const outcome = yield* Effect.result(manager.upgrade(project.id, upgradeInput));
         if (outcome._tag === "Success") {
             autoUpdateBackoff.delete(project.id);
         } else {
@@ -2810,6 +2959,11 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
     const reconcileFleet = Effect.fn("Projects.reconcileFleet")(function* () {
                 yield* refreshRecipes();
                 const existing = (yield* store.list(PROJECTS_NAMESPACE));
+                const nativeInventory = runtimeEffects.versions && existing.some(record =>
+                    isObjectRecord(record.value) && record.value.kind === "zelavis" &&
+                    isObjectRecord(record.value.updatePolicy) && record.value.updatePolicy.mode === "auto")
+                    ? yield* Effect.orElseSucceed(runtimeEffects.versions(), () => undefined)
+                    : undefined;
                 yield* scheduleFirecrackerMigration(existing).pipe(
                     Effect.catch((error) => Effect.logWarning("Firecracker migration scheduling will retry on the next reconciliation.", error)),
                 );
@@ -2859,7 +3013,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                             (yield* Effect.catch(manager.stop(project.id), Effect.fn("Projects.recover")(function* () { return undefined; })));
                         }
                         if (!placement.blocked.has(project.id) && !placement.elsewhere.has(project.id)) {
-                            yield* maybeAutoUpdateProject(project);
+                            yield* maybeAutoUpdateProject(project, nativeInventory);
                             yield* scheduleAutoMigration(project);
                         }
                         return;
@@ -2918,7 +3072,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                             return;
                         }
                     }
-                    yield* maybeAutoUpdateProject(project);
+                    yield* maybeAutoUpdateProject(project, nativeInventory);
                     yield* scheduleAutoMigration(project);
                 })));
             });
@@ -3074,21 +3228,45 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
     const create = Effect.fn("Projects.create")(function* (input: Parameters<ZelavisProjectManager["create"]>[0], cloneSource?: ZelavisProjectRecord) {
             const name = yield* evaluate(() => normalizeProjectName(input.name));
             const id = yield* evaluate(() => normalizeProjectId(input.id ?? name));
-            const recipeName = input.recipeName?.trim() || DEFAULT_PROJECT_RECIPE_NAME;
-            if (options.acquireRecipe) yield* integration(() => options.acquireRecipe!(recipeName));
-            yield* refreshRecipes();
-            const projectRecipe = projectRecipeMap.get(recipeName);
-            if (!projectRecipe) {
-                return yield* Effect.fail(new ZelavisProjectValidationError(`Project recipe "${recipeName}" was not found.`));
+            const rawInput = input as unknown as Record<string, unknown>;
+            if (rawInput.start !== undefined && typeof rawInput.start !== "boolean") {
+                return yield* Effect.fail(new ZelavisProjectValidationError("Project start must be a boolean."));
             }
-            // A catalogue entry only advertises that a package can be acquired; its install methods live in the package
-            // itself, so a Project locked from it would have none and could never start.
-            if (projectRecipe.status === "available" && projectRecipe.specifier?.startsWith("npm:") && projectRecipe.service.project?.install === undefined) {
-                return yield* Effect.fail(new ZelavisProjectValidationError(`Project recipe "${recipeName}" is not installed yet; install it from the Marketplace, then create the Project.`));
+            const hasRecipeName = rawInput.recipeName !== undefined;
+            if (hasRecipeName) {
+                if (typeof rawInput.recipeName !== "string" || !rawInput.recipeName.trim()) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError("Project recipeName must be a non-empty string."));
+                }
+                if (rawInput.engineVersion !== undefined) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError("engineVersion cannot be combined with recipeName."));
+                }
+            } else {
+                if (rawInput.method !== undefined || rawInput.softwareVersion !== undefined) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError("Install method and softwareVersion require a recipeName."));
+                }
+                if (rawInput.engineVersion !== undefined && !isExactVersion(rawInput.engineVersion)) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError("Engine selection requires an exact version."));
+                }
             }
-            let recipe = yield* evaluate(() => recipeLockFromRegistryEntry(projectRecipe));
-            const install = yield* selectInstall(projectRecipe, { method: input.method, softwareVersion: input.softwareVersion });
-            if (install) recipe = { ...recipe, install };
+            const requestedRecipeName = hasRecipeName ? (rawInput.recipeName as string).trim() : undefined;
+            const requestedEngineVersion = !hasRecipeName ? (rawInput.engineVersion as string | undefined) : undefined;
+            let recipe: ZelavisProjectRecipeLock | undefined;
+            if (requestedRecipeName !== undefined) {
+                if (options.acquireRecipe) yield* integration(() => options.acquireRecipe!(requestedRecipeName));
+                yield* refreshRecipes();
+                const projectRecipe = projectRecipeMap.get(requestedRecipeName);
+                if (!projectRecipe) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError(`Project recipe "${requestedRecipeName}" was not found.`));
+                }
+                // A catalogue entry only advertises that a package can be acquired; its install methods live in the package
+                // itself, so a Project locked from it would have none and could never start.
+                if (projectRecipe.status === "available" && projectRecipe.specifier?.startsWith("npm:") && projectRecipe.service.project?.install === undefined) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError(`Project recipe "${requestedRecipeName}" is not installed yet; install it from the Marketplace, then create the Project.`));
+                }
+                recipe = yield* evaluate(() => recipeLockFromRegistryEntry(projectRecipe));
+                const install = yield* selectInstall(projectRecipe, { method: input.method, softwareVersion: input.softwareVersion });
+                if (install) recipe = { ...recipe, install };
+            }
             const ownerProjectId = input.ownerProjectId
                 ? (yield* evaluate(() => normalizeProjectId(input.ownerProjectId!)))
                 : undefined;
@@ -3109,31 +3287,66 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
             }
             return yield* withProjectLifecycle(id, Effect.fn("Projects.provision")(function* () {
                 const assign = Effect.gen(function* () {
-                    const assignment = yield* selectRuntimeAssignment(recipe, defaultRuntimeKind, input.engineVersion, ownerProjectId);
-                    const descriptor: ZelavisProjectDescriptor = {
-                        ...readEngineVersion(input as unknown as Record<string, unknown>),
-                        id,
-                        ...(ownerProjectId ? { ownerProjectId } : {}),
-                        name,
-                        kind: projectKindForRecipe(recipe.name),
-                        recipe,
-                        ...assignment,
-                    };
+                    let descriptor: ZelavisProjectDescriptor;
+                    if (recipe === undefined) {
+                        const assignment = yield* selectRuntimeAssignment({ kind: "zelavis" }, defaultRuntimeKind, requestedEngineVersion, ownerProjectId);
+                        if (assignment.runtimeKind !== "native") {
+                            return yield* Effect.fail(new ZelavisProjectValidationError(`Native Zelavis Projects require runtimeKind "native".`));
+                        }
+                        const provisional: ZelavisProjectDescriptor = {
+                            id,
+                            ...(ownerProjectId ? { ownerProjectId } : {}),
+                            name,
+                            kind: "zelavis",
+                            engineVersion: requestedEngineVersion ?? ZELAVIS_VERSION,
+                            ...assignment,
+                        };
+                        if (requestedEngineVersion !== undefined && !runtimeEffects.resolveVersion) {
+                            if (requestedEngineVersion !== ZELAVIS_VERSION) {
+                                return yield* Effect.fail(new ZelavisProjectValidationError("This runtime cannot select an independent engine version."));
+                            }
+                        }
+                        const selection = runtimeEffects.resolveVersion
+                            ? yield* runtimeEffects.resolveVersion(provisional, requestedEngineVersion)
+                            : undefined;
+                        if (requestedEngineVersion !== undefined && runtimeEffects.resolveVersion && !selection) {
+                            return yield* Effect.fail(new ZelavisProjectValidationError("Engine version selection requires an installed native Zelavis runtime."));
+                        }
+                        const engineVersion = selection?.engineVersion ?? requestedEngineVersion ?? ZELAVIS_VERSION;
+                        if (!isExactVersion(engineVersion)) {
+                            return yield* Effect.fail(new ZelavisProjectValidationError("Engine selection requires an exact version."));
+                        }
+                        if (cloneSource && isNativeProject(cloneSource) && cloneSource.engineVersion !== engineVersion) {
+                            return yield* Effect.fail(new ZelavisProjectConflictError(`Cloning Project "${cloneSource.id}" requires engine version ${cloneSource.engineVersion}, not ${engineVersion}.`));
+                        }
+                        descriptor = {
+                            id,
+                            ...(ownerProjectId ? { ownerProjectId } : {}),
+                            name,
+                            kind: "zelavis",
+                            engineVersion,
+                            ...assignment,
+                        };
+                    } else {
+                        const assignment = yield* selectRuntimeAssignment({ kind: "recipe", recipe }, defaultRuntimeKind, undefined, ownerProjectId);
+                        descriptor = {
+                            id,
+                            ...(ownerProjectId ? { ownerProjectId } : {}),
+                            name,
+                            kind: projectKindForRecipe(recipe.name),
+                            recipe,
+                            ...assignment,
+                        };
+                    }
                     if (cloneSource && (cloneSource.runtimeKind !== descriptor.runtimeKind ||
                         (cloneSource.isolationMode ?? "process") !== "process" || (descriptor.isolationMode ?? "process") !== "process")) {
                         return yield* Effect.fail(new ZelavisProjectConflictError("Cloning isolated Project storage requires an explicit data transfer."));
                     }
-                    if (input.engineVersion !== undefined && !runtimeEffects.resolveVersion)
-                        return yield* Effect.fail(new ZelavisProjectValidationError("This runtime cannot select an independent engine version."));
-                    const selection = yield* (runtimeEffects.resolveVersion?.(descriptor, input.engineVersion) ?? Effect.succeed(undefined));
-                    if (input.engineVersion !== undefined && !selection)
-                        return yield* Effect.fail(new ZelavisProjectValidationError("Engine version selection requires an installed native Zelavis App."));
-                    if (selection) { recipe = selection.recipe; descriptor.recipe = recipe; descriptor.engineVersion = selection.engineVersion; }
                     // Refused before the identifier is claimed: nothing is provisioned for a
                     // Project this server cannot run with the isolation its recipe requires.
                     const isolation = assessIsolation(descriptor);
                     if (isolation && !isolation.satisfied) {
-                        return yield* Effect.fail(new ZelavisProjectIsolationError(`Project recipe "${recipe.name}"`, isolation));
+                        return yield* Effect.fail(new ZelavisProjectIsolationError(`Project recipe "${descriptor.recipe!.name}"`, isolation));
                     }
                     const now = new Date().toISOString();
                     const project: ZelavisProjectRecord = {
@@ -3148,7 +3361,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                         createdAt: now,
                         updatedAt: now,
                     };
-                    if ((project.isolationMode === "container" || project.recipe.install?.httpModule) && runtimeEffects.preflight) yield* runtimeEffects.preflight(project);
+                    if ((project.isolationMode === "container" || project.recipe?.install?.httpModule) && runtimeEffects.preflight) yield* runtimeEffects.preflight(project);
                     // Claim the identifier atomically after checking the effective isolation policy.
                     const claim = yield* store.setIfAbsent(PROJECTS_NAMESPACE, id, toStoreValue(project));
                     if (!claim.created) {
@@ -3259,7 +3472,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                 if (project.runtimeUpdate) {
                     return yield* Effect.fail(new ZelavisProjectConflictError(`Project "${projectId}" has an unfinished update; settle it before restoring a backup.`));
                 }
-                if (!project.recipe.managed || !runtimeEffects.restoreBackup) {
+                if (!project.recipe?.managed || !runtimeEffects.restoreBackup) {
                     return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${projectId}" is not a managed app.`));
                 }
                 if (project.placement) {
@@ -3315,6 +3528,10 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         }),
         switchVersion: Effect.fn("Projects.switchVersion")(function* (id: string, version: string) {
             yield* evaluate(() => { if (!isExactVersion(version)) throw new ZelavisProjectValidationError("Engine selection requires an exact version."); });
+            const project = yield* requireProject(yield* evaluate(() => normalizeProjectId(id)));
+            if (!isNativeProject(project)) {
+                return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${project.id}" is recipe-backed and cannot switch its Zelavis engine version directly.`));
+            }
             return yield* manager.upgrade(id, { engineVersion: version });
         }),
         clone: Effect.fn("Projects.clone")(function* (sourceId: string, rawInput?: ZelavisProjectCloneInput) {
@@ -3332,16 +3549,23 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                     throw error;
                 }
             });
-            const created = yield* create({
-                ...(cloneInput.id !== undefined ? { id: cloneInput.id } : {}),
-                name: cloneInput.name,
-                recipeName: source.recipe.name,
-                ...(source.engineVersion !== undefined ? { engineVersion: source.engineVersion } : {}),
-                ...(source.recipe.install
-                    ? { method: source.recipe.install.method, softwareVersion: source.recipe.install.software }
-                    : {}),
-                start: false,
-            }, source);
+            const createInput: ZelavisProjectCreateInput = isNativeProject(source)
+                ? {
+                    ...(cloneInput.id !== undefined ? { id: cloneInput.id } : {}),
+                    name: cloneInput.name,
+                    engineVersion: source.engineVersion,
+                    start: false,
+                }
+                : {
+                    ...(cloneInput.id !== undefined ? { id: cloneInput.id } : {}),
+                    name: cloneInput.name,
+                    recipeName: source.recipe.name,
+                    ...(source.recipe.install
+                        ? { method: source.recipe.install.method, softwareVersion: source.recipe.install.software }
+                        : {}),
+                    start: false,
+                };
+            const created = yield* create(createInput, source);
             const transfer = yield* Effect.exit(Effect.gen(function* () {
                 const baseSummary: ZelavisProjectCloneSummary = runtimeEffects.cloneData
                     ? yield* runtimeEffects.cloneData({
@@ -3611,20 +3835,171 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
             if (input?.dataLayoutOnly === true && (input.recipeName !== undefined || input.engineVersion !== undefined)) {
                 return yield* Effect.fail(new ZelavisProjectValidationError("dataLayoutOnly cannot be combined with recipeName or engineVersion."));
             }
-            if (input?.dataLayoutOnly === true) {
-                const target = yield* requireProject(projectId);
-                if (!target.recipe.managed) {
+            if (input?.recipeName !== undefined && input?.engineVersion !== undefined) {
+                return yield* Effect.fail(new ZelavisProjectValidationError("engineVersion cannot be combined with recipeName."));
+            }
+            if (input?.engineVersion !== undefined && !isExactVersion(input.engineVersion)) {
+                return yield* Effect.fail(new ZelavisProjectValidationError("Engine selection requires an exact version."));
+            }
+            if (input?.recipeName !== undefined && (typeof input.recipeName !== "string" || !input.recipeName.trim())) {
+                return yield* Effect.fail(new ZelavisProjectValidationError("Project recipeName must be a non-empty string."));
+            }
+            const initial = yield* requireProject(projectId);
+            if (isNativeProject(initial)) {
+                if (input?.dataLayoutOnly !== undefined) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${projectId}" is a native Zelavis Project and has no separate integration data migration.`));
+                }
+                if (input?.recipeName !== undefined) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${projectId}" is a native Zelavis Project and cannot switch to a recipe.`));
+                }
+            } else {
+                if (input?.engineVersion !== undefined) {
+                    return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${projectId}" is recipe-backed and cannot select a Zelavis engine version directly.`));
+                }
+                if (input?.dataLayoutOnly === true && !initial.recipe.managed) {
                     return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${projectId}" is not a managed app and has no separate integration data migration.`));
                 }
             }
             if (isUpgradeRunning(projectId)) {
                 return yield* Effect.fail(new ZelavisProjectConflictError(`Project "${projectId}" already has an upgrade in progress.`));
             }
+            const executeNativeUpgrade = (
+                targetId: string,
+                upgradeInput: Parameters<ZelavisProjectManager["upgrade"]>[1],
+                opId: string,
+            ): Effect.Effect<ZelavisProjectRecord, TaggedFailure> => Effect.gen(function* () {
+                yield* clearStartBackoff(targetId);
+                let requestedVersion = upgradeInput?.engineVersion;
+                if (requestedVersion === undefined) {
+                    const current = yield* requireProject(targetId);
+                    if (!isNativeProject(current)) {
+                        return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${targetId}" is not a native Zelavis Project.`));
+                    }
+                    const listVersions = runtimeEffects.versions;
+                    const inventory = listVersions ? yield* listVersions(current) : undefined;
+                    if (!inventory?.selectable) {
+                        return yield* Effect.fail(new ZelavisProjectConflictError(inventory?.reason ?? "Engine version selection is unavailable for this Project."));
+                    }
+                    const newer = inventory.versions
+                        .filter((entry) => entry.status === "available" && isExactVersion(entry.version) && compareVersions(entry.version, current.engineVersion) > 0)
+                        .sort((left, right) => compareVersions(right.version, left.version))[0];
+                    if (!newer) {
+                        return yield* Effect.fail(new ZelavisProjectConflictError(`Project "${targetId}" already runs the latest available Zelavis version (${current.engineVersion}).`));
+                    }
+                    requestedVersion = newer.version;
+                }
+                if (upgradeInput?.restart === true) {
+                    const current = yield* requireProject(targetId);
+                    const liveCapable = runtime.supportsLiveUpdate?.(current) === true &&
+                        !(yield* changesDataLayout(current, requestedVersion)) &&
+                        runtimeEffects.prepareUpdate && runtimeEffects.applyUpdate && runtimeEffects.recoverUpdate;
+                    if (current.runtime.status === "running" && !liveCapable) {
+                        setUpgradePhase(targetId, opId, "Stopping project");
+                        yield* manager.stop(current.id);
+                        const upgrade = yield* Effect.exit(executeNativeUpgrade(current.id, { ...upgradeInput, engineVersion: requestedVersion, restart: false }, opId));
+                        setUpgradePhase(targetId, opId, "Starting project");
+                        const started = yield* Effect.exit(manager.start(current.id));
+                        if (Exit.isFailure(upgrade)) return yield* Effect.failCause(upgrade.cause);
+                        if (Exit.isFailure(started)) return yield* Effect.failCause(started.cause);
+                        return upgrade.value.dataMigration ? { ...started.value, dataMigration: upgrade.value.dataMigration } : started.value;
+                    }
+                }
+                return yield* withProjectLifecycle(targetId, Effect.fn("Projects.nativeTransition")(function* () {
+                    let project = yield* requireProject(targetId);
+                    if (project.deletion) yield* evaluate(() => assertProjectIsOperable(project, "upgraded"));
+                    const interrupted = project.runtimeUpdate;
+                    project = yield* recoverProjectUpdate(project);
+                    yield* evaluate(() => assertProjectIsOperable(project, "upgraded"));
+                    if (!isNativeProject(project)) {
+                        return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${targetId}" is not a native Zelavis Project.`));
+                    }
+                    if (interrupted && interrupted.target.kind === "zelavis" && project.engineVersion === interrupted.target.engineVersion &&
+                        project.engineVersion === requestedVersion) {
+                        return project;
+                    }
+                    if (project.placement) {
+                        return yield* Effect.fail(new ZelavisProjectConflictError("Version selection requires the Project's local runtime catalog."));
+                    }
+                    if (project.isolationMode && project.isolationMode !== "process") {
+                        return yield* Effect.fail(new ZelavisProjectConflictError("An isolated Project requires a verified storage migration before changing releases."));
+                    }
+                    if (project.engineVersion === requestedVersion) {
+                        return yield* Effect.fail(new ZelavisProjectConflictError(`Project "${project.id}" already runs Zelavis ${requestedVersion}.`));
+                    }
+                    const willMigrateLayout = yield* changesDataLayout(project, requestedVersion);
+                    const live = project.runtime.status === "running" && runtime.supportsLiveUpdate?.(project) === true && !willMigrateLayout &&
+                        runtimeEffects.prepareUpdate && runtimeEffects.applyUpdate && runtimeEffects.recoverUpdate;
+                    if (!live && !["stopped", "failed"].includes(project.runtime.status)) {
+                        return yield* Effect.fail(new ZelavisProjectConflictError(`Project "${project.id}" is ${project.runtime.status}. Stop it before switching its Zelavis version.`));
+                    }
+                    if (!runtimeEffects.resolveVersion) {
+                        return yield* Effect.fail(new ZelavisProjectValidationError("This runtime cannot select an independent engine version."));
+                    }
+                    const selection = yield* runtimeEffects.resolveVersion(project, requestedVersion);
+                    if (!selection || selection.engineVersion !== requestedVersion) {
+                        return yield* Effect.fail(new ZelavisProjectValidationError(`Selected engine version "${requestedVersion}" is unavailable or did not match.`));
+                    }
+                    const now = new Date().toISOString();
+                    const candidate: ZelavisProjectRecord = {
+                        ...project,
+                        kind: "zelavis",
+                        engineVersion: selection.engineVersion,
+                    };
+                    const upgraded: ZelavisProjectRecord = {
+                        ...candidate,
+                        capabilities: runtime.capabilities(candidate),
+                        runtime: { driver: runtime.name, status: "stopped" },
+                        updatedAt: now,
+                    };
+                    setUpgradePhase(targetId, opId, willMigrateLayout ? "Migrating data" : "Switching Zelavis version");
+                    if (!live) {
+                        yield* runtimeEffects.prepare(candidate, undefined);
+                        return yield* write({ ...upgraded, capabilities: runtime.capabilities(candidate) }).pipe(
+                            Effect.flatMap((written) => (runtimeEffects.commitUpgrade?.(project.id) ?? Effect.succeed(undefined)).pipe(
+                                Effect.orElseSucceed(() => undefined),
+                                Effect.map((migrated) => migrated ? { ...written, dataMigration: migrated } : written))),
+                            Effect.onError(() => Effect.gen(function* () {
+                                yield* (runtimeEffects.abandonUpgrade?.(project.id) ?? Effect.void).pipe(Effect.orElseSucceed(() => undefined));
+                                yield* runtimeEffects.prepare(project, undefined).pipe(Effect.orElseSucceed(() => undefined));
+                            })));
+                    }
+                    const execution = yield* runtimeEffects.prepareUpdate!(project, candidate, yield* localPlacementToken(project.id));
+                    if (execution.mode !== "engine" || execution.recipe !== undefined ||
+                        execution.previous.version !== project.engineVersion || execution.target.version !== selection.engineVersion) {
+                        return yield* Effect.fail(new ZelavisProjectConflictError("Driver returned a mismatched engine handover execution."));
+                    }
+                    upgraded.capabilities = runtime.capabilities(upgraded);
+                    upgraded.runtime = project.runtime;
+                    const intent: ZelavisProjectRuntimeUpdateIntent = {
+                        id: crypto.randomUUID(),
+                        startedAt: now,
+                        execution,
+                        previous: { kind: "zelavis", engineVersion: project.engineVersion },
+                        target: { kind: "zelavis", engineVersion: upgraded.engineVersion },
+                    };
+                    yield* write({ ...project, runtimeUpdate: intent });
+                    return yield* Effect.gen(function* () {
+                        const snapshot = yield* runtimeEffects.applyUpdate!(project.id, execution, choice => present(write({
+                            ...(choice === "target" ? upgraded : project), runtimeUpdate: intent,
+                        }).pipe(Effect.asVoid)));
+                        upgraded.capabilities = runtime.capabilities(upgraded);
+                        return yield* write(applySnapshot(upgraded, snapshot));
+                    }).pipe(Effect.onError(cause => Effect.gen(function* () {
+                        const latest = yield* requireProject(project.id);
+                        const recovery = yield* Effect.result(recoverProjectUpdate(latest));
+                        if (recovery._tag === "Failure") yield* write({ ...latest, runtimeUpdate: { ...intent, error: String(Cause.squash(cause)).slice(0, 4000) } });
+                    }).pipe(Effect.orDie)));
+                }));
+            });
             const executeUpgrade = (
                 targetId: string,
                 upgradeInput: Parameters<ZelavisProjectManager["upgrade"]>[1],
                 opId: string,
             ): Effect.Effect<ZelavisProjectRecord, TaggedFailure> => Effect.gen(function* () {
+                const startCheck = yield* requireProject(targetId);
+                if (isNativeProject(startCheck)) {
+                    return yield* executeNativeUpgrade(targetId, upgradeInput, opId);
+                }
                 yield* clearStartBackoff(targetId);
                 autoMigrationBackoff.delete(targetId);
                 const inFlightAuto = autoMigrationRuns.get(targetId);
@@ -3634,28 +4009,29 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                 }
                 if (!upgradeInput?.dataLayoutOnly && options.acquireRecipe) {
                     setUpgradePhase(targetId, opId, "Checking recipe updates");
-                    const target = upgradeInput?.recipeName?.trim() || (yield* requireProject(targetId)).recipe.name;
+                    const target = upgradeInput?.recipeName?.trim() || (yield* requireProject(targetId)).recipe!.name;
                     yield* integration(() => options.acquireRecipe!(target));
                 }
                 yield* refreshRecipes();
                 {
                     const ahead = yield* requireProject(targetId);
-                    if (ahead.recipe.managed && runtimeEffects.prepareData && !ahead.placement && !ahead.deletion) {
+                    if (ahead.recipe?.managed && runtimeEffects.prepareData && !ahead.placement && !ahead.deletion) {
                         setUpgradePhase(targetId, opId, "Preparing data migration");
                         yield* runtimeEffects.prepareData(ahead);
                     }
                 }
                 if (!upgradeInput?.dataLayoutOnly) {
                     const locked = yield* requireProject(targetId);
-                    if (locked.isolationMode === "container" && projectReplicaRequest(locked).capabilities.statelessRuntimeReplicas) {
+                    if (isRecipeProject(locked) && locked.isolationMode === "container" && projectReplicaRequest(locked).capabilities.statelessRuntimeReplicas) {
                         return yield* withProjectLifecycle(targetId, Effect.fn("Projects.rollImage")(function* () {
                             const project = yield* requireProject(targetId);
+                            if (!isRecipeProject(project)) return yield* Effect.fail(new ZelavisProjectConflictError("Rolling images apply only to recipe-backed Projects."));
                             yield* evaluate(() => assertProjectIsOperable(project, "upgraded"));
                             const old = project.recipe.install;
                             const entry = projectRecipeMap.get(project.recipe.name);
                             const refused = () => new ZelavisProjectConflictError("Rolling images require a running stateless pool, the same recipe and unchanged isolation, resources and install settings.");
                             if (project.runtime.status !== "running" || project.desiredState !== "running" || project.isolationMode !== "container" ||
-                                !old?.image || old.persistent || upgradeInput?.engineVersion || !entry ||
+                                !old?.image || old.persistent || !entry ||
                                 (upgradeInput?.recipeName && upgradeInput.recipeName.trim() !== project.recipe.name) ||
                                 !entry.service.project?.install || entry.service.kind !== "app") return yield* Effect.fail(refused());
                             const recipe = yield* evaluate(() => recipeLockFromRegistryEntry(entry));
@@ -3683,7 +4059,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                 }
                 if (upgradeInput?.restart === true && !upgradeInput.dataLayoutOnly) {
                     const current = yield* requireProject(targetId);
-                    const liveCapable = runtime.supportsLiveUpdate?.(current) === true && !(yield* changesDataLayout(current, upgradeInput.engineVersion)) &&
+                    const liveCapable = runtime.supportsLiveUpdate?.(current) === true &&
                         runtimeEffects.prepareUpdate && runtimeEffects.applyUpdate && runtimeEffects.recoverUpdate;
                     const managedIntegration = runtime.capabilities(current).recipeUpdateMode === "integration";
                     // Only a running Project that cannot be upgraded where it stands is taken down for it.
@@ -3711,11 +4087,9 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                     interrupted = project.runtimeUpdate;
                     project = yield* recoverProjectUpdate(project);
                     (yield* evaluate(() => assertProjectIsOperable(project, "upgraded")));
-                    if (upgradeInput?.engineVersion !== undefined && project.placement)
-                        return yield* Effect.fail(new ZelavisProjectConflictError("Version selection requires the Project's local runtime catalog."));
                     // A managed app's bound App may hold data in an earlier layout than the Platform writes. Its upgrade brings that forward
                     // first, whether or not the recipe changes; with a current recipe (or dataLayoutOnly) that is the whole upgrade.
-                    if (project.recipe.managed && runtimeEffects.migrateData && !project.placement) {
+                    if (project.recipe?.managed && runtimeEffects.migrateData && !project.placement) {
                         setUpgradePhase(targetId, opId, "Migrating data");
                         const report = yield* runtimeEffects.migrateData(project, project.runtime.status === "running" ? yield* localPlacementToken(project.id) : undefined);
                         performed = report;
@@ -3736,11 +4110,12 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                     const project = yield* requireProject(targetId);
                     if (project.deletion) yield* evaluate(() => assertProjectIsOperable(project, "upgraded"));
                     (yield* evaluate(() => assertProjectIsOperable(project, "upgraded")));
-                    if (interrupted && project.recipe.name === interrupted.target.recipe.name && project.recipe.version === interrupted.target.recipe.version &&
-                        (upgradeInput?.engineVersion === undefined || project.engineVersion === upgradeInput.engineVersion)) return project;
+                    if (!isRecipeProject(project)) {
+                        return yield* Effect.fail(new ZelavisProjectValidationError(`Project "${targetId}" is not recipe-backed.`));
+                    }
+                    if (interrupted && interrupted.target.recipe && project.recipe.name === interrupted.target.recipe.name && project.recipe.version === interrupted.target.recipe.version) return project;
                     if (project.isolationMode && project.isolationMode !== "process") return yield* Effect.fail(new ZelavisProjectConflictError("An isolated Project requires a verified storage migration before changing releases."));
-                    const willMigrateLayout = yield* changesDataLayout(project, upgradeInput?.engineVersion);
-                    const live = project.runtime.status === "running" && runtime.supportsLiveUpdate?.(project) === true && !willMigrateLayout &&
+                    const live = project.runtime.status === "running" && runtime.supportsLiveUpdate?.(project) === true &&
                         runtimeEffects.prepareUpdate && runtimeEffects.applyUpdate && runtimeEffects.recoverUpdate;
                     const integrationUpdate = runtime.capabilities(project).recipeUpdateMode === "integration" &&
                         runtimeEffects.prepareUpdate && runtimeEffects.applyUpdate && runtimeEffects.recoverUpdate;
@@ -3787,24 +4162,18 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                         const install = yield* selectInstall(entry, {});
                         if (install) next = { ...next, install };
                     }
-                    if (upgradeInput?.engineVersion !== undefined) yield* evaluate(() => readEngineVersion(upgradeInput as unknown as Record<string, unknown>));
-                    const selection = yield* (runtimeEffects.resolveVersion?.({ ...project, recipe: next }, upgradeInput?.engineVersion) ?? Effect.succeed(undefined));
-                    if (upgradeInput?.engineVersion !== undefined && !selection)
-                        return yield* Effect.fail(new ZelavisProjectValidationError("Engine version selection requires an installed native Zelavis App."));
-                    if (selection) next = selection.recipe;
                     if (!next.runtimeKinds.includes(project.runtimeKind)) {
                         return (yield* Effect.fail(new ZelavisProjectValidationError(`Project recipe "${next.name}" does not support the "${project.runtimeKind}" runtime this Project uses.`)));
                     }
                     if (next.name === project.recipe.name &&
                         next.version === project.recipe.version &&
-                        project.recipe.artifact && (!selection || project.engineVersion === selection.engineVersion)) {
+                        project.recipe.artifact) {
                         return (yield* Effect.fail(new ZelavisProjectConflictError(`Project "${project.id}" already runs ${next.name}@${next.version}.`)));
                     }
                     const candidate: ZelavisProjectRecord = {
                         ...project,
                         kind: projectKindForRecipe(next.name),
                         recipe: next,
-                        ...(selection ? { engineVersion: selection.engineVersion } : {}),
                     };
                     // Refused before anything changes: an upgrade that would leave the
                     // Project unable to start under its isolation intent is not an upgrade.
@@ -3832,10 +4201,9 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                         runtime: { driver: runtime.name, status: "stopped" },
                         updatedAt: now,
                     };
-                    setUpgradePhase(targetId, opId, willMigrateLayout ? "Migrating data" : "Applying recipe update");
+                    setUpgradePhase(targetId, opId, "Applying recipe update");
                     if (adopting && project.runtime.status === "running") return yield* crossLive(project, candidate, upgraded);
                     if ((!live && !integrationUpdate) || adopting) {
-                        const previousEngine = selection ? (yield* (runtimeEffects.versions?.(project) ?? Effect.succeed(undefined)))?.current : undefined;
                         yield* runtimeEffects.prepare(candidate, next);
                         return yield* write({ ...upgraded, capabilities: runtime.capabilities(candidate) }).pipe(
                             Effect.flatMap((written) => (runtimeEffects.commitUpgrade?.(project.id) ?? Effect.succeed(undefined)).pipe(
@@ -3846,17 +4214,20 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                                 yield* (runtimeEffects.abandonUpgrade?.(project.id) ?? Effect.void).pipe(Effect.orElseSucceed(() => undefined));
                                 // And the earlier recipe is prepared again, which restores the frozen copy and descriptor the
                                 // failed upgrade replaced; the original failure is the one reported.
-                                yield* runtimeEffects.prepare(previousEngine ? { ...project, engineVersion: previousEngine } : project, project.recipe)
+                                yield* runtimeEffects.prepare(project, project.recipe)
                                     .pipe(Effect.orElseSucceed(() => undefined));
                             })));
                     }
                     const execution = yield* runtimeEffects.prepareUpdate!(project, candidate, live ? (yield* localPlacementToken(project.id)) : undefined);
+                    if (!execution.recipe) {
+                        return yield* Effect.fail(new ZelavisProjectConflictError("Driver returned an engine handover without a recipe lock for a recipe-backed Project."));
+                    }
                     upgraded.recipe = execution.recipe;
                     upgraded.capabilities = runtime.capabilities(upgraded);
                     upgraded.runtime = project.runtime;
                     const intent: ZelavisProjectRuntimeUpdateIntent = { id: crypto.randomUUID(), startedAt: now, execution,
-                        previous: { kind: project.kind, recipe: project.recipe, recipeHistory: project.recipeHistory, engineVersion: project.engineVersion },
-                        target: { kind: upgraded.kind, recipe: upgraded.recipe, recipeHistory: upgraded.recipeHistory, engineVersion: upgraded.engineVersion } };
+                        previous: { kind: project.kind, recipe: project.recipe, ...(project.recipeHistory ? { recipeHistory: project.recipeHistory } : {}) },
+                        target: { kind: upgraded.kind, recipe: upgraded.recipe, ...(upgraded.recipeHistory ? { recipeHistory: upgraded.recipeHistory } : {}) } };
                     yield* write({ ...project, runtimeUpdate: intent });
                     return yield* Effect.gen(function* () {
                         const snapshot = yield* runtimeEffects.applyUpdate!(project.id, execution, choice => present(write({
@@ -3944,7 +4315,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
             const projectId = yield* evaluate(() => normalizeProjectId(id));
             const current = yield* requireProject(projectId);
             // A managed app's integration runtime may be started here, which is a lifecycle change.
-            if (current.recipe.managed) {
+            if (current.recipe?.managed) {
                 if (!current.deletion && !holds.has(projectId) && current.runtime.status === "running" &&
                     isUpgradeRunning(projectId) && runtimeEffects.servingGatewayTarget) {
                     // The running integration's persistent host controls request admission during its handover.

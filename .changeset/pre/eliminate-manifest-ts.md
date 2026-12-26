@@ -1,6 +1,5 @@
 ---
 "zelavis": patch
-"@zelavis/app": patch
 "@zelavis/auth": patch
 "@zelavis/marketplace": patch
 "@zelavis/ecommerce": patch

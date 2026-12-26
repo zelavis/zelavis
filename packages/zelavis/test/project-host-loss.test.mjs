@@ -49,7 +49,7 @@ test("a Project's engine ends with its host, so its lease lapses within one TTL"
     process.env.ZELAVIS_PROJECT_LEASES_STANDBY = "node-b";
     process.env.ZELAVIS_PROJECT_LEASES_TTL_MILLIS = "3000";
     zv = new Zelavis({ adapter: nodeAdapter({ dataDirectory: directory }) });
-    assert.equal((await json("POST", "/projects", { id: "leased", name: "Leased", recipeName: "@zelavis/app", start: true })).status, 201);
+    assert.equal((await json("POST", "/projects", { id: "leased", name: "Leased", start: true })).status, 201);
     await until(async () => (await json("GET", "/projects/leased")).body?.project?.runtime?.status, (status) => status === "running", "the Project to run");
     const lease = async () => (await json("GET", "/writer-leases/leased")).body?.lease;
     await until(lease, (value) => value?.owner === "node-a", "the lease");

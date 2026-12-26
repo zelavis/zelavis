@@ -33,9 +33,9 @@ import { createAgentProcessClient } from "./agent/_agent-ipc.js";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { Cause, Effect, Exit, Option, Scope } from "effect";
 import { integration, IntegrationFailure, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
-import { isRecord, isString, objectFields, parseJson } from "../core/json-validation.js";
+import { isRecord, isString } from "../core/json-validation.js";
 import type { AppShardPlacementNode } from "../platform/app-data-placement.js";
-import { APP_SHARD_ROCKSDB_LABEL } from "../core/agent/app-shard-grant.js";
+import { SCALE_OUT_STORAGE_ENGINE, storageEnginesFromLabels } from "../db/storage-engine.js";
 import { createNodeEnrollmentAuthority } from "../platform/node-enrollment.js";
 import { publishAgentTrust, publishEnrollmentEndpoint } from "../platform/node-routes.js";
 import { availableRequirements } from "./recipes/_recipe-requirements.js";
@@ -61,6 +61,8 @@ export { createHttpProjectRuntime } from "./projects/_http-project-runtime.js";
 export { createReplicaTransport } from "./agent/_project-dispatch-https.js";
 export { createRemoteProjectAgent } from "./agent/_remote-project-agent.js";
 import { createLocalSqliteSystemStore } from "./storage/_sqlite-system-store.js";
+import { describeInstallation } from "../cli/installation.js";
+import { openCurrentProjectState } from "./runtime/_project-state-upgrade.js";
 import {
   createLocalProjectRuntime,
   type LocalProjectRuntimeOptions,
@@ -74,7 +76,6 @@ import {
   createLocalFrontendDirectoryResolver,
   createLocalServiceSources,
   createLocalRuntimeServiceImporter,
-  resolveBundledServiceDirectory,
 } from "./services/local-services.js";
 import type { LocalRuntimeServiceOptions } from "./services/local-service-options.js";
 import { createLocalRuntimeServicePackageInstaller } from "./services/package-installer.js";
@@ -269,6 +270,11 @@ export interface NodeAdapterOptions {
    * integration runtime adds the app's own data (`app`, see `stageRecipeBackup`).
    */
   backupComponents?: ReadonlyArray<BackupComponent>;
+  /**
+   * Whether this release has started and its persistent host has committed it. Until then, Project records of an earlier
+   * release keep the shape that release reads, so it can take over again. Defaults to committed.
+   */
+  releaseCommitted?: () => Promise<boolean>;
 }
 
 export const createNodeServicePackageInstaller = createLocalRuntimeServicePackageInstaller;
@@ -345,10 +351,21 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             isProjectRuntime ? "runtime" : "system",
             "zelavis.sqlite",
           );
-      const systemStore =
+      const storedState =
         options.systemStore === false
           ? undefined
           : createLocalSqliteSystemStore({ filename: systemStoreFilename });
+      if (storedState) stores.add(storedState);
+      const systemStore = storedState && !isProjectRuntime
+        ? yield* openCurrentProjectState({
+            store: storedState,
+            projectsDirectory: options.projects !== false && options.projects?.directory ? resolve(options.projects.directory) : join(dataDirectory, "projects"),
+            engineLocks: describeInstallation(fileURLToPath(new URL("../cli.js", import.meta.url))).kind === "packaged",
+            backupFile: `${systemStoreFilename}.before-project-upgrade`,
+            selected: integration(() => options.releaseCommitted?.() ?? true),
+          })
+        : storedState;
+      if (storedState) stores.delete(storedState);
       if (systemStore) {
         stores.add(systemStore);
         attachMasterSecretProvider(
@@ -614,11 +631,16 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
           }
           remoteReplicas = createReplicaTransport(dispatchOptions);
           // Only remote Nodes can host a shard: the local Node has no Agent listener for shard storage.
-          appShardNodes = () => present(sources.inventoryNodes().pipe(Effect.map((nodes) => nodes.flatMap((node): AppShardPlacementNode[] =>
-            node.status === "ready" && node.capacity?.cpuCores && node.capacity.memoryBytes && node.capacity.diskBytes
-              ? [{ id: node.id, ready: true, cpuCores: node.capacity.cpuCores, memoryBytes: node.capacity.memoryBytes, diskBytes: node.capacity.diskBytes,
-                ...(node.labels?.[APP_SHARD_ROCKSDB_LABEL] === "ready" ? { rocksdb: true } : {}) }]
-              : []))));
+          appShardNodes = () => present(sources.inventoryNodes().pipe(Effect.map((nodes) => nodes.flatMap((node): AppShardPlacementNode[] => {
+            if (node.status !== "ready" || !node.capacity?.cpuCores || !node.capacity.memoryBytes || !node.capacity.diskBytes) return [];
+            const storageEngines = storageEnginesFromLabels(node.labels);
+            return [{
+              id: node.id, ready: true,
+              cpuCores: node.capacity.cpuCores, memoryBytes: node.capacity.memoryBytes, diskBytes: node.capacity.diskBytes,
+              storageEngines,
+              ...(storageEngines.includes(SCALE_OUT_STORAGE_ENGINE) ? { rocksdb: true } : {}),
+            }];
+          }))));
           const localNode = {
             id: remote.localNodeId, status: "ready" as const,
             roles: (projectLeases !== undefined
@@ -688,12 +710,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
         });
       };
       const firecrackerInvoker = isolationInvoker(FIRECRACKER_PROJECT_OPERATION, 120_000);
-      const bundledApp = firecrackerInvoker && resolveBundledServiceDirectory("@zelavis/app");
-      const bundledAppVersion = bundledApp
-        ? yield* integration(() => readFile(join(bundledApp, "package.json"), "utf8")).pipe(Effect.map((body) =>
-          parseJson(body, objectFields<{ version: string }>({ version: isString })).version))
-        : undefined;
-      const firecracker = projectsEnabled && !isProjectRuntime ? createFirecrackerProjectRuntime({ execute: firecrackerInvoker?.execute, bundledAppVersion,
+      const firecracker = projectsEnabled && !isProjectRuntime ? createFirecrackerProjectRuntime({ execute: firecrackerInvoker?.execute,
         projectsDirectory: projectOptions?.directory ? resolve(projectOptions.directory) : join(dataDirectory, "projects"),
       }) : undefined;
       const firecrackerQualification = firecracker && (projectOptions?.remoteDispatch || projectLeases || appShards
@@ -854,7 +871,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
                 hardenedProjectRuntime: hardened?.driver,
                 hardenedQualification: hardened ? {
                   probe: hardened.probe,
-                  supports: (recipe) => recipe.name === "@zelavis/app" && recipe.version === bundledAppVersion && !recipe.managed && !recipe.install,
+                  supports: (target) => target.kind === "zelavis",
                 } : undefined,
                 microVmProjectRuntime: firecracker?.driver,
                 microVmQualification: firecrackerQualification,

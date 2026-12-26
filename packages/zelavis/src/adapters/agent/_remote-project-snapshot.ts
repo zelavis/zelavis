@@ -1,6 +1,6 @@
 import { integration, integrationValue, unwrapIntegrationResult, presentProtocol, present, type IntegrationFailure } from "../../core/runtime/effect-boundary.js";
 import { Effect } from "effect";
-import { isUnknown, isString, optional, objectFields, parseJson, literal, arrayOf, recordOf } from "../../core/json-validation.js";
+import { isRecord, isUnknown, isString, optional, objectFields, parseJson, literal, arrayOf, recordOf } from "../../core/json-validation.js";
 import { constants } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
@@ -8,6 +8,8 @@ import { dirname, join, resolve, sep } from "node:path";
 import { createArtifactDigest, type ZelavisArtifactDigest } from "../../core/artifact/index.js";
 import { HANDED_DOWN_ALLOWLIST_FILE } from "../services/_marketplace-allowlist.js";
 import { digestArtifactDirectory } from "../recipes/_recipe-artifact.js";
+import { isNativeProjectDescriptor } from "../_node-project-role.js";
+import { isPreRoleProjectDescriptor, preRoleEngineVersion } from "../_pre-role-engine.js";
 import { ZELAVIS_VERSION } from "../../version.js";
 
 const MAX_FILES = 20_000;
@@ -101,15 +103,27 @@ export function packRemoteProjectSnapshot(
       files[at] = { path: "project.json", body: Buffer.from(JSON.stringify(stable)).toString("base64") };
     }
   }
-  // Only the frozen recipe travels. Anything else under `.zelavis` is Project
-  // data (database, uploads, runtime state) that a copy would fork.
+  // For native Projects only project.json travels. For recipe-backed Projects the frozen recipe travels too.
+  // Anything else under `.zelavis` is Project data (database, uploads, runtime state) that a copy would fork.
   if (files.some((file) => file.path.startsWith(".zelavis/") &&
       !file.path.startsWith(".zelavis/recipe/"))) {
     throw new Error("Project already has local runtime data and cannot be snapshotted for another Node.");
   }
-  if (files.length < 2 || files.length > MAX_FILES ||
-      !files.some((file) => file.path === "project.json")) {
+  const descriptorFile = files.find((file) => file.path === "project.json");
+  if (!descriptorFile || files.length > MAX_FILES) {
     throw new Error("Remote Project snapshot has no prepared descriptor or exceeds the file limit.");
+  }
+  const parsedDescriptor = parseJson(Buffer.from(descriptorFile.body, "base64").toString("utf8"), recordOf(isUnknown));
+  const isNative = parsedDescriptor.kind === "zelavis";
+  if (isPreRoleProjectDescriptor(parsedDescriptor)) {
+    throw new Error(`Project "${projectId}" runs engine ${preRoleEngineVersion(parsedDescriptor)}, which another Node cannot start. Upgrade the Project first.`);
+  }
+  if (isNative) {
+    if (!isNativeProjectDescriptor(parsedDescriptor) || files.length !== 1) {
+      throw new Error("Native remote Project snapshot must contain only a valid project.json descriptor.");
+    }
+  } else if (files.length < 2) {
+    throw new Error("Remote Project snapshot has no prepared recipe files.");
   }
   const body = new TextEncoder().encode(JSON.stringify({
     formatVersion: 1, projectId, engineVersion: ZELAVIS_VERSION, files,
@@ -133,7 +147,7 @@ export function installRemoteProjectSnapshot(input: {
   const snapshot = parseJson(new TextDecoder("utf-8", { fatal: true }).decode(input.body), objectFields<ProjectSnapshot>({ formatVersion: literal(1), projectId: validProjectId, engineVersion: isString, files: arrayOf(objectFields<{ path: string; body: string }>({ path: validPath, body: isString })) }));
   if (snapshot.formatVersion !== 1 || snapshot.projectId !== input.projectId ||
       snapshot.engineVersion !== ZELAVIS_VERSION ||
-      !Array.isArray(snapshot.files) || snapshot.files.length < 2 ||
+      !Array.isArray(snapshot.files) || snapshot.files.length < 1 ||
       snapshot.files.length > MAX_FILES) {
     throw new Error("Remote Project snapshot format or engine version is unsupported.");
   }
@@ -178,23 +192,36 @@ export function installRemoteProjectSnapshot(input: {
       finally { unwrapIntegrationResult(yield* Effect.result(integrationValue(file.close()))); }
     }
     if (!seen.has("project.json")) throw new Error("Remote Project snapshot is missing project.json.");
-    const descriptor = parseJson(unwrapIntegrationResult(yield* Effect.result(integrationValue(readFile(join(staging, "project.json"), "utf8")))), objectFields<{
-      id?: unknown; recipe?: { name?: unknown; version?: unknown; artifact?: { digest?: unknown } };
-    }>({id: optional(isUnknown), recipe: optional(objectFields<{ name?: unknown; version?: unknown; artifact?: { digest?: unknown } }>({name: optional(isUnknown), version: optional(isUnknown), artifact: optional(objectFields<{ digest?: unknown }>({digest: optional(isUnknown)}))}))}));
-    const lock = descriptor.recipe;
-    if (descriptor.id !== input.projectId || typeof lock?.name !== "string" ||
-        typeof lock.version !== "string" || typeof lock.artifact?.digest !== "string") {
-      throw new Error("Remote Project descriptor has no exact recipe lock.");
+    const rawDescriptor = parseJson(unwrapIntegrationResult(yield* Effect.result(integrationValue(readFile(join(staging, "project.json"), "utf8")))), recordOf(isUnknown));
+    if (rawDescriptor.id !== input.projectId) {
+      throw new Error("Remote Project descriptor does not match the target Project id.");
     }
-    const packageDirectory = join(staging, ".zelavis", "recipe", "package");
-    if (unwrapIntegrationResult(yield* Effect.result(integrationValue(digestArtifactDirectory(packageDirectory)))) !== lock.artifact.digest) {
-      throw new Error("Remote Project recipe bytes differ from their lock.");
-    }
-    const manifest = parseJson(unwrapIntegrationResult(yield* Effect.result(integrationValue(readFile(join(packageDirectory, "package.json"), "utf8")))), objectFields<{
-      name?: unknown; version?: unknown;
-    }>({name: optional(isUnknown), version: optional(isUnknown)}));
-    if (manifest.name !== lock.name || manifest.version !== lock.version) {
-      throw new Error("Remote Project recipe identity differs from its lock.");
+    if (rawDescriptor.kind === "zelavis") {
+      if (!isNativeProjectDescriptor(rawDescriptor) || rawDescriptor.engineVersion !== snapshot.engineVersion) {
+        throw new Error("Remote native Project descriptor is invalid or differs from the snapshot engine version.");
+      }
+      if (snapshot.files.length !== 1) {
+        throw new Error("Remote native Project snapshot must contain only project.json.");
+      }
+    } else {
+      if (snapshot.files.length < 2) {
+        throw new Error("Remote recipe Project snapshot is missing its recipe files.");
+      }
+      const lock = isRecord(rawDescriptor.recipe) ? rawDescriptor.recipe : undefined;
+      const artifact = lock && isRecord(lock.artifact) ? lock.artifact : undefined;
+      if (typeof lock?.name !== "string" || typeof lock.version !== "string" || typeof artifact?.digest !== "string") {
+        throw new Error("Remote Project descriptor has no exact recipe lock.");
+      }
+      const packageDirectory = join(staging, ".zelavis", "recipe", "package");
+      if (unwrapIntegrationResult(yield* Effect.result(integrationValue(digestArtifactDirectory(packageDirectory)))) !== artifact.digest) {
+        throw new Error("Remote Project recipe bytes differ from their lock.");
+      }
+      const manifest = parseJson(unwrapIntegrationResult(yield* Effect.result(integrationValue(readFile(join(packageDirectory, "package.json"), "utf8")))), objectFields<{
+        name?: unknown; version?: unknown;
+      }>({name: optional(isUnknown), version: optional(isUnknown)}));
+      if (manifest.name !== lock.name || manifest.version !== lock.version) {
+        throw new Error("Remote Project recipe identity differs from its lock.");
+      }
     }
     unwrapIntegrationResult(yield* Effect.result(integrationValue(mkdir(join(staging, ".zelavis"), { recursive: true }))));
     unwrapIntegrationResult(yield* Effect.result(integrationValue(writeFile(join(staging, MARKER), JSON.stringify({ digest: input.digest }), { mode: 0o600 }))));

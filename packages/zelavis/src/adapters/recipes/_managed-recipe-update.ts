@@ -23,29 +23,34 @@ export const prepareManagedRecipeUpdate = Effect.fn("ManagedRecipe.prepareUpdate
   // The catalogue advertises versions and host package approval, not the full
   // recipe manifest. The acquired, verified package owns integration metadata.
   const definition = yield* evaluate(() => manifestProjectRecipe(validatePluginPackageManifest(manifest)));
-  const next = { ...candidate.recipe, managed: definition?.managed, hostPackages: definition?.hostPackages,
+  if (!previous.recipe || !candidate.recipe) {
+    throw new ZelavisProjectValidationError("Integration update requires recipe-backed Projects.");
+  }
+  const previousRecipe = previous.recipe;
+  const candidateRecipe = candidate.recipe;
+  const next = { ...candidateRecipe, managed: definition?.managed, hostPackages: definition?.hostPackages,
     isolation: definition?.isolation, runtimeKinds: definition?.runtimeKinds ?? ["native"] };
   const actual = yield* integration(() => digestArtifactDirectory(before));
   yield* evaluate(() => {
-    if (previous.id !== candidate.id || !previous.recipe.managed || !next.managed || previous.recipe.name !== candidate.recipe.name)
+    if (previous.id !== candidate.id || !previousRecipe.managed || !next.managed || previousRecipe.name !== candidateRecipe.name)
       throw new ZelavisProjectValidationError("Integration update requires the same managed app identity.");
-    if (manifest.name !== candidate.recipe.name || manifest.version !== candidate.recipe.version)
+    if (manifest.name !== candidateRecipe.name || manifest.version !== candidateRecipe.version)
       throw new ZelavisProjectValidationError("Integration update source does not match the selected recipe name and version.");
-    if (oldManifest.name !== previous.recipe.name || oldManifest.version !== previous.recipe.version)
+    if (oldManifest.name !== previousRecipe.name || oldManifest.version !== previousRecipe.version)
       throw new ZelavisProjectValidationError("Frozen integration recipe does not match the Platform's previous lock.");
-    if (descriptor.id !== previous.id || descriptor.recipe?.name !== previous.recipe.name || descriptor.recipe?.version !== previous.recipe.version)
+    if (descriptor.id !== previous.id || descriptor.recipe?.name !== previousRecipe.name || descriptor.recipe?.version !== previousRecipe.version)
       throw new ZelavisProjectValidationError("Integration host descriptor does not match the Platform's previous lock.");
     if (actual !== descriptor.recipe?.artifact?.digest)
       throw new ZelavisProjectValidationError("Frozen integration recipe does not match the host descriptor digest.");
-    if (previous.recipe.artifact !== undefined && actual !== previous.recipe.artifact.digest)
+    if (previousRecipe.artifact !== undefined && actual !== previousRecipe.artifact.digest)
       throw new ZelavisProjectValidationError("Frozen integration recipe does not match the Platform's previous digest.");
     const runtime = oldManifest.zelavis?.project?.runtime;
     if (typeof runtime !== "string" || runtime !== manifest.zelavis?.project?.runtime ||
-      JSON.stringify(previous.recipe.hostPackages ?? []) !== JSON.stringify(next.hostPackages ?? []) ||
-      (candidate.recipe.hostPackages !== undefined && JSON.stringify(candidate.recipe.hostPackages) !== JSON.stringify(next.hostPackages)) ||
-      JSON.stringify(previous.recipe.isolation ?? null) !== JSON.stringify(next.isolation ?? null) ||
-      (candidate.recipe.isolation !== undefined && JSON.stringify(candidate.recipe.isolation) !== JSON.stringify(next.isolation)) ||
-      JSON.stringify(previous.recipe.runtimeKinds) !== JSON.stringify(next.runtimeKinds))
+      JSON.stringify(previousRecipe.hostPackages ?? []) !== JSON.stringify(next.hostPackages ?? []) ||
+      (candidateRecipe.hostPackages !== undefined && JSON.stringify(candidateRecipe.hostPackages) !== JSON.stringify(next.hostPackages)) ||
+      JSON.stringify(previousRecipe.isolation ?? null) !== JSON.stringify(next.isolation ?? null) ||
+      (candidateRecipe.isolation !== undefined && JSON.stringify(candidateRecipe.isolation) !== JSON.stringify(next.isolation)) ||
+      JSON.stringify(previousRecipe.runtimeKinds) !== JSON.stringify(next.runtimeKinds))
       throw new ZelavisProjectValidationError("Integration updates cannot change the app's deployment contract. The existing app keeps running.");
   });
   const selected = running ?? (yield* freezeNodeProjectRelease(directory, directory, ZELAVIS_VERSION));

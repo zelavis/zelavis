@@ -6,7 +6,7 @@ Date: 2026-12-22
 
 Status: partly done
 
-Verified-at: afbdb0598b
+Verified-at: bb47a3589a
 
 Part: 4 of 4. Read [00-overview.md](00-overview.md) first.
 
@@ -20,6 +20,7 @@ To continue: `Continue the plan in docs/plans/2026-12-22-platform-failover-quali
 - [x] 2. Build and test the qualification path (2026-12-22) — Created `distribution/scripts/kvm-preflight.py`, `distribution/scripts/qualify-kvm-guest.mjs`, and `distribution/test/kvm-guest.test.mjs`; `node --test distribution/test/kvm-guest.test.mjs` (5/5), Step 1 Firecracker suite (13/13), `--check` without inventory (exit 2), and local `python3 distribution/scripts/kvm-preflight.py` (`EOPNOTSUPP`, exit 1) all verified.
 - [x] 3. Run the live fault matrix (2026-12-22) — WSL 2 local candidate passed with an acknowledged document recovered after restart and crash, locked refusal and clean teardown. Expanded eight-attempt root drill passed with zero errors, zero missing acknowledged writes and clean teardown. See sessions 3 and 6.
 - [x] 4. Document the measured support boundary (2026-12-22) — Updated `website/pages/architecture/isolation/index.md`, `distribution/README.md`, `AGENTS.md`, and `.agents/skills/zelavis-core-platform/SKILL.md` with offline checks and live WSL 2 KVM preflight / blocked guest-boot results; `pnpm run docs:check` passed.
+- [!] A1. Repeat the step 3 matrix on a separate authorized native Linux KVM host. Record native evidence separately from WSL 2 and rerun section 7.
 - [x] 5. Self-audit (2026-12-22) — Resolved the installer trust-policy decision, added KVM-only automatic Firecracker guest preparation, fixed all workspace verification and distribution test failures on Linux (`umask 0002`, non-root `verifyLinuxHardenedExecution`, installer preflight `system` parity, isolated user-install prefix), and passed full Section 7 checks (`pnpm run verify`, `pnpm run distribution:test`, `pnpm run docs:check`, `git diff --check` all exit 0). Native Linux KVM evidence remains separate.
 
 ## 0. Summary and finish line
@@ -29,7 +30,7 @@ Defer live microVM testing until the other computer is available. Establish whet
 - **In scope** — Device capability and permissions, installation prerequisites, correct mode selection, boot, data durability, failure behavior, cleanup and evidence on the tested host.
 - **Out of scope** — KVM changes on this Mac, unauthorized Windows configuration changes, emulation as proof, Docker as a prerequisite or general claims about all WSL machines.
 - **Done means** — The actual host passes the KVM ioctls and the production Agent launches a real, jailed, version-matched Firecracker guest. A request completes via vsock, data survives a restart and an unavailable locked guest refuses to run. Otherwise record exactly where qualification stopped. Required tests and documentation pass section 7.
-- **Reading of the job** — Close the specific evidence gaps listed in `docs/plans/2026-12-12-project-isolation.md:317–325`. Separate software changes, rehearsals and live proof.
+- **Reading of the job** — Close the hardware-qualification gaps left open after the Mac rehearsals of `1d5814727f` (external load balancer, Internet DNS, independent physical hosts, sustained traffic, replicated Platform storage, writer failover, and KVM). Separate software changes, rehearsals and live proof.
 - **Sources and supplement** — Read `AGENTS.md`, the plan-writing skill, `.agents/skills/zelavis-core-platform/SKILL.md`, `docs/references/plan-writer.md` and the cited dev files. Follow the storage and isolation rules in `AGENTS.md` on `dev`. On dev the planning skill is called `zelavis-plan` and current website sources live in `website/pages/`.
 
 ## 1. Context packet
@@ -38,8 +39,8 @@ WSL 2 runs a Linux kernel in a VM. Nested virtualization lets that kernel use ha
 
 - This Mac reported Apple M1 and `VZGenericPlatformConfiguration.isNestedVirtualizationSupported == false`. See [Apple’s capability check](https://developer.apple.com/documentation/virtualization/vzgenericplatformconfiguration/isnestedvirtualizationsupported) and [Docker Desktop VMM](https://docs.docker.com/desktop/features/vmm/). Docker Desktop runs Linux in a VM. No direct Docker device test is assumed.
 - [Microsoft’s WSL settings](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) describe `nestedVirtualization`. Windows, CPU, guest kernel, device permissions and installed host tools still matter. Run inside the target distro on the Linux filesystem.
-- `AGENTS.md:857–858` states “Changes to boot assets, disk placement or guest networking require Linux KVM qualification before release.” `website/pages/architecture/isolation/index.md:22–40` documents `auto` selection and locked local mode.
-- `distribution/operations/zelavis.firecracker-project/v1/artifact:15–25,177–192,218–244` checks host files and opens the private vsock listener via Jailer. `distribution/README.md:606–657` describes profile creation and cleanup. `packages/zelavis/test/firecracker-project-runtime.test.mjs:9–21,79–99` simulates the runtime socket. Use its request assertions against the real guest.
+- `docs/references/platform-and-app-service-boundary.md:497–498` states “Changes to boot assets, disk placement or guest networking require Linux KVM qualification before release.” `website/pages/architecture/isolation/index.md:22–81` documents `auto` selection and locked local mode.
+- `distribution/operations/zelavis.firecracker-project/v1/artifact:15–25,177–192,218–244` checks host files and opens the private vsock listener via Jailer. `distribution/README.md:703–797` describes profile creation and cleanup. `packages/zelavis/test/firecracker-project-runtime.test.mjs:9–21,79–99` simulates the runtime socket. Use its request assertions against the real guest.
 
 ## 2. Design
 
@@ -78,7 +79,7 @@ The existing suite covers a narrower failure model. Capture its current behavior
 
 **Files** — distribution/scripts/qualify-kvm-guest.mjs (NEW), distribution/test/kvm-guest.test.mjs (NEW), distribution/scripts/kvm-preflight.py (NEW) and packages/zelavis/test/firecracker-project-runtime.test.mjs:79–99.
 
-The current proof at `distribution/operations/zelavis.firecracker-project/v1/artifact:15–25` does not establish this part’s finish line. Add a read-only preflight plus an ephemeral empty-VM probe, with mocked descriptor lifetimes and error cases in tests. Use the existing signed Agent operation for the actual boot. Keep profile preparation separate and opt-in per `distribution/README.md:606–657`. Verify an incompatible host blocks qualification with a precise diagnostic. Implement section 3 and the cases in section 5. Exercise invalid inventory and interruption without touching live targets. Import the runner from `../scripts/qualify-kvm-guest.mjs` in the test.
+The current proof at `distribution/operations/zelavis.firecracker-project/v1/artifact:15–25` does not establish this part’s finish line. Add a read-only preflight plus an ephemeral empty-VM probe, with mocked descriptor lifetimes and error cases in tests. Use the existing signed Agent operation for the actual boot. Keep profile preparation separate and opt-in per `distribution/README.md:703–797`. Verify an incompatible host blocks qualification with a precise diagnostic. Implement section 3 and the cases in section 5. Exercise invalid inventory and interruption without touching live targets. Import the runner from `../scripts/qualify-kvm-guest.mjs` in the test.
 
 **Depends on** — 1.
 
@@ -96,7 +97,7 @@ Offline tests cannot establish actual recovery. Only on the later machine, run `
 
 ### 4. Document the measured support boundary
 
-**Files** — website/pages/architecture/isolation/index.md:22–40 and distribution/README.md:606–657.
+**Files** — website/pages/architecture/isolation/index.md:22–81 and distribution/README.md:703–797.
 
 Prior results apply only to their original environment. Add prerequisites, operational steps, rollback and a dated table of observed passes, misses and blocked cases. Never fill gaps using simulated timings.
 
@@ -127,7 +128,7 @@ No dashboard change is planned. If a browser workflow changes, add Playwright co
 
 ## 6. Docs and project notes
 
-Update website/pages/architecture/isolation/index.md:22–40 and distribution/README.md:606–657. Document recovery order, exclusions and evidence needed to reproduce results. Keep `AGENTS.md` and `.agents/skills/zelavis-core-platform/SKILL.md` aligned for durable guidance. Preserve historical drill results and keep sensitive lab details out of Git. No other repository changes.
+Update website/pages/architecture/isolation/index.md:22–81 and distribution/README.md:703–797. Document recovery order, exclusions and evidence needed to reproduce results. Keep `AGENTS.md` and `.agents/skills/zelavis-core-platform/SKILL.md` aligned for durable guidance. Preserve historical drill results and keep sensitive lab details out of Git. No other repository changes.
 
 ## 7. Verification
 

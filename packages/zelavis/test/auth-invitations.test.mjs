@@ -222,8 +222,8 @@ test("Platform and App invitations use the same HTTP, SDK and CLI operations and
   const client = (token) => createZelavisClient({ baseUrl: origin, fetch: through, headers: token && { authorization: `Bearer ${token}` } });
   const ownerToken = (await client().auth.bootstrap.claim({ bootstrapToken: BOOTSTRAP, username: "owner", password: PASSWORD })).tokens.accessToken;
   const owner = client(ownerToken);
-  const app = await owner.projects.create({ id: "first-app", name: "First App", recipeName: "@zelavis/app" });
-  await owner.projects.create({ id: "other-app", name: "Other App", recipeName: "@zelavis/app", start: false });
+  const app = await owner.projects.create({ id: "first-app", name: "First App" });
+  await owner.projects.create({ id: "other-app", name: "Other App", start: false });
 
   const settings = (smtp, linkBaseUrl) => ({
     expectedRevision: 0, mode: "smtp", from: { address: "invites@example.test" },

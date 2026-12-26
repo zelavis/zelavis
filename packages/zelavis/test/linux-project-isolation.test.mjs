@@ -9,13 +9,11 @@ import { withSignedOperation } from "./_signed-operation.mjs";
 
 // Run only in a disposable Linux system installation with this exact engine staged.
 if (process.env.ZELAVIS_QUALIFY_LINUX === "1") test("signed Hardened Linux App survives restart inside the effective systemd sandbox", async () => {
-  const { version } = JSON.parse(await readFile(new URL("../services/zelavis-app/package.json", import.meta.url)));
   const id = "qualification-" + randomUUID();
   const key = createHash("sha256").update(id).digest("hex").slice(0, 24);
   const unit = "zelavis-hardened-" + key + ".service";
   const project = {
     id, name: id, kind: "zelavis", runtimeKind: "native", isolationMode: "hardened-os", engineVersion: ZELAVIS_VERSION,
-    recipe: { name: "@zelavis/app", version, specifier: "@zelavis/app", title: "Test", runtimeKinds: ["native"] },
   };
   await withSignedOperation(HARDENED_PROJECT_OPERATION, async execute => {
     const { driver, probe } = createHardenedProjectRuntime({ execute, supportsLocalProjects: true });

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile, writeFile, rm, cp, mkdir } from "node:fs/promises";
+import { access, mkdtemp, readFile, writeFile, rm, cp, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Zelavis } from "../dist/index.js";
+import { createMemorySystemStore, zelavis, Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
-import { resolveBundledServiceDirectory } from "../dist/adapters/services/local-services.js";
+import { createLocalProjectRuntime } from "../dist/adapters/projects/_local-project-runtime.js";
 import {
   ensureRecipeArtifact,
   loadRecipeArtifact,
@@ -23,20 +23,29 @@ async function scratch() {
   return root;
 }
 
-async function bundledApp() {
-  const directory = resolveBundledServiceDirectory("@zelavis/app");
-  const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
+async function fixtureRecipe(name = "@acme/widget", version = "1.2.3") {
+  const directory = join(await scratch(), "fixture-recipe");
+  await mkdir(join(directory, "dist"), { recursive: true });
+  const manifest = {
+    name,
+    version,
+    type: "module",
+    exports: { ".": "./dist/index.js" },
+    zelavis: { kind: "app", namespace: "widget", project: { runtimeKinds: ["native"] } },
+  };
+  await writeFile(join(directory, "package.json"), JSON.stringify(manifest));
+  await writeFile(join(directory, "dist", "index.js"), "export function register() {}\n");
   return { directory, manifest };
 }
 
 test("a materialized recipe loads only when it matches its locked digest", async () => {
   const data = await scratch();
-  const { directory, manifest } = await bundledApp();
+  const { directory, manifest } = await fixtureRecipe();
   const { digest } = await materializeRecipeArtifact(directory, data);
   const lock = { name: manifest.name, version: manifest.version, digest };
 
   const { service } = await loadRecipeArtifact(data, lock);
-  assert.equal(service.name, "@zelavis/app");
+  assert.equal(service.name, "@acme/widget");
   assert.equal(service.version, manifest.version);
 
   // Modified code is refused, not run.
@@ -47,7 +56,7 @@ test("a materialized recipe loads only when it matches its locked digest", async
 
 test("a lock for a different version than the artifact is refused", async () => {
   const data = await scratch();
-  const { directory, manifest } = await bundledApp();
+  const { directory, manifest } = await fixtureRecipe();
   const { digest } = await materializeRecipeArtifact(directory, data);
 
   await assert.rejects(
@@ -70,7 +79,7 @@ test("a digest depends on file contents, not directory order", async () => {
   assert.notEqual(await digestArtifactDirectory(a), await digestArtifactDirectory(b));
 });
 
-test("a new Project freezes its recipe and keeps running it when the Platform's copy differs", async () => {
+test("a native Project creates no recipe directory and freezes no recipe artifact", async () => {
   const data = await scratch();
   const zv = new Zelavis({ adapter: nodeAdapter({ dataDirectory: data }) });
   test.after(() => zv.close());
@@ -79,11 +88,46 @@ test("a new Project freezes its recipe and keeps running it when the Platform's 
     new Request("http://localhost/zelavis/api/v1/runtime/projects", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: "frozen", name: "Frozen", recipeName: "@zelavis/app", start: true }),
+      body: JSON.stringify({ id: "direct", name: "Direct", start: true }),
     }),
     OWNER,
   );
   assert.equal(created.status, 201);
+  const project = (await created.json()).project;
+  assert.equal(project.kind, "zelavis");
+  assert.equal("recipe" in project, false);
+  const projectFile = join(data, "projects", "direct", "project.json");
+  const record = JSON.parse(await readFile(projectFile, "utf8"));
+  assert.equal(record.engine.createdWith, (await import("../dist/version.js")).ZELAVIS_VERSION);
+  assert.equal("recipe" in record, false);
+  await assert.rejects(() => access(join(data, "projects", "direct", ".zelavis", "recipe")), { code: "ENOENT" });
+});
+
+test("a new recipe Project freezes its recipe and keeps running it when the Platform's copy differs", async () => {
+  const data = await scratch();
+  const { directory: recipeDir } = await fixtureRecipe("@acme/frozen", "1.0.0");
+  const systemStore = createMemorySystemStore();
+  const driver = createLocalProjectRuntime({
+    directory: join(data, "projects"),
+    recipeRuntimes: { trusted: () => true },
+    recipePackageDirectory: (name) => name === "@acme/frozen" ? recipeDir : undefined,
+  });
+  const zv = await zelavis({
+    systemStore,
+    projectRuntime: driver,
+    serviceRegistry: { catalog: [{ service: { name: "@acme/frozen", version: "1.0.0", kind: "app", project: { runtimeKinds: ["native"] } }, specifier: "@acme/frozen", status: "available", source: "community" }] },
+  });
+  test.after(() => zv.close());
+
+  const created = await zv.fetch(
+    new Request("http://localhost/zelavis/api/v1/runtime/projects", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "frozen", name: "Frozen", recipeName: "@acme/frozen", start: true }),
+    }),
+    OWNER,
+  );
+  assert.equal(created.status, 201, await created.clone().text());
 
   const projectFile = join(data, "projects", "frozen", "project.json");
   const record = JSON.parse(await readFile(projectFile, "utf8"));
@@ -94,17 +138,11 @@ test("a new Project freezes its recipe and keeps running it when the Platform's 
   );
   assert.equal(packaged.version, record.recipe.version);
 
-  // Change the synthetic historical fixture only after the ordinary lifecycle
-  // has stopped it. Editing a live lock bypasses its permit and races status
-  // reconciliation, which may persist the still-running selection over it.
   const stopped = await zv.fetch(new Request("http://localhost/zelavis/api/v1/runtime/projects/frozen/stop", {
     method: "POST", headers: { "content-type": "application/json" }, body: "{}",
   }), OWNER);
   assert.equal(stopped.status, 200);
 
-  // Simulate the Platform having moved on since this Project was created: its
-  // frozen recipe is an older release that the Platform no longer bundles. The
-  // System Store's lock and the descriptor both say so.
   const artifactRoot = join(data, "projects", "frozen", ".zelavis");
   const older = { ...packaged, version: "0.9.0" };
   await writeFile(join(artifactRoot, "recipe", "package", "package.json"), JSON.stringify(older));
@@ -113,15 +151,12 @@ test("a new Project freezes its recipe and keeps running it when the Platform's 
   record.recipe.artifact = { digest };
   record.engine = { createdWith: "0.0.9-engine" };
   await writeFile(projectFile, JSON.stringify(record, null, 2));
-  const systemStore = zv.platform.resources.systemStore;
   const stored = await systemStore.get("projects", "frozen");
   await systemStore.set("projects", "frozen", {
     ...stored.value,
     recipe: { ...stored.value.recipe, version: "0.9.0" },
   });
 
-  // Restart the Project: it must run the frozen 0.9.0, though this Platform
-  // bundles a different version.
   const restarted = await zv.fetch(
     new Request("http://localhost/zelavis/api/v1/runtime/projects/frozen/restart", {
       method: "POST",
@@ -136,31 +171,38 @@ test("a new Project freezes its recipe and keeps running it when the Platform's 
     OWNER,
   );
   const registry = (await config.json()).serviceRegistry;
-  const app = registry.find((service) => service.name === "@zelavis/app");
-  assert.equal(app?.version, "0.9.0");
-  // A later Platform never rewrites which engine created the Project.
+  const found = registry.find((service) => service.name === "@acme/frozen");
+  assert.equal(found?.version, "0.9.0");
   const after = JSON.parse(await readFile(projectFile, "utf8"));
   assert.equal(after.engine.createdWith, "0.0.9-engine");
 });
 
 test("a Project locked to a version this Platform no longer ships, with no frozen copy, fails to prepare and says why", async () => {
   const data = await scratch();
-  const zv = new Zelavis({ adapter: nodeAdapter({ dataDirectory: data }) });
+  const { directory: recipeDir } = await fixtureRecipe("@acme/legacy", "1.0.0");
+  const systemStore = createMemorySystemStore();
+  const driver = createLocalProjectRuntime({
+    directory: join(data, "projects"),
+    recipeRuntimes: { trusted: () => true },
+    recipePackageDirectory: (name, version) => name === "@acme/legacy" && (!version || version === "1.0.0") ? recipeDir : undefined,
+  });
+  const zv = await zelavis({
+    systemStore,
+    projectRuntime: driver,
+    serviceRegistry: { catalog: [{ service: { name: "@acme/legacy", version: "1.0.0", kind: "app", project: { runtimeKinds: ["native"] } }, specifier: "@acme/legacy", status: "available", source: "community" }] },
+  });
   test.after(() => zv.close());
   const call = (path, init) => zv.fetch(
     new Request(`http://localhost/zelavis/api/v1/runtime/projects${path}`, init), OWNER);
   const created = await call("", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id: "legacy", name: "Legacy", recipeName: "@zelavis/app", start: true }),
+    body: JSON.stringify({ id: "legacy", name: "Legacy", recipeName: "@acme/legacy", start: true }),
   });
-  assert.equal(created.status, 201);
+  assert.equal(created.status, 201, await created.clone().text());
 
-  // Stop before editing this fixture outside the lifecycle API. Otherwise
-  // reconciliation can legitimately persist the still-running recipe lock.
   const stopped = await call("/legacy/stop", { method: "POST" });
   assert.equal(stopped.status, 200, await stopped.clone().text());
 
-  // An unavailable recipe lock without a frozen artifact must be refused.
   const directory = join(data, "projects", "legacy");
   const projectFile = join(directory, "project.json");
   const record = JSON.parse(await readFile(projectFile, "utf8"));
@@ -168,7 +210,6 @@ test("a Project locked to a version this Platform no longer ships, with no froze
   record.recipe.version = "0.0.1-old";
   await writeFile(projectFile, JSON.stringify(record, null, 2));
   await rm(join(directory, ".zelavis", "recipe"), { recursive: true, force: true });
-  const systemStore = zv.platform.resources.systemStore;
   const stored = await systemStore.get("projects", "legacy");
   const lock = { ...stored.value.recipe, version: "0.0.1-old" };
   delete lock.artifact;
@@ -187,7 +228,7 @@ test("a Project locked to a version this Platform no longer ships, with no froze
 
 test("a recipe the marketplace offered but this install never installed is fetched at its exact locked version", async () => {
   const root = await scratch();
-  const { directory, manifest } = await bundledApp();
+  const { directory, manifest } = await fixtureRecipe();
   const asked = [];
   // Nothing local has it: the first (name-only) question finds nothing, the second names the version.
   const supply = async (name, version) => { asked.push([name, version]); return version ? directory : undefined; };

@@ -213,6 +213,7 @@ export function forwardProjectSiteRequest(
     readonly projects: Pick<ZelavisProjectManager, "listOwned">;
     readonly project: {
       readonly id: string;
+      readonly kind?: string;
       readonly recipe?: { readonly name: string; readonly managed?: unknown };
       readonly runtime: { readonly status: string; readonly url?: string };
     };
@@ -227,7 +228,7 @@ export function forwardProjectSiteRequest(
   const url = new URL(request.url);
   const protectedCookies = new Set([PLATFORM_ACCESS_COOKIE, PLATFORM_REFRESH_COOKIE, ...(options.protectedCookieNames ?? [])]);
   const isProtectedCookie = (name: string) => protectedCookies.has(name) || name.toLowerCase().startsWith("zelavis_app_");
-  const auth = options.canonicalPath !== false && project.recipe?.name === "@zelavis/app" && !project.recipe.managed
+  const auth = options.canonicalPath !== false && project.kind === "zelavis" && project.recipe === undefined
     ? classifyProjectPublicAuthIngress(request.method, url.pathname)
     : undefined;
 

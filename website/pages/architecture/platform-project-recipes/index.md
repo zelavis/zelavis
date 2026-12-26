@@ -80,13 +80,13 @@ groups rather than as a service. `@zelavis/marketplace`, `@zelavis/auth` and
 folder and loaded through the same manifest loader as installed packages.
 None is a second backend framework.
 
-The official Project recipe is `@zelavis/app`, a real `kind: "app"` package at
-`packages/zelavis/services/zelavis-app` that is bundled and released with the
-Platform at the same version. It carries identity, menu and defaults for a Project
-built on the built-in App stack (`zelavis/app`, implemented in
-`packages/zelavis/src/app`). Recipes for other software, such as
-`@zelavis/wordpress`, are separate packages installed through the marketplace and
-may ship their own runtime; see [Recipe Runtimes and Managed Apps](/architecture/recipe-runtimes/).
+Native Zelavis Projects (`kind: "zelavis"`, `runtimeKind: "native"`) run the
+`zelavis` engine directly in the Project role with one exact `engineVersion` and
+no recipe package or separate recipe version. It runs on the built-in App stack
+(`zelavis/app`, implemented in `packages/zelavis/src/app`). Recipes for other
+software, such as `@zelavis/wordpress`, are separate packages installed through
+the marketplace and may ship their own runtime; see
+[Recipe Runtimes and Managed Apps](/architecture/recipe-runtimes/).
 
 The current runtime exposes available Project recipes through:
 
@@ -171,7 +171,7 @@ single-use authority and a fenced worker Agent; see
 Implemented now:
 
 - `kind: "app"` Project recipes in the service contract
-- the official `@zelavis/app` recipe, bundled with the Platform
+- direct native Zelavis Projects (`kind: "zelavis"`) pinned to one exact `engineVersion`
 - recipes installed from the marketplace, including ones that ship their own runtime
 - frozen recipe artifacts verified by digest, and explicit recipe upgrade
 - remote Project start through a fenced worker Agent
@@ -199,9 +199,8 @@ Do not move existing project data into the System Store and do not use
 
 A Project runtime is the same composition as the Platform with `role: "project"`.
 It composes Auth, Database and Workloads as native subsystems; its accounts
-live in the Project's own database rather than the Platform's identity database. The
-official `@zelavis/app` recipe supplies identity, menu and defaults but mounts no
-backend itself. Each Project also has its own services folder inside its
+live in the Project's own database rather than the Platform's identity database. Native
+Zelavis Projects carry no recipe lock. Each Project also has its own services folder inside its
 `.zelavis` data root, discovered and loaded like the Platform's, so packages
 installed into a Project belong to that Project alone.
 

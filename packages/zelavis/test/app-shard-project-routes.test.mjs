@@ -69,7 +69,7 @@ test("a Project's shard channel honours only its current writer, reissues after 
   trust = (await store.get("fabric.agent-trust.v1", "platform")).value;
   const secret = await loadPlatformMasterSecret(store);
 
-  const created = await asOwner("POST", "/projects", { id: "shardp", name: "Shard Project", recipeName: "@zelavis/app", start: true });
+  const created = await asOwner("POST", "/projects", { id: "shardp", name: "Shard Project", start: true });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const running = () => until(async () => (await asOwner("GET", "/projects/shardp")).body?.project, (project) => project?.runtime?.status === "running", "the Project to run");
   await running();

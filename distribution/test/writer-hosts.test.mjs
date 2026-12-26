@@ -392,7 +392,7 @@ test("remote-to-remote two-promotion failover (A -> B -> A) across two authentic
   assert.ok([401, 403].includes(anonLease.status), "unauthorized writer-lease access must be denied");
 
   // Create lease-guarded Project on Platform C -> placed on remote Agent A with standby on remote Agent B
-  const created = await json("POST", "/projects", { id: "leased", name: "Leased", recipeName: "@zelavis/app", start: true });
+  const created = await json("POST", "/projects", { id: "leased", name: "Leased", start: true });
   assert.equal(created.status, 201, JSON.stringify(created.body));
 
   const initialProject = await until(

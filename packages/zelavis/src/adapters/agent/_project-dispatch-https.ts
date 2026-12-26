@@ -28,6 +28,7 @@ import { createArtifactDigest, type ZelavisArtifactDigest } from "../../core/art
 import { packRemoteProjectSnapshot } from "./_remote-project-snapshot.js";
 import { signAppShardAccess, signAppShardGrant, APP_SHARD_ACCESS_MAX_MS, APP_SHARD_GRANT_MAX_MS } from "../../core/agent/app-shard-grant.js";
 import type { RemoteShardHost } from "./_remote-shard-host.js";
+import { isStorageEngine, type EngineName } from "../../db/storage-engine.js";
 import {
   signRemotePlacementGrant,
   type RemotePlacementRecord,
@@ -169,8 +170,10 @@ export function createProjectDispatchHttpsServer(options: {
   const handle = (request: IncomingMessage, response: ServerResponse) => Effect.gen(function* () {
     if (request.method === "GET" && request.url === "/v1/health") {
       const measured = options.capacity ? yield* Effect.result(integration(() => options.capacity!())) : undefined;
+      const advertisedEngines = options.shards?.storageEngines;
       reply(response, 200, JSON.stringify({ agentId: options.agentId, nodeId: options.nodeId, ready: options.isReady?.() ?? true,
         ...(options.httpReplicas ? { replicaArtifacts: options.httpReplicas.artifacts } : {}),
+        ...(advertisedEngines ? { storageEngines: advertisedEngines } : {}),
         ...(options.shards?.rocksdb ? { rocksdb: true } : {}),
         ...(measured && Result.isSuccess(measured) ? { capacity: measured.success } : {}) }));
       return;
@@ -418,13 +421,23 @@ export function probeProjectAgent(destination: NodeDestination,
       response.once("end", () => {
         try {
           const body = parseJson(Buffer.concat(chunks).toString("utf8"), objectFields<{
-            agentId?: unknown; nodeId?: unknown; ready?: unknown; capacity?: unknown; replicaArtifacts?: unknown; rocksdb?: unknown;
+            agentId?: unknown; nodeId?: unknown; ready?: unknown; capacity?: unknown; replicaArtifacts?: unknown;
+            rocksdb?: unknown; storageEngines?: unknown;
           }>({agentId: optional(isUnknown), nodeId: optional(isUnknown), ready: optional(isUnknown), replicaArtifacts: optional(isUnknown),
-            capacity: optional(isUnknown), rocksdb: optional(isUnknown)}));
+            capacity: optional(isUnknown), rocksdb: optional(isUnknown), storageEngines: optional(isUnknown)}));
           const ready = response.statusCode === 200 && body.agentId === destination.agentId &&
             body.nodeId === nodeId && body.ready === true;
           const capacity = ready ? capacityOf(body.capacity) : undefined;
-          resolve({ ready, ...(capacity ? { capacity } : {}), ...(ready && body.rocksdb === true ? { rocksdb: true } : {}),
+          const engines: EngineName[] = [];
+          if (ready && Array.isArray(body.storageEngines)) {
+            for (const entry of body.storageEngines) {
+              if (isStorageEngine(entry) && !engines.includes(entry)) engines.push(entry);
+            }
+          }
+          if (ready && body.rocksdb === true && !engines.includes("rocksdb")) engines.push("rocksdb");
+          resolve({ ready, ...(capacity ? { capacity } : {}),
+            ...(engines.length > 0 ? { storageEngines: engines } : {}),
+            ...(engines.includes("rocksdb") ? { rocksdb: true } : {}),
             ...(ready && validArtifacts(body.replicaArtifacts) ?
             { replicaArtifacts: body.replicaArtifacts } : {}) });
         } catch { resolve({ ready: false }); }

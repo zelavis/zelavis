@@ -1,0 +1,141 @@
+{
+  "release": "@zelavis/hosting@1.0.0-alpha.1 on zelavis@2.0.0-alpha.47",
+  "hosting_plans": [
+    {
+      "id": "starter",
+      "data": {
+        "current": {
+          "title": "Starter",
+          "price": {
+            "amount": 1200,
+            "currency": "usd",
+            "interval": "month"
+          },
+          "projectPermissions": [
+            "project.delete",
+            "project.logs.read",
+            "project.runtime.manage",
+            "project.view"
+          ],
+          "active": true,
+          "id": "starter",
+          "updatedAt": "2026-12-25T16:30:16.592Z",
+          "limits": {
+            "projects": 2,
+            "recipes": [
+              "@zelavis/app"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "anything",
+      "data": {
+        "current": {
+          "title": "Anything",
+          "price": {
+            "amount": 1200,
+            "currency": "usd",
+            "interval": "month"
+          },
+          "projectPermissions": [
+            "project.delete",
+            "project.logs.read",
+            "project.runtime.manage",
+            "project.view"
+          ],
+          "active": true,
+          "id": "anything",
+          "updatedAt": "2026-12-25T16:30:16.592Z",
+          "limits": {
+            "projects": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "wordpress",
+      "data": {
+        "current": {
+          "title": "WordPress",
+          "price": {
+            "amount": 1200,
+            "currency": "usd",
+            "interval": "month"
+          },
+          "projectPermissions": [
+            "project.delete",
+            "project.logs.read",
+            "project.runtime.manage",
+            "project.view"
+          ],
+          "active": true,
+          "id": "wordpress",
+          "updatedAt": "2026-12-25T16:30:16.592Z",
+          "limits": {
+            "projects": 1,
+            "recipes": [
+              "@zelavis/wordpress"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "mixed",
+      "data": {
+        "current": {
+          "title": "Mixed",
+          "price": {
+            "amount": 1200,
+            "currency": "usd",
+            "interval": "month"
+          },
+          "projectPermissions": [
+            "project.delete",
+            "project.logs.read",
+            "project.runtime.manage",
+            "project.view"
+          ],
+          "active": true,
+          "id": "mixed",
+          "updatedAt": "2026-12-25T16:30:16.592Z",
+          "limits": {
+            "projects": 1,
+            "recipes": [
+              "@zelavis/app",
+              "@zelavis/wordpress"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "hosting_provisions": [
+    {
+      "id": "h-e4lhq7l3gqrs",
+      "data": {
+        "principalId": "858d38fdd6ad3f86997a4066f47821ef",
+        "projectId": "h-e4lhq7l3gqrs",
+        "name": "One",
+        "recipeName": "@zelavis/app",
+        "state": "granted",
+        "createdAt": "2026-12-25T16:30:16.593Z",
+        "updatedAt": "2026-12-25T16:30:16.593Z"
+      }
+    },
+    {
+      "id": "h-tuopsk452kce",
+      "data": {
+        "principalId": "858d38fdd6ad3f86997a4066f47821ef",
+        "projectId": "h-tuopsk452kce",
+        "name": "Two",
+        "recipeName": "@zelavis/app",
+        "state": "granted",
+        "createdAt": "2026-12-25T16:30:16.593Z",
+        "updatedAt": "2026-12-25T16:30:16.593Z"
+      }
+    }
+  ]
+}

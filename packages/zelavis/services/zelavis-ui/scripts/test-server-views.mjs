@@ -17,7 +17,7 @@ const hasFuzorIcon = existsSync(new URL("../node_modules/fuzor/dist/ui/component
 
 let revision = 1, saved = 0, denySave = false;
 const documents = [{ id: "row-a", version: 1, data: { title: "Server A", count: 1, "literal.key": true, ["__proto__"]: { independent: true }, constructor: "database field" } }, { id: "row-b", version: 1, data: { title: "Server B", count: 2 } }];
-const project = { id: "view-lab", name: "View laboratory", recipe: { name: "@zelavis/app" }, runtime: { status: "running" } };
+const project = { id: "view-lab", name: "View laboratory", kind: "zelavis", engineVersion: "2.0.0-alpha.47", runtime: { status: "running" } };
 const api = "/zelavis/api/v1", proxy = `${api}/runtime/projects/view-lab/proxy${api}`;
 const fixtureService = { name: "@fixture/page", scope: "extension", status: "installed", apiPath: `${api}/plugins/fixture`, menus: [{ title: "Fixture page", path: "/fixture/page", page: { src: `${api}/runtime/service-page-assets/%40fixture%2Fpage/dist/dashboard.html` } }] };
 let schemas = [{ collection: "articles", version: 1, active: true, description: "Articles for editors.", interfaces: { lenses: { custom: false } }, fields: [{ name: "title", field: { _tag: "TextField", label: "Article title", required: true } }, { name: "count", field: { _tag: "IntegerField", label: "Article count", required: false } }] }];

@@ -18,9 +18,8 @@ import { httpShardChannel, type ShardChannel } from "./shard-authority-http.js";
 import type { ShardPlacementHost, ShardReplicaLocation } from "./shard-placement.js";
 import { makeDatabase, type DatabaseApi, type MakeDatabaseOptions } from "./database.js";
 import { StoreError } from "./errors.js";
-import { isStorageEngine, type EngineName } from "./storage-engine.js";
-import { makeNodeSqliteStore } from "./engines/node-sqlite.js";
-import { makeRocksdbJsStore, rocksdbSupportsPower } from "./engines/rocksdb-js.js";
+import { DEFAULT_STORAGE_ENGINE, STORAGE_ENGINES, isStorageEngine, type EngineName } from "./storage-engine.js";
+import { getLocalStorageEngine, shardStoragePath } from "./engines/registry.js";
 import { imagesHost } from "./node-images.js";
 import { backupsHost, databaseComponent, type BackupComponent, type DatabaseBackupsHost } from "./node-backups.js";
 import { runtimeApiFor, type DatabaseRuntimeApi, type StorageChoiceHost } from "./runtime-api.js";
@@ -108,12 +107,8 @@ const openLocalShardWith = (
   directory: string,
 ): ShardOpener => {
   const durability = engine?.durability ?? "crash";
-  switch (engine?.name ?? "sqlite") {
-    case "rocksdb":
-      return (shard, { origin }) => makeRocksdbJsStore(shard, directory, { origin, durability });
-    case "sqlite":
-      return (shard, { origin }) => makeNodeSqliteStore(shard, directory, { origin, durability });
-  }
+  const descriptor = getLocalStorageEngine(engine?.name ?? DEFAULT_STORAGE_ENGINE);
+  return (shard, { origin }) => descriptor.openShard(shard, directory, { origin, durability });
 };
 
 /** How long opening a shard on another Node may take before the open fails naming the shard. */
@@ -196,9 +191,9 @@ export type NodeDatabaseLease =
 export const openNodeDatabase = (
   options: OpenNodeDatabaseOptions,
 ): Promise<OpenNodeDatabase> => present(Effect.gen(function* (): Effect.fn.Return<OpenNodeDatabase, IntegrationFailure> {
-  const engine = options.engine?.name ?? "sqlite";
+  const engine = options.engine?.name ?? DEFAULT_STORAGE_ENGINE;
   if (!isStorageEngine(engine)) {
-    throw new TypeError(`Unsupported storage engine "${engine}". Choose sqlite or rocksdb.`);
+    throw new TypeError(`Unsupported storage engine "${engine}". Choose ${STORAGE_ENGINES.join(" or ")}.`);
   }
   if (options.engine && Object.keys(options.engine).some(key => key !== "name" && key !== "durability")) {
     throw new TypeError("Unknown storage engine option; this host accepts name and durability.");
@@ -210,7 +205,8 @@ export const openNodeDatabase = (
     throw new TypeError(`Unsupported durability "${String(durability)}". Choose crash or power.`);
   }
   const effectiveDurability: KvDurability = durability;
-  const canUsePower = engine !== "rocksdb" || (yield* integrationValue(Effect.runPromise(rocksdbSupportsPower)));
+  const descriptor = getLocalStorageEngine(engine);
+  const canUsePower = yield* integrationValue(Effect.runPromise(descriptor.supportsPowerDurability));
   if (options.lease !== undefined) {
     const locations = readShardLocations(options.directory);
     if (locations.remote.length > 0 || locations.replicas.length > 0) {
@@ -294,7 +290,7 @@ export const openNodeDatabase = (
       ...(options.leases === undefined ? {} : { leases: options.leases }),
       ...(options.nodeId === undefined ? {} : { nodeId: options.nodeId }),
       storage: { engine, durability: effectiveDurability },
-      storageChoice: storageChoiceFor(options.directory, engine, effectiveDurability, canUsePower),
+      storageChoice: storageChoiceFor(options.directory, engine, effectiveDurability, canUsePower, descriptor.powerDurabilityUnavailableReason),
       // Beside the shards, so a database moved with its directory takes its images along.
       images: imagesHost(database, { directory: join(options.directory, "..", "images"), engine }),
     }),
@@ -362,14 +358,22 @@ const readStorageChoice = (directory: string): KvDurability | undefined => {
 };
 
 /** Reading and recording the durability this database opens with next. */
-const storageChoiceFor = (directory: string, engine: EngineName, running: KvDurability, canUsePower: boolean): StorageChoiceHost => ({
+const storageChoiceFor = (
+  directory: string,
+  engine: EngineName,
+  running: KvDurability,
+  canUsePower: boolean,
+  powerUnavailableReason?: string,
+): StorageChoiceHost => ({
   get: () => {
     const next = readStorageChoice(directory) ?? running;
     return { engine, durability: running, ...(next !== running ? { pending: next } : {}) };
   },
   set: (durability) => {
     if (durability !== "crash" && durability !== "power") throw new TypeError(`Durability is crash or power, not "${String(durability)}".`);
-    if (durability === "power" && !canUsePower) throw new TypeError("rocksdb power durability requires a binding with syncWal; upgrade @harperfast/rocksdb-js");
+    if (durability === "power" && !canUsePower) {
+      throw new TypeError(powerUnavailableReason ?? `${engine} does not support power durability on this host`);
+    }
     const file = storageChoiceFile(directory);
     const temporary = `${file}.${process.pid}`;
     writeFileSync(temporary, JSON.stringify({ durability }), { mode: 0o600 });
@@ -380,6 +384,6 @@ const storageChoiceFor = (directory: string, engine: EngineName, running: KvDura
 
 /** The file a SQLite-family shard occupies, for hosts that report storage. */
 export const shardFilePath = (directory: string, shard: ShardId): string =>
-  join(directory, `${shard}.sqlite`);
+  shardStoragePath(directory, shard, DEFAULT_STORAGE_ENGINE);
 
-export { DEFAULT_LOCAL_SHARDS, TOPOLOGY_SHARD };
+export { DEFAULT_LOCAL_SHARDS, TOPOLOGY_SHARD, shardStoragePath };
