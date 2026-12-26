@@ -19,7 +19,7 @@ test("the manifest pins one DokuWiki release and declares the two things this re
   assert.deepEqual(install.directories, [{ name: "site", path: "site", backup: "files" }], "the wiki is files, copied as they are by a backup");
   for (const software of install.software) {
     assert.match(software.sha256, /^[0-9a-f]{64}$/);
-    assert.match(software.archive, /^https:\/\/download\.dokuwiki\.org\/src\/dokuwiki\/dokuwiki-[\d-]+[a-z]?\.tgz$/);
+    assert.match(software.archive, /^https:\/\/github\.com\/dokuwiki\/dokuwiki\/releases\/download\/release-([\d-]+[a-z]?)\/dokuwiki-\1\.tgz$/);
   }
   assert.equal(manifest.zelavis.project.managed.adminTitle, "DokuWiki");
   assert.match(manifest.zelavis.project.managed.adminPath, /^\/[A-Za-z0-9._\/-]*$/, "the Platform accepts a plain absolute path only");

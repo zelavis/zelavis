@@ -29,7 +29,7 @@ printf '[Service]\nEnvironment=ZELAVIS_OFFICIAL_SERVICES_DIR=/workspace/zelavis-
 systemctl daemon-reload
 systemctl restart zelavis.service
 for attempt in $(seq 1 60); do curl -fsS --max-time 2 http://127.0.0.1:3000/zelavis/api/v1/auth/bootstrap >/dev/null && break; sleep 1; done
-"$NODE" /workspace/zelavis-services/wordpress/scripts/check-wordpress-provisioning.mjs claim
+"$NODE" /workspace/distribution/scripts/check-installation.mjs claim
 chown zelavis:zelavis /var/lib/zelavis/qualification-session
 chown zelavis:zelavis /srv/offsite
 runuser -u zelavis -- env ZELAVIS_PROVISIONING_DISPOSABLE=1 "$NODE" /workspace/distribution/scripts/qualify-backups.mjs "$ROLE"

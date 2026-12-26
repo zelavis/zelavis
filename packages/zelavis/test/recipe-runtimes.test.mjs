@@ -147,6 +147,13 @@ test("runtime commands select method-specific builds and declared host fallbacks
   });
 });
 
+test("a missing requirement names the smallest package set that provides it", async () => {
+  const { packageSetProviding } = await import("../dist/project-host-packages.js");
+  assert.equal(packageSetProviding(["mariadb"]), "mariadb-server", "an app missing a database is not sent to a web server and PHP");
+  assert.equal(packageSetProviding(["nginx", "mariadb"]), "wordpress-stack");
+  assert.equal(packageSetProviding(["node"]), undefined);
+});
+
 test("a package set is not offered where the recipe brings what it would install", async () => {
   const { neededHostPackages } = await import("../dist/project-host-packages.js");
   const database = ["mariadbd", "mariadb"].map((command) => ({ command, hostRequirement: "mariadb", methods: ["native"], downloads: { "linux-x86_64": {} } }));

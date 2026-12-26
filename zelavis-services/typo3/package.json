@@ -54,6 +54,12 @@
             "archive": "https://cdn.typo3.com/typo3/13.4.36/typo3_src-13.4.36.tar.gz",
             "sha256": "49aed89d1d90e2919c4fcc05d6fea95b8b693d3481589d74ed5215084c3fce3b",
             "maxBytes": 134217728
+          },
+          {
+            "version": "13.4.42",
+            "archive": "https://cdn.typo3.com/typo3/13.4.42/typo3_src-13.4.42.tar.gz",
+            "sha256": "3d64f5a783a01567e96fe35b853fef92de5b708d8864271662c872c38ca16140",
+            "maxBytes": 134217728
           }
         ],
         "runtimes": [

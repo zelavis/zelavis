@@ -19,7 +19,7 @@ test("DokuWiki runs from its own PHP and Caddy on a host that has neither", { sk
   const agent = createLocalAgentProcessRunner({ stateDirectory: join(directory, ".agent-processes") });
   const driver = createRecipeProjectRuntime({ name: "native-dokuwiki", description: "real stack", directory, packageDirectory, agent });
   t.after(async () => { await driver.stop("wiki").catch(() => undefined); await driver.close().catch(() => undefined); await agent.close(); await rm(base, { recursive: true, force: true }); });
-  const software = manifest.zelavis.project.install.software[0].version;
+  const software = manifest.zelavis.project.install.software.at(-1).version;
   const project = {
     id: "wiki", name: "wiki", kind: "dokuwiki", runtimeKind: "native", desiredState: "running", capabilities: {}, runtime: { driver: "x", status: "provisioning" },
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),

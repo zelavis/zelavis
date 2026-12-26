@@ -204,11 +204,12 @@ versions, digest-pinned OCI declarations and supervised process plans.
 an unavailable explicit choice. Projects lock the method and software version.
 An OCI method also locks its image digest and HTTP port.
 WordPress remains a managed app with hosting-style controls; it does not mount
-Zelavis App database/auth/content services. Maintainers can refresh the recipe
-pin from the official WordPress version API with:
+Zelavis App database/auth/content services. Maintainers compare every app recipe
+with its official source, and pin newer releases, with:
 
 ```bash
-pnpm --filter @zelavis/wordpress update:wordpress
+pnpm apps:sources check
+pnpm apps:sources update
 ```
 
 ### Zelavis Isolation

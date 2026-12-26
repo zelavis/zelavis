@@ -10,7 +10,7 @@ test("root package.json wires release:qualify:native cleanly before release:qual
   const scripts = pkg.scripts ?? {};
   assert.equal(
     scripts["release:qualify:native"],
-    "ZELAVIS_QUALIFY_NATIVE=1 bash zelavis-services/wordpress/scripts/wordpress-provisioning-container.sh",
+    "ZELAVIS_QUALIFY_NATIVE=1 bash distribution/scripts/qualify-apps.sh",
   );
   assert.ok(scripts["release:check"], "release:check must exist");
   const nativeIndex = scripts["release:check"].indexOf("pnpm run release:qualify:native");
@@ -38,12 +38,12 @@ test("root package.json wires release:qualify:native cleanly before release:qual
 });
 
 test("provisioning container rejects conflicting overrides when ZELAVIS_QUALIFY_NATIVE=1", async () => {
-  const containerScript = await readFile(repoFile("zelavis-services/wordpress/scripts/wordpress-provisioning-container.sh"), "utf8");
-  const hostScript = await readFile(repoFile("zelavis-services/wordpress/scripts/provisioning-host.sh"), "utf8");
+  const containerScript = await readFile(repoFile("distribution/scripts/qualify-apps.sh"), "utf8");
+  const hostScript = await readFile(repoFile("distribution/scripts/qualify-apps-host.sh"), "utf8");
   for (const variable of [
     "ZELAVIS_PROVISIONING_FROM_NPM",
     "ZELAVIS_QUALIFY_UPDATE",
-    "ZELAVIS_HARNESS_SKIP",
+    "ZELAVIS_QUALIFY_APPS",
     "ZELAVIS_QUALIFY_CANDIDATE_VERSION",
     "ZELAVIS_QUALIFY_AGENT_NEXT_VERSION",
   ]) {
@@ -51,12 +51,12 @@ test("provisioning container rejects conflicting overrides when ZELAVIS_QUALIFY_
     assert.ok(hostScript.includes(variable), `host script must guard ${variable}`);
   }
   assert.ok(containerScript.includes('ZELAVIS_QUALIFY_NATIVE=${ZELAVIS_QUALIFY_NATIVE:-}'));
-  assert.ok(hostScript.includes("check-runtime-handover.mjs cleanup"),
+  assert.ok(hostScript.includes('qualify-runtime-handover.mjs" cleanup'),
     "host script must run native handover cleanup after restart checks");
 });
 
 test("native handover harness verifies distinct sibling major, dual worker proofs, isolation, tamper refusal, rollback, and deferred cleanup", async () => {
-  const harness = await readFile(repoFile("zelavis-services/wordpress/scripts/check-runtime-handover.mjs"), "utf8");
+  const harness = await readFile(repoFile("distribution/scripts/qualify-runtime-handover.mjs"), "utf8");
   assert.ok(harness.includes("Number.MAX_SAFE_INTEGER - 3"), "must guard major version overflow");
   assert.ok(harness.includes("${major + 1}.0.0"), "must compute next major .0.0 sibling version");
   assert.ok(harness.includes("Refusing to overwrite existing release directory"), "must refuse existing sibling destination");

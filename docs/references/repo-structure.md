@@ -108,6 +108,9 @@ complete update from the previously installed release through the ordinary
 update action. Preserve data, Project locks, access URLs and rollback guarantees.
 The current pre-handover manual conversion is a known gap to eliminate; do not
 use it as precedent for future releases or add permanent legacy runtime paths.
+`distribution/scripts/qualify-apps.sh [app ...]` installs the packed candidate and runs each app's own check
+(`zelavis-services/<app>/scripts`). What the apps share (installing, claiming, the disposable server, the Platform
+handover) lives in `distribution/scripts`; an app's folder holds only what is about that app.
 The release gate `pnpm release:qualify:update` starts from the actual previous npm
 release in disposable Linux/systemd and qualifies the packed candidate with
 continuous dashboard/App/WordPress traffic. `pnpm release:qualify:conversion` also

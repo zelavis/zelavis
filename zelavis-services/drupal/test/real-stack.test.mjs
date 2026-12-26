@@ -20,7 +20,7 @@ test("Drupal runs from its own PHP, Caddy and MariaDB on a host that has none of
   const agent = createLocalAgentProcessRunner({ stateDirectory: join(directory, ".agent-processes") });
   const driver = createRecipeProjectRuntime({ name: "native-drupal", description: "real stack", directory, packageDirectory, agent });
   t.after(async () => { await driver.stop("site").catch(() => undefined); await driver.close().catch(() => undefined); await agent.close(); await rm(base, { recursive: true, force: true }); });
-  const software = manifest.zelavis.project.install.software[0].version;
+  const software = manifest.zelavis.project.install.software.at(-1).version;
   const project = {
     id: "site", name: "site", kind: "drupal", runtimeKind: "native", desiredState: "running", capabilities: {}, runtime: { driver: "x", status: "provisioning" },
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
@@ -48,7 +48,7 @@ test("Drupal's container method runs MariaDB from the pinned image and Drupal co
   const agent = createLocalAgentProcessRunner({ stateDirectory: join(directory, ".agent-processes") });
   const driver = createRecipeProjectRuntime({ name: "native-drupal", description: "real docker", directory, packageDirectory, agent });
   t.after(async () => { await driver.stop("site").catch(() => undefined); await driver.close().catch(() => undefined); await agent.close(); await rm(base, { recursive: true, force: true }); });
-  const software = manifest.zelavis.project.install.software[0].version;
+  const software = manifest.zelavis.project.install.software.at(-1).version;
   const project = {
     id: "site", name: "site", kind: "drupal", runtimeKind: "native", desiredState: "running", capabilities: {}, runtime: { driver: "x", status: "provisioning" },
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),

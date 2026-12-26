@@ -101,10 +101,16 @@ jobs:
       - name: Run the dashboard browser checks
         run: pnpm ci:ui
 
-  wordpress-provisioning:
-    name: WordPress provisioning
+  # One disposable server per app, so a failure names the app it belongs to and one app's download server being
+  # unreachable says nothing about the others. scripts/test/app-checks.test.mjs keeps the list complete.
+  app-installation:
+    name: App installation (${{ matrix.app }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [dokuwiki, drupal, joomla, prestashop, typo3, wordpress]
 
     steps:
       - name: Check out repository
@@ -128,8 +134,8 @@ jobs:
       # The packaged system installation uses a root host Agent and an
       # unprivileged zelavis service account. The harness checks both paths in
       # one disposable Debian/systemd container; no host services are changed.
-      - name: Qualify packaged WordPress installation
-        run: zelavis-services/wordpress/scripts/wordpress-provisioning-container.sh
+      - name: Qualify the packaged installation with this app
+        run: distribution/scripts/qualify-apps.sh ${{ matrix.app }}
 
   security:
     name: Dependency audit

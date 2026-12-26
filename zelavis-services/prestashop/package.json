@@ -54,6 +54,12 @@
             "archive": "https://github.com/PrestaShop/PrestaShop/releases/download/8.2.8/prestashop_8.2.8.zip",
             "sha256": "0d6931ed9ecb2636ae8024c5660bb72dc3c5f835738b79d3c1bda984e353598d",
             "maxBytes": 100663296
+          },
+          {
+            "version": "8.2.9",
+            "archive": "https://github.com/PrestaShop/PrestaShop/releases/download/8.2.9/prestashop_8.2.9.zip",
+            "sha256": "fdf5c1134404369d765a9f8c611af63da0d176c2d316a12f7725a84bd6bedf0d",
+            "maxBytes": 100663296
           }
         ],
         "runtimes": [

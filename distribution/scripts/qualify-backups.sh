@@ -6,7 +6,7 @@
 # disposable Debian/systemd, each with 2 CPUs and 4 GiB.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-IMAGE="${ZELAVIS_PROVISIONING_IMAGE:-zelavis-wordpress-systemd-test}"
+IMAGE="${ZELAVIS_PROVISIONING_IMAGE:-zelavis-systemd-test}"
 STAGE=$(mktemp -d "${TMPDIR:-/tmp}/zelavis-backups.XXXXXX")
 NAME="zelavis-backups-$(basename "$STAGE" | tr 'A-Z' 'a-z')"
 OFFSITE="$NAME-offsite"
@@ -17,7 +17,7 @@ cleanup() {
   rm -rf "$STAGE"
 }
 trap cleanup EXIT
-docker build -q -t "$IMAGE" -f "$REPO_ROOT/zelavis-services/wordpress/scripts/Dockerfile.provisioning" "$REPO_ROOT/zelavis-services/wordpress/scripts" >/dev/null
+docker build -q -t "$IMAGE" -f "$REPO_ROOT/distribution/scripts/Dockerfile.systemd" "$REPO_ROOT/distribution/scripts" >/dev/null
 (cd "$REPO_ROOT" && pnpm --filter zelavis pack --pack-destination "$STAGE" >/dev/null)
 mv "$STAGE"/zelavis-*.tgz "$STAGE/zelavis.tgz"
 docker volume create "$OFFSITE" >/dev/null

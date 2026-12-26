@@ -154,7 +154,7 @@ pnpm ci:ui:local
 
 macOS tests run directly on the Mac. Docker Desktop runs Linux containers; on
 Apple Silicon, native Linux containers are ARM64 and x64 requires emulation.
-The existing WordPress provisioning container script uses privileged Debian
+The app qualification script (`distribution/scripts/qualify-apps.sh`) uses privileged Debian
 with systemd: run it in an isolated disposable Linux environment on the VPS,
 after the required builds. Never run provisioning directly on the production
 host. Self-hosted runners remain optional and must not expose the everyday Mac

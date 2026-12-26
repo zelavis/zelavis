@@ -29,7 +29,7 @@ ready() { for _ in $(seq 1 120); do curl -fsS --max-time 2 http://127.0.0.1:3000
 check() { "/opt/zelavis/current/runtime/node/bin/node" --disable-warning=ExperimentalWarning /workspace/distribution/scripts/qualify-native-upgrade.mjs "$1" "$FROM" "$TO"; }
 back() { "/opt/zelavis/current/runtime/node/bin/node" /opt/zelavis/current/platform/dist/cli.js install --from-release "/opt/zelavis/releases/$FROM" --allow-downgrade --installed-by script "$@" > /opt/back.log 2>&1; }
 ready
-"/opt/zelavis/current/runtime/node/bin/node" /workspace/zelavis-services/wordpress/scripts/check-wordpress-provisioning.mjs claim
+"/opt/zelavis/current/runtime/node/bin/node" /workspace/distribution/scripts/check-installation.mjs claim
 check create
 
 if [ "$NUMBER" -lt 16 ]; then

@@ -178,8 +178,12 @@ The native, native-upgrade, update, conversion, history, backups, failover and s
 the installed ones) limited to 2 CPUs and 4 GiB. Run one gate at a time, never beside another gate or a build.
 `ZELAVIS_HARNESS_KEEP=1` keeps a failed guest for inspection.
 
+- **Apps (`distribution/scripts/qualify-apps.sh [app ...]`).** Installs the packed candidate and runs the check of each
+  named app, or of every app (`zelavis-services/<app>/scripts/check-<app>-provisioning.mjs`). `check-installation.mjs`
+  holds what every installation must prove whichever apps run on it. With WordPress, the Platform handover and rollback
+  run beside it. CI runs one job per app; `release:qualify:native` runs all of them on one server.
 - **Clean native release qualification (`pnpm run release:qualify:native`).** Runs on the packed candidate with no
-  source npm package and refuses `ZELAVIS_PROVISIONING_FROM_NPM`, `ZELAVIS_QUALIFY_UPDATE`, `ZELAVIS_HARNESS_SKIP`,
+  source npm package and refuses `ZELAVIS_PROVISIONING_FROM_NPM`, `ZELAVIS_QUALIFY_UPDATE`, `ZELAVIS_QUALIFY_APPS`,
   `ZELAVIS_QUALIFY_CANDIDATE_VERSION` and `ZELAVIS_QUALIFY_AGENT_NEXT_VERSION`. Creates two native Projects explicitly
   pinned to the candidate, seals a disposable next-major `.0.0` sibling release, verifies invalid/missing/tampered
   refusal before selection, runs independent versions simultaneously with distinct users and isolated document data,
@@ -903,7 +907,7 @@ macOS defaults to user mode. Linux system mode requires root and systemd.
 
 Default-instance Debian/systemd installation, Agent containment, Traefik ingress,
 updates, doctor and complete removal have release qualification tooling in
-`scripts/qualify-update.sh` and the WordPress provisioning harness. Run
+`scripts/qualify-update.sh` and `scripts/qualify-apps.sh`. Run
 `pnpm distribution:qualify:installer` for the Debian/Ubuntu installer-entry
 matrix and named-instance lifecycle, including running Apps, independent live
 updates and both removal orders. An APT repository and a published `.deb` are

@@ -1,5 +1,6 @@
 /**
- * Qualify the Joomla recipe on the disposable Debian/systemd installation the WordPress harness prepared:
+ * Qualify the Joomla recipe on the disposable Debian/systemd installation
+ * distribution/scripts/qualify-apps.sh prepared:
  * the values Joomla's installer asks for are read from the Project (the password only revealed, audited),
  * used to run Joomla's own installer, and the installed site serves; then the recipe of the running
  * Project is upgraded under traffic.
