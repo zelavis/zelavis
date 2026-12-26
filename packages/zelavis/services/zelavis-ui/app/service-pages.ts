@@ -1,5 +1,5 @@
 import { Effect, Fiber } from "effect";
-import { ApiError, array, label, object, request, type Config } from "./api.ts";
+import { ApiError, answerWithSession, array, label, object, refusedAsExpired, request, type Config } from "./api.ts";
 import { message, node } from "./dom.ts";
 import { API_PREFIX } from "./mount.ts";
 import { mountFramedContentArea } from "./content-area.ts";
@@ -103,8 +103,10 @@ export const installServiceBroker = Effect.fn("new-ui.installServiceBroker")(fun
       const body = data.body === undefined ? undefined : yield* Effect.try({ try: () => JSON.stringify(data.body), catch: () => new ApiError({ message: "Invalid service request body." }) });
       if (body && new TextEncoder().encode(body).byteLength > 1024 * 1024) return yield* Effect.fail(new ApiError({ message: "Service request body exceeded 1 MB." }));
       if (method === "GET" && body !== undefined) return yield* Effect.fail(new ApiError({ message: "GET requests cannot contain a body." }));
-      const response = yield* Effect.tryPromise({ try: signal => fetch(path, { signal, method, body, redirect: "error", credentials: "same-origin", headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) } }), catch: () => new ApiError({ message: "Service request failed." }) });
-      const value = yield* readBrokerBody(response);
+      const { response, value } = yield* answerWithSession(Effect.gen(function*() {
+        const response = yield* Effect.tryPromise({ try: signal => fetch(path, { signal, method, body, redirect: "error", credentials: "same-origin", headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) } }), catch: () => new ApiError({ message: "Service request failed." }) });
+        return { response, value: yield* readBrokerBody(response) };
+      }), answer => refusedAsExpired(answer.response.status, answer.value) !== undefined);
       if (external && frame.isConnected && response.ok && method === "POST" && data.offerExternalLink === true) {
         const url = externalServiceLink(value);
         if (url) external.offer(url);

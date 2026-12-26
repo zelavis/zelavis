@@ -70,3 +70,24 @@ test("the broker offers only safe URLs returned by opted-in successful POSTs to 
   })));
   assert.equal(cleared, 1);
 });
+
+test("a service page's call renews an expired session, and gets the refusal itself when the session is over", async () => {
+  for (const rotates of [true, false]) {
+    const calls = []; let live = false;
+    globalThis.fetch = async (path, init) => {
+      calls.push(`${init.method} ${path}`);
+      if (path.endsWith("/auth/session/refresh")) { live = rotates; return Response.json({ kind: rotates ? "rotated" : "expired" }); }
+      return live ? Response.json({ saved: true }) : Response.json({ error: "Unauthorized", code: "access_token_expired" }, { status: 401 });
+    };
+    await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const response = yield* Deferred.make();
+      const host = fixture(value => Effect.runSync(Deferred.succeed(response, value)));
+      yield* installServiceBroker(host.frame, grant);
+      host.send({ id: "save", path: "/save", method: "POST", body: {} });
+      const value = yield* Deferred.await(response).pipe(Effect.timeout("1 second"));
+      assert.equal(value.status, rotates ? 200 : 401);
+      const save = `POST ${grant.apiPath}/save`;
+      assert.deepEqual(calls, [save, "GET /zelavis/api/v1/auth/session", "POST /zelavis/api/v1/auth/session/refresh", ...(rotates ? [save] : [])]);
+    })));
+  }
+});

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Effect } from "effect";
-import { decode, Projects, projects, request, projectConfig } from "../app/api.ts";
+import { decode, Projects, projects, request, requestRaw, projectConfig, uploadFile } from "../app/api.ts";
 const originalFetch = globalThis.fetch;
 test.afterEach(() => { globalThis.fetch = originalFetch; });
 const config = { api: { basePath: "/zelavis/api/v1" }, rootPath: "/zelavis" };
@@ -45,4 +45,53 @@ test("refuses an oversized response while streaming and cancels its reader", asy
   globalThis.fetch = async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(8 * 1024 * 1024 + 1)); }, cancel() { canceled = true; } }));
   await assert.rejects(Effect.runPromise(request("/zelavis/api/v1/runtime/access")), /exceeded the dashboard limit/);
   assert.equal(canceled, true);
+});
+
+/** An API whose access token has expired: every call is refused until the session is refreshed, unless the session is over too. */
+function expiredApi(rotates = true) {
+  const calls = []; let live = false;
+  const answer = (method, url) => {
+    calls.push(`${method} ${url}`);
+    if (url.endsWith("/auth/session/refresh")) { live = rotates; return [200, { kind: rotates ? "rotated" : "expired" }]; }
+    return live ? [200, { ok: true }] : [401, { error: "Unauthorized", code: "access_token_expired" }];
+  };
+  globalThis.fetch = async (url, init) => { const [status, body] = answer(init.method, url); return Response.json(body, { status }); };
+  return { calls, answer };
+}
+const renewal = ["GET /zelavis/api/v1/auth/session", "POST /zelavis/api/v1/auth/session/refresh"];
+test("a raw API Explorer call renews an expired session and is sent again once", async () => {
+  const { calls } = expiredApi();
+  const answer = await Effect.runPromise(requestRaw("/zelavis/api/v1/soap", { method: "POST", body: "<a/>" }));
+  assert.equal(answer.status, 200);
+  assert.deepEqual(calls, ["POST /zelavis/api/v1/soap", ...renewal, "POST /zelavis/api/v1/soap"]);
+});
+test("a raw API Explorer call shows the refusal itself when the session is over", async () => {
+  const { calls } = expiredApi(false);
+  const answer = await Effect.runPromise(requestRaw("/zelavis/api/v1/soap"));
+  assert.equal(answer.status, 401);
+  assert.deepEqual(calls, ["GET /zelavis/api/v1/soap", ...renewal]);
+});
+test("a file upload renews an expired session and is sent again once", async t => {
+  const upload = "PUT /zelavis/api/v1/storage/files/a.txt";
+  const run = async rotates => {
+    const { calls, answer } = expiredApi(rotates), sent = [];
+    globalThis.XMLHttpRequest = class {
+      upload = {}; readyState = 0;
+      open(method, url) { this.method = method; this.url = url; }
+      setRequestHeader() {}
+      send(file) { sent.push(file); queueMicrotask(() => { const [status, body] = answer(this.method, this.url); this.readyState = 4; this.status = status; this.responseText = JSON.stringify(body); this.onload?.(); }); }
+      abort() {}
+    };
+    const file = new File(["x"], "a.txt");
+    const result = await Effect.runPromise(Effect.result(uploadFile("/zelavis/api/v1", "a.txt", file, () => {})));
+    assert.ok(sent.every(value => value === file));
+    return { calls, result };
+  };
+  t.after(() => { delete globalThis.XMLHttpRequest; });
+  const renewed = await run(true);
+  assert.deepEqual(renewed.result.success, { ok: true });
+  assert.deepEqual(renewed.calls, [upload, ...renewal, upload]);
+  const over = await run(false);
+  assert.equal(over.result.failure.code, "not_signed_in");
+  assert.deepEqual(over.calls, [upload, ...renewal]);
 });

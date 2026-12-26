@@ -878,12 +878,30 @@ const qualify = Effect.scoped(Effect.gen(function*() {
   yield* visit("/projects/parity-lab/storage");
   yield* io(() => page.getByLabel("File", { exact: true }).setInputFiles({ name: "parity.txt", mimeType: "text/plain", buffer: Buffer.from("uploaded through Fuzor") }));
   yield* io(() => page.getByLabel("Label metadata", { exact: true }).fill("Parity file"));
+  // The page stayed open past the access token's few minutes: the refused upload is sent again once the session is renewed.
+  const uploads = "**/storage/files/parity.txt"; let refusedUploads = 0;
+  yield* io(() => page.route(uploads, route => { refusedUploads++; return route.fulfill({ status: 401, json: { error: "Unauthorized", code: "access_token_expired" } }); }, { times: 1 }));
   yield* io(() => page.getByRole("button", { name: "Upload file", exact: true }).click());
   yield* io(() => page.getByText("Uploaded parity.txt.", { exact: true }).waitFor());
+  assert.equal(refusedUploads, 1);
   const stored = yield* request(proxy + "/storage/files/parity.txt?format=metadata");
   assert.equal(stored.file.metadata?.label, "Parity file", JSON.stringify(stored));
   yield* io(() => page.getByRole("button", { name: "Delete parity.txt", exact: true }).click().catch(() => undefined));
-  console.log("Action: native storage upload carries its metadata and lands in the Project's storage.");
+  console.log("Action: native storage upload carries its metadata and lands in the Project's storage, across an expired access token.");
+
+  // The server draws the Database with an access token that no longer counts; the browser then renews it and draws the page again.
+  const databasePath = "/projects/parity-lab/database?databaseTenant=zelavis-app&databaseTable=articles";
+  let refusedDraws = 0;
+  yield* io(() => page.route(url => url.pathname === "/zelavis/projects/parity-lab/database", async route => {
+    const drawn = await route.fetch({ headers: { ...await route.request().allHeaders(), cookie: "zelavis_access=expired" } });
+    if ((await drawn.text()).includes("Sign in to open this project")) refusedDraws++;
+    await route.fulfill({ response: drawn });
+  }, { times: 1 }));
+  yield* io(() => page.goto(origin + "/zelavis" + databasePath, { waitUntil: "networkidle" }));
+  yield* io(() => page.locator(".database-title").getByText("articles", { exact: true }).waitFor());
+  assert.equal(refusedDraws, 1, "the first draw had no usable session");
+  assert.equal(new URL(page.url()).pathname, "/zelavis/projects/parity-lab/database", "a renewed session keeps the Database open");
+  console.log("Action: the Database page opens after its access token expired instead of asking to sign in again.");
 
   yield* visit("/projects/parity-lab/media");
   yield* io(() => page.getByRole("heading", { name: "Asset details", exact: true }).waitFor());
