@@ -62,12 +62,12 @@
   "peerDependencies": {
     "zelavis": ">=2.0.0-alpha.47",
     "@zelavis/ecommerce": ">=2.0.0-alpha.5",
-    "effect": "4.0.0"
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "zelavis": "workspace:*",
     "@zelavis/ecommerce": "workspace:*",
-    "effect": "4.0.0",
+    "effect": "4.2.1",
     "typescript": "^7.0.2",
     "esbuild": "^0.28.2"
   }

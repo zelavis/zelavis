@@ -59,7 +59,7 @@
   "peerDependencies": {
     "zelavis": ">=2.0.0-alpha.47",
     "@zelavis/ecommerce": ">=2.0.0-alpha.5",
-    "effect": "4.0.0"
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "@zelavis/ecommerce": "workspace:*",
@@ -67,7 +67,7 @@
     "stripe": "^23.2.0",
     "typescript": "^7.0.2",
     "zelavis": "workspace:*",
-    "effect": "4.0.0"
+    "effect": "4.2.1"
   },
   "keywords": [
     "stripe",

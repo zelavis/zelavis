@@ -232,7 +232,7 @@
     "@clack/prompts": "^1.8.1",
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.0.0",
-    "effect": "4.0.0",
+    "effect": "4.2.1",
     "jose": "^6.2.15",
     "picocolors": "^1.1.1"
   },
