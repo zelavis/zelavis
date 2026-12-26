@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Effect, Schema } from "effect";
+import { Effect, Fiber, Schema } from "effect";
 import { KeyValueStore } from "effect/persistence/KeyValueStore";
 import {
   effectKeyValueStoreLayer,
@@ -123,6 +123,65 @@ test("Effect KeyValueStore uses Zelavis storage and atomic modify", () =>
       return yield* provided.get("count");
     }).pipe(Effect.provide(effectKeyValueStoreLayer(tenant.kv.namespace("effect_cache"))));
     assert.equal(fromLayer, "20");
+  })));
+
+test("Effect KeyValueStore lists its keys and clears one prefix", () =>
+  withTenant((tenant) => Effect.gen(function* () {
+    yield* tenant.documents.createCollection({ name: "effect_keys" });
+    const namespace = tenant.kv.namespace("effect_keys");
+    const store = toEffectKeyValueStore(namespace);
+    const put = (keys) => Effect.forEach(
+      Array.from({ length: Math.ceil(keys.length / 500) }, (_, page) => keys.slice(page * 500, (page + 1) * 500)),
+      (page) => namespace.write(page.map((key) => ({ _tag: "Set", key, value: { encoding: "utf8", value: key } }))),
+      { discard: true },
+    );
+    assert.deepEqual(yield* store.keys, []);
+    yield* store.clearPrefix("a/");
+
+    // More than one page on each side of the prefix, and names that only look like it.
+    const inside = Array.from({ length: 1203 }, (_, index) => `a/${String(index).padStart(5, "0")}`);
+    const outside = ["A/1", "a", "a%", "a0", "b/1"];
+    yield* put([...inside, ...outside]);
+    yield* namespace.set("a/expired", { encoding: "utf8", value: "" }, { expiresAt: "2000-01-01T00:00:00.000Z" });
+    assert.deepEqual([...yield* store.keys].sort(), [...inside, ...outside].sort());
+    assert.equal(yield* store.size, inside.length + outside.length);
+
+    yield* store.clearPrefix("a/");
+    assert.deepEqual([...yield* store.keys].sort(), [...outside].sort());
+    yield* store.clearPrefix("a%");
+    assert.deepEqual([...yield* store.keys].sort(), ["A/1", "a", "a0", "b/1"]);
+    yield* store.clearPrefix("");
+    assert.deepEqual(yield* store.keys, []);
+
+    const broken = toEffectKeyValueStore({ ...namespace, keys: Effect.fail("lost"), scan: () => Effect.fail("lost") });
+    for (const [method, call] of [["keys", broken.keys], ["clearPrefix", broken.clearPrefix("a")]]) {
+      const failure = yield* Effect.flip(call);
+      assert.deepEqual([failure._tag, failure.method, failure.cause], ["KeyValueStoreError", method, "lost"]);
+    }
+  })));
+
+test("listing keys sees one moment while a batch moves a key past it", () =>
+  withTenant((tenant) => Effect.gen(function* () {
+    yield* tenant.documents.createCollection({ name: "moving" });
+    const namespace = tenant.kv.namespace("moving");
+    const value = { held: true };
+    for (let page = 0; page < 3; page += 1) {
+      yield* namespace.write(Array.from({ length: 500 }, (_, index) => ({ _tag: "Set", key: `m${page}${index}`, value })));
+    }
+    yield* namespace.set("token-a", value);
+    let from = "token-a", to = "z-token", moves = 0;
+    const mover = yield* Effect.forkChild(Effect.forever(Effect.gen(function* () {
+      yield* namespace.write([{ _tag: "Remove", key: from }, { _tag: "Set", key: to, value }]);
+      [from, to] = [to, from];
+      moves += 1;
+      yield* Effect.yieldNow;
+    })));
+    for (let read = 0; read < 10; read += 1) {
+      const tokens = (yield* namespace.keys).filter((key) => key.includes("token"));
+      assert.equal(tokens.length, 1);
+    }
+    yield* Fiber.interrupt(mover);
+    assert.ok(moves > 0);
   })));
 
 test("key scans are lexicographic, ranged, directional, and cursor-stable", () =>

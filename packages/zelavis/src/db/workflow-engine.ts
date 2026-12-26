@@ -13,8 +13,9 @@
  * workflow fails after it. What makes it durable is the engine, and this one
  * records in a partition of the database, through its own transactions:
  *
- * - an execution (workflow, id, encoded payload, parent) when it starts, and
- *   its encoded result when it completes;
+ * - an execution (workflow, id, encoded payload, parent) when it starts, a
+ *   requested interrupt before it is acted on, and its encoded result when it
+ *   completes;
  * - each activity's encoded result, by execution, activity and attempt, so a
  *   step that completed is never run again, after a crash included;
  * - each durable deferred's encoded exit, and each durable clock's wake time.
@@ -26,14 +27,18 @@
  * be idempotent — `tenantWriteActivity` gives a Tenant write an idempotency
  * key derived from the execution, so its write lands exactly once.
  *
+ * Shutting down abandons a run: nothing is compensated and no result is
+ * recorded, so the next start replays it. An interrupt is recorded first, so
+ * a saga stopped halfway is undone then and never completes.
+ *
  * Running executions are in-process, like the database's writer: one
  * process runs a partition's workflows. The control flow follows Effect's own
  * `WorkflowEngine.layerMemory`; persistence is what this adds.
  */
-import { Cause, Duration, Effect, Exit, Fiber, FiberMap, Layer, Option, Schedule, Schema, Scope, Stream } from "effect";
+import { Cause, Context, Duration, Effect, Exit, Fiber, FiberMap, Layer, Option, Schedule, Schema, SchemaAST, Scope, Semaphore, Stream } from "effect";
 import type { OutboxApi, OutboxMessage } from "./outbox.js";
 import { Activity, DurableClock, Workflow, WorkflowEngine } from "effect/workflow";
-import { isNonNegativeInteger, isString, objectFields, optional, parseJson } from "../core/json-validation.js";
+import { isNonNegativeInteger, isString, literal, objectFields, optional, parseJson } from "../core/json-validation.js";
 import { equals } from "./query.js";
 import type { ObjectStoreApi } from "./store.js";
 
@@ -51,11 +56,15 @@ const MAX_RECORD_BYTES = 1024 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** `safe` takes effect where the run would next suspend; `unsafe` cuts the run off. */
+type Interrupt = "safe" | "unsafe";
 interface ExecutionRecord {
   readonly workflow: string;
   readonly executionId: string;
   readonly payload: unknown;
   readonly parent?: string;
+  /** Set once an interrupt was requested, so it outlives the process that took the request. */
+  readonly interrupted?: Interrupt;
   /** The encoded `Workflow.Result`, once complete. */
   readonly result?: unknown;
 }
@@ -64,7 +73,7 @@ interface ClockRecord { readonly workflow: string; readonly executionId: string;
 /** Encoded values are checked by their own schemas when decoded; the record only carries them. */
 const anyValue = (_value: unknown): _value is unknown => true;
 const executionRecord = objectFields<ExecutionRecord>({
-  workflow: isString, executionId: isString, payload: anyValue, parent: optional(isString), result: anyValue,
+  workflow: isString, executionId: isString, payload: anyValue, parent: optional(isString), interrupted: optional(literal("safe", "unsafe")), result: anyValue,
 });
 const clockRecord = objectFields<ClockRecord>({
   workflow: isString, executionId: isString, name: isString, deferredName: isString, wakeAt: isNonNegativeInteger,
@@ -75,6 +84,58 @@ const anyRecord = (_value: unknown): _value is unknown => true;
 const OutcomeValue = Schema.optionalKey(Schema.Any);
 const ResultJson = Schema.toCodecJson(Workflow.Result({ success: OutcomeValue, error: OutcomeValue }));
 const ExitJson = Schema.toCodecJson(Schema.Exit(OutcomeValue, OutcomeValue, Schema.Defect()));
+
+const admitsUndefined = (ast: SchemaAST.AST): boolean =>
+  SchemaAST.isUndefined(ast) || SchemaAST.isVoid(ast) || SchemaAST.isAny(ast) || SchemaAST.isUnknown(ast)
+  || (SchemaAST.isUnion(ast) && ast.types.some(admitsUndefined));
+
+/**
+ * `ast` with every field that admits undefined optional: JSON leaves such a field out. Effect keeps `recur` internal;
+ * `test/db-workflows.test.mjs` fails if it goes.
+ */
+const omittingUndefined = (ast: SchemaAST.AST): SchemaAST.AST => {
+  const inner = (ast as { recur?: (visit: (ast: SchemaAST.AST) => SchemaAST.AST) => SchemaAST.AST }).recur?.(omittingUndefined) ?? ast;
+  if (!SchemaAST.isObjects(inner)) return inner;
+  const fields = inner.propertySignatures.map((field) => SchemaAST.isOptional(field.type) || !admitsUndefined(field.type) ? field
+    : new SchemaAST.PropertySignature(field.name, Schema.optionalKey(Schema.make(field.type)).ast));
+  return new SchemaAST.Objects(fields, inner.indexSignatures, inner.annotations, inner.checks, inner.encoding, inner.context);
+};
+
+/**
+ * Reads a workflow's recorded payload and result back as the types its schemas declare, so a `Date` or an error class
+ * is one again after a restart. A value is recorded as its plain JSON; one that JSON loses (a `Duration`, a `Map`,
+ * bytes), or that an earlier version of the workflow recorded in another shape, is handed over as recorded.
+ */
+const readerOf = (workflow: Workflow.Any) => {
+  const read = (schema: Schema.Top, what: string) => {
+    const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.make<Schema.Codec<unknown, unknown>>(omittingUndefined(Schema.toType(schema).ast))));
+    return (value: unknown): Effect.Effect<unknown> => value === undefined ? Effect.succeed(value) : decode(value).pipe(
+      Effect.catch(() => Effect.as(Effect.logWarning(`Workflow ${workflow._tag} reads a recorded ${what} as plain JSON: it does not match the schema.`), value)),
+    );
+  };
+  const payload = read(workflow.payloadSchema, "payload");
+  const success = read(workflow.successSchema, "result"), error = read(workflow.errorSchema, "error");
+  return {
+    payload: (value: unknown) => Effect.map(payload(value), (decoded) => decoded as object),
+    result: (value: unknown): Effect.Effect<Workflow.Result<unknown, unknown>> => Effect.gen(function* () {
+      const result = yield* Effect.orDie(Schema.decodeUnknownEffect(ResultJson)(value));
+      if (result._tag !== "Complete") return result;
+      if (Exit.isSuccess(result.exit)) return new Workflow.Complete({ exit: Exit.succeed(yield* success(result.exit.value)) });
+      const reasons: Array<Cause.Reason<unknown>> = [];
+      for (const reason of result.exit.cause.reasons) {
+        reasons.push(Cause.isFailReason(reason) ? Cause.makeFailReason(yield* error(reason.error)) : reason);
+      }
+      return new Workflow.Complete({ exit: Exit.failCause(Cause.fromReasons(reasons)) });
+    }),
+  };
+};
+
+/**
+ * The execution whose `Activity.retry` a fiber is inside, during which Effect ignores `SuspendOnFailure`. A child
+ * started there wakes its parent from a fiber that inherited it, so every run clears it. Effect keeps the reference
+ * internal and finds it by key; `test/db-workflows.test.mjs` fails if the key moves.
+ */
+const RetryingExecution = Context.Reference<string | undefined>("effect/workflow/Activity/RetryingExecution", { defaultValue: () => undefined });
 
 /** Records of one kind, by key, in the partition's own transactions. */
 const recordsIn = (store: ObjectStoreApi) => {
@@ -150,14 +211,30 @@ export const databaseWorkflowEngine = (store: ObjectStoreApi): DatabaseWorkflowE
   Layer.effect(WorkflowEngine.WorkflowEngine)(Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const records = recordsIn(store);
-    const workflows = new Map<string, { readonly workflow: Workflow.Any; readonly execute: Execute; readonly scope: Scope.Scope }>();
+    interface Registration {
+      readonly workflow: Workflow.Any;
+      readonly execute: Execute;
+      readonly reader: ReturnType<typeof readerOf>;
+      /** Owns the runs, and closes after the registration's finalizer has abandoned them. */
+      readonly scope: Scope.Scope;
+      closed: boolean;
+    }
+    const workflows = new Map<string, Registration>();
 
+    type Instance = WorkflowEngine.WorkflowInstance["Service"];
     interface ExecutionState {
       readonly payload: object;
-      readonly execute: Execute;
-      readonly parent: string | undefined;
-      instance: WorkflowEngine.WorkflowInstance["Service"];
-      interrupted: boolean;
+      readonly registration: Registration;
+      /** Every execution waiting on this one. A restart replays them, which adds them again. */
+      readonly parents: Set<string>;
+      instance: Instance;
+      /** Earlier runs that suspended holding finalizers; those stay open until the execution ends. */
+      superseded: Array<Instance>;
+      /** Parent of each run's own scope, so a replay's compensations never join an earlier run's. */
+      scope: Scope.Closeable;
+      interrupt: Interrupt | undefined;
+      /** The current run's body ended without suspending; only its finalizers are left. */
+      settling: boolean;
       resumeRequested: boolean;
       fiber: Fiber.Fiber<Workflow.Result<unknown, unknown>> | undefined;
     }
@@ -165,18 +242,39 @@ export const databaseWorkflowEngine = (store: ObjectStoreApi): DatabaseWorkflowE
     const activities = new Map<string, { exit: Exit.Exit<Workflow.Result<unknown, unknown>> | undefined }>();
     const deferredState = WorkflowEngine.makeDeferredState();
     const clocks = yield* FiberMap.make<string>();
+    // Each of these reads, yields and then writes: two at once would start an execution twice, start two runs of it,
+    // or lose a result to an interrupt recorded beside it.
+    const starting = Semaphore.makeUnsafe(1);
+    const settingUp = Semaphore.makeUnsafe(1);
+    const updating = Semaphore.makeUnsafe(1);
 
-    const recordResult = (executionId: string, result: Workflow.Result<unknown, unknown>) =>
-      result._tag !== "Complete" ? Effect.void : Effect.gen(function* () {
+    /** Change a recorded execution that has no result yet. */
+    const update = (executionId: string, change: (held: ExecutionRecord) => ExecutionRecord) =>
+      updating.withPermit(Effect.gen(function* () {
         const held = yield* records.get(NS.execution, executionId, executionRecord);
-        if (held === undefined) return;
-        const encoded = yield* Schema.encodeEffect(ResultJson)(result).pipe(Effect.orDie);
-        yield* records.put(NS.execution, executionId, { ...held, result: encoded });
-      });
+        if (held !== undefined && held.result === undefined) yield* records.put(NS.execution, executionId, change(held));
+      }));
 
-    const resume = Effect.fnUntraced(function* (executionId: string): Effect.fn.Return<void> {
+    /** Not while the execution starts, which reads the recorded interrupt once. */
+    const requestInterrupt = (executionId: string, requested: Interrupt) =>
+      starting.withPermit(Effect.gen(function* () {
+        const state = executions.get(executionId);
+        const strongest = (held: Interrupt | undefined) => held === "unsafe" ? held : requested;
+        yield* update(executionId, (held) => ({ ...held, interrupted: strongest(held.interrupted) }));
+        if (state) state.interrupt = strongest(state.interrupt);
+        return state;
+      }));
+
+    /** Wake the waiting executions once the current fiber has ended, so they find its result. */
+    const wakeParents = (state: ExecutionState) =>
+      Effect.withFiber((fiber) => Fiber.await(fiber).pipe(
+        Effect.andThen(Effect.suspend(() => Effect.forEach(state.parents, resume, { discard: true }))),
+        Effect.forkIn(scope),
+      ));
+
+    const resume = (executionId: string): Effect.Effect<void> => settingUp.withPermit(Effect.gen(function* () {
       const state = executions.get(executionId);
-      if (!state) return;
+      if (!state || state.registration.closed) return;
       const exit = state.fiber?.pollUnsafe();
       if (exit && exit._tag === "Success" && exit.value._tag === "Complete") return;
       if (state.fiber && !exit) {
@@ -189,48 +287,86 @@ export const databaseWorkflowEngine = (store: ObjectStoreApi): DatabaseWorkflowE
         }
         return;
       }
-      const entry = workflows.get(state.instance.workflow._tag)!;
-      const instance = WorkflowEngine.WorkflowInstance.initial(state.instance.workflow, state.instance.executionId, state.instance.scope);
+      // A run that ended without suspending or a result (an uncaptured defect) closed the scope.
+      if (state.scope.state._tag === "Closed") {
+        state.scope = Scope.makeUnsafe();
+        state.superseded = [];
+      }
+      const executionScope = state.scope;
+      const previous = state.instance;
+      previous.awaitedDeferreds.clear();
+      const own = previous.scope.parent === executionScope;
+      if (own && previous.scope.state._tag === "Open") state.superseded.push(previous);
+      const instance = WorkflowEngine.WorkflowInstance.initial(previous.workflow, executionId, {
+        scope: own && previous.scope.state._tag === "Empty" ? previous.scope : Scope.forkUnsafe(executionScope),
+      });
       state.instance = instance;
-      state.fiber = yield* state.execute(state.payload, state.instance.executionId).pipe(
-        Effect.onExit(() => {
-          if (!state.interrupted) return Effect.void;
+      state.settling = false;
+      state.fiber = yield* state.registration.execute(state.payload, executionId).pipe(
+        Effect.onExit((exit) => {
+          // An abandoned run is left for the next start, which finds the interrupt recorded.
+          if (instance.abandoned) return Effect.void;
+          const suspends = instance.suspended
+            || (Exit.isFailure(exit) && Context.get(instance.workflow.annotations, Workflow.SuspendOnFailure));
+          if (state.interrupt !== "unsafe" && !(state.interrupt === "safe" && suspends)) {
+            state.settling = !suspends;
+            return Effect.void;
+          }
           instance.interrupted = true;
           instance.suspended = false;
           return Effect.withFiber((fiber) => Effect.interruptible(Fiber.interrupt(fiber)));
         }),
-        Workflow.intoResult,
-        Effect.provideService(WorkflowEngine.WorkflowEngine, engine),
+        // Inside `intoResult`, so a deferred that preempts the body still leaves a suspended result.
         (effect) => deferredState.trackRun(instance, effect),
-        Effect.tap((result) => recordResult(executionId, result)),
-        Effect.tap((result) => !state.parent || result._tag !== "Complete" ? Effect.void : Effect.forkIn(resume(state.parent), scope)),
-        Effect.forkIn(entry.scope),
+        Workflow.intoResult,
+        Effect.provideService(RetryingExecution, undefined),
+        Effect.provideService(WorkflowEngine.WorkflowInstance, instance),
+        Effect.provideService(WorkflowEngine.WorkflowEngine, engine),
+        // The last run's own scope closed with its real exit. Earlier runs' close as succeeded, so a step they
+        // registered an undo for is undone once.
+        Effect.onExit((exit) => Exit.isSuccess(exit) && exit.value._tag === "Suspended" ? Effect.void : Scope.close(executionScope, Exit.void)),
+        Effect.flatMap((result): Effect.Effect<Workflow.Result<unknown, unknown>> => {
+          if (result._tag !== "Complete") return Effect.succeed(result);
+          // Abandoned while its finalizers ran: some were skipped, so it has to run again.
+          if (instance.abandoned) return Effect.interrupt;
+          return Schema.encodeEffect(ResultJson)(result).pipe(
+            Effect.orDie,
+            Effect.flatMap((encoded) => update(executionId, (held) => ({ ...held, result: encoded }))),
+            Effect.andThen(wakeParents(state)),
+            Effect.as(result),
+          );
+        }),
+        // Only the body can be cut off: once its finalizers have run, the result they belong to is recorded.
+        Effect.uninterruptible,
+        Effect.forkIn(state.registration.scope),
       );
-    });
+    }));
 
     /** Start (or adopt) an execution of a registered workflow, recorded before it runs. */
-    const start = (workflow: Workflow.Any, executionId: string, payload: object, parent: string | undefined) =>
+    const start = (registration: Registration, executionId: string, payload: object, parent: string | undefined) =>
       Effect.gen(function* () {
-        const entry = workflows.get(workflow._tag)!;
+        const { workflow, reader } = registration;
         let state = executions.get(executionId);
-        if (state) return state;
-        const held = yield* records.get(NS.execution, executionId, executionRecord);
-        if (held === undefined) yield* records.put(NS.execution, executionId, { workflow: workflow._tag, executionId, payload, ...(parent === undefined ? {} : { parent }) });
-        state = {
-          payload, execute: entry.execute, parent,
-          instance: WorkflowEngine.WorkflowInstance.initial(workflow, executionId),
-          interrupted: false, resumeRequested: false, fiber: undefined,
-        };
-        executions.set(executionId, state);
-        if (held?.result !== undefined) {
+        if (state === undefined) {
+          const held = yield* records.get(NS.execution, executionId, executionRecord);
+          if (held === undefined) {
+            yield* records.put(NS.execution, executionId, {
+              workflow: workflow._tag, executionId, payload, ...(parent === undefined ? {} : { parent }),
+            });
+          }
+          state = {
+            payload, registration, parents: new Set(held?.parent === undefined ? [] : [held.parent]),
+            instance: WorkflowEngine.WorkflowInstance.initial(workflow, executionId), superseded: [], scope: Scope.makeUnsafe(),
+            interrupt: held?.interrupted, settling: false, resumeRequested: false, fiber: undefined,
+          };
           // Complete before this process started: answered from the record, never run again.
-          const result = yield* Schema.decodeUnknownEffect(ResultJson)(held.result).pipe(Effect.orDie);
-          state.fiber = yield* Effect.forkIn(Effect.succeed(result), scope);
-          return state;
+          if (held?.result !== undefined) state.fiber = yield* Effect.forkIn(Effect.succeed(yield* reader.result(held.result)), scope);
+          executions.set(executionId, state);
         }
-        yield* resume(executionId);
+        if (parent !== undefined) state.parents.add(parent);
+        if (state.fiber === undefined) yield* resume(executionId);
         return state;
-      });
+      }).pipe(starting.withPermit);
 
     const scheduleWake = (clock: ClockRecord) =>
       Effect.flatMap(Effect.sync(() => Math.max(0, clock.wakeAt - Date.now())), (delay) =>
@@ -245,36 +381,46 @@ export const databaseWorkflowEngine = (store: ObjectStoreApi): DatabaseWorkflowE
 
     const engine: WorkflowEngine.WorkflowEngine["Service"] = WorkflowEngine.makeUnsafe({
       register: Effect.fnUntraced(function* (workflow, execute) {
-        workflows.set(workflow._tag, { workflow, execute, scope: yield* Effect.scope });
+        const registered = yield* Effect.scope;
+        const registration: Registration = { workflow, execute, reader: readerOf(workflow), scope: yield* Scope.fork(registered), closed: false };
+        workflows.set(workflow._tag, registration);
+        // Added after the runs' scope, so it runs before that one closes and interrupts them. The runs carry on from
+        // their records when the workflow is next registered.
+        yield* Scope.addFinalizer(registered, Effect.sync(() => {
+          registration.closed = true;
+          for (const [executionId, state] of executions) {
+            if (state.registration !== registration) continue;
+            for (const instance of [state.instance, ...state.superseded]) instance.abandoned = true;
+            executions.delete(executionId);
+          }
+        }));
         // What this workflow left unfinished — a crash, a restart — carries on now it can run again.
         for (const held of yield* records.list(NS.execution, executionRecord)) {
           if (held.workflow !== workflow._tag || held.result !== undefined || executions.has(held.executionId)) continue;
-          yield* start(workflow, held.executionId, held.payload as object, held.parent);
+          yield* start(registration, held.executionId, yield* registration.reader.payload(held.payload), held.parent);
         }
         for (const clock of yield* records.list(NS.clock, clockRecord)) {
           if (clock.workflow === workflow._tag) yield* scheduleWake(clock);
         }
       }),
       execute: Effect.fnUntraced(function* (workflow, options) {
-        if (!workflows.has(workflow._tag)) return yield* Effect.die(`Workflow ${workflow._tag} is not registered`);
-        const state = yield* start(workflow, options.executionId, options.payload, options.parent?.executionId);
+        const registration = workflows.get(workflow._tag);
+        if (registration === undefined || registration.closed) return yield* Effect.die(`Workflow ${workflow._tag} is not registered`);
+        const state = yield* start(registration, options.executionId, options.payload, options.detached ? undefined : options.parent?.executionId);
         if (options.discard) return undefined as never;
-        const instance = state.instance;
-        const exit = yield* Fiber.await(state.fiber!);
+        const { instance, fiber } = state;
+        // Its registration closed before the run could begin.
+        if (fiber === undefined) return yield* Effect.interrupt;
+        const exit = yield* Fiber.await(fiber);
         if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) && instance.suspended) return new Workflow.Suspended({}) as never;
         return (yield* exit) as never;
       }),
-      interrupt: Effect.fnUntraced(function* (_workflow, executionId) {
-        const state = executions.get(executionId);
-        if (!state) return;
-        state.interrupted = true;
-        yield* resume(executionId);
-      }),
+      interrupt: (_workflow, executionId) => Effect.andThen(requestInterrupt(executionId, "safe"), resume(executionId)),
       interruptUnsafe: Effect.fnUntraced(function* (_workflow, executionId) {
-        const state = executions.get(executionId);
-        if (!state) return;
-        state.interrupted = true;
-        if (state.fiber) yield* Fiber.interrupt(state.fiber);
+        const state = yield* requestInterrupt(executionId, "unsafe");
+        if (state?.fiber) yield* Fiber.interrupt(state.fiber);
+        // A suspended execution has no run to cut off; its replay applies the interrupt.
+        yield* resume(executionId);
       }),
       resume: (_workflow, executionId) => resume(executionId),
       activityExecute: Effect.fnUntraced(function* (activity, attempt) {
@@ -291,6 +437,9 @@ export const databaseWorkflowEngine = (store: ObjectStoreApi): DatabaseWorkflowE
           state = { exit: undefined };
           activities.set(activityId, state);
         }
+        // A pending interrupt replays only to register the compensations again, so it begins no new step.
+        const execution = executions.get(instance.executionId);
+        if (execution?.interrupt !== undefined && !execution.settling && !instance.interrupted) return new Workflow.Suspended({});
         const activityInstance = WorkflowEngine.WorkflowInstance.initial(instance.workflow, instance.executionId);
         activityInstance.interrupted = instance.interrupted;
         const held = state;
@@ -300,7 +449,8 @@ export const databaseWorkflowEngine = (store: ObjectStoreApi): DatabaseWorkflowE
           // A completed step is recorded before its result is used, so a replay never runs it again.
           Effect.tap((result) => result._tag !== "Complete" ? Effect.void
             : Effect.flatMap(Schema.encodeEffect(ResultJson)(result).pipe(Effect.orDie), (encoded) => records.put(NS.activity, activityId, encoded))),
-          Effect.onExit((exit) => Effect.sync(() => { held.exit = exit; })),
+          // One cut off when a deferred woke the run has no result: the replay runs it again.
+          Effect.onExit((exit) => Effect.sync(() => { held.exit = Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? undefined : exit; })),
         );
       }),
       poll: (workflow, executionId) =>
@@ -310,7 +460,7 @@ export const databaseWorkflowEngine = (store: ObjectStoreApi): DatabaseWorkflowE
           if (exit) return exit._tag === "Success" ? Option.some(exit.value) : yield* Effect.die(exit.cause);
           const held = yield* records.get(NS.execution, executionId, executionRecord);
           if (held?.workflow !== workflow._tag || held.result === undefined) return Option.none();
-          return Option.some(yield* Schema.decodeUnknownEffect(ResultJson)(held.result).pipe(Effect.orDie));
+          return Option.some(yield* readerOf(workflow).result(held.result));
         }),
       deferredResult: Effect.fnUntraced(function* (deferred) {
         const instance = yield* WorkflowEngine.WorkflowInstance;

@@ -1,8 +1,8 @@
 {
   "effect": {
     "url": "https://github.com/Effect-TS/effect.git",
-    "version": "4.0.0",
-    "commit": "67ba4e46a11ccda0b6761578bfd22c04ae00167d"
+    "version": "4.2.1",
+    "commit": "97bb35b0d030a3423dd7ddb3517adfe7a1e4592b"
   },
   "convex-auth": {
     "url": "https://github.com/convex/convex-auth.git",

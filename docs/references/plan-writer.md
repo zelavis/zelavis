@@ -54,7 +54,7 @@ with the skill's `SKILL.md`.
 ## 1. Project in brief
 
 A self-hostable App Platform, pre-release with no users (`AGENTS.md § Project Vision`). It is
-written in TypeScript, with Effect `4.0.0` pinned for asynchronous orchestration
+written in TypeScript, with Effect `4.2.1` pinned for asynchronous orchestration
 (`packages/zelavis/package.json`). It has its own multi-model database `zelavis/db`, uses Fabric
 and Agents for placement, and has a native Fuzor dashboard (`@zelavis/ui`). Node is the
 production host, and Bun has an adapter (`AGENTS.md § Runtime Independence Rule`).

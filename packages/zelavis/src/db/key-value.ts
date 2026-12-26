@@ -170,6 +170,8 @@ export interface KvNamespaceApi<Value extends JsonObject = JsonObject> {
     options?: { readonly idempotencyKey?: string },
   ) => Effect.Effect<ReadonlyArray<KeyValueEntry<Value> | { readonly key: string; readonly deleted: boolean }>, KeyValueError>;
   readonly size: Effect.Effect<number, KeyValueError>;
+  /** Every live key at one moment, in key order. */
+  readonly keys: Effect.Effect<ReadonlyArray<string>, KeyValueError>;
   readonly clear: Effect.Effect<number, KeyValueError>;
   /** Decode and encode values through an Effect Schema while preserving the same KV namespace. */
   readonly schema: <S extends Schema.Constraint>(schema: S) => SchemaKeyValueNamespaceApi<S>;
@@ -387,6 +389,17 @@ export const keyValueFor = (
       };
     };
 
+    const keys = Effect.gen(function* () {
+      const found: string[] = [];
+      let after: KvCursor | undefined;
+      do {
+        const page = yield* scan({ limit: 1000, ...(after === undefined ? {} : { after }) });
+        for (const entry of page.entries) found.push(entry.key);
+        after = page.next;
+      } while (after !== undefined);
+      return found;
+    });
+
     const api: KvNamespaceApi<Value> = {
 
       name,
@@ -443,16 +456,8 @@ export const keyValueFor = (
               : entryOf<Value>(result.document)),
         );
       }),
-      size: Effect.gen(function* () {
-        let total = 0;
-        let after: KvCursor | undefined;
-        do {
-          const page = yield* scan({ limit: 1000, ...(after === undefined ? {} : { after }) });
-          total += page.entries.length;
-          after = page.next;
-        } while (after !== undefined);
-        return total;
-      }),
+      size: Effect.map(keys, (found) => found.length),
+      keys,
       clear: Effect.gen(function* () {
         let removed = 0;
         let after: string | undefined;
@@ -476,8 +481,8 @@ export const keyValueFor = (
     // a page of changes and the records they describe.
     return {
       ...api,
-      ...consistently<Pick<KvNamespaceApi<Value>, "get" | "has" | "scan" | "changes" | "size">>(store, {
-        get: api.get, has: api.has, scan: api.scan, changes: api.changes, size: api.size,
+      ...consistently<Pick<KvNamespaceApi<Value>, "get" | "has" | "scan" | "changes" | "size" | "keys">>(store, {
+        get: api.get, has: api.has, scan: api.scan, changes: api.changes, size: api.size, keys: api.keys,
       }),
     };
   },
