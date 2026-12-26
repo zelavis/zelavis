@@ -21,6 +21,7 @@ import { ZELAVIS_VERSION } from "../version.js";
 import { readNodeRuntimeJournal } from "./runtime/_node-runtime-journal.js";
 import { createNodeRuntimeCatalog } from "./runtime/_node-runtime-catalog.js";
 import { assertProjectStateCanReturn, returnProjectState } from "./runtime/_project-state-upgrade.js";
+import { returnStoredPermissions } from "./runtime/_stored-permissions.js";
 import { fileURLToPath } from "node:url";
 
 export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configuration: Readonly<Record<string, unknown>>): Effect.fn.Return<NodeRuntimeEngine, TaggedFailure> {
@@ -236,6 +237,7 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
         yield* Scope.close(controlScope, Exit.void);
         yield* integration(() => zv.close());
         const earlier = reason === "handover" ? yield* releaseWithoutProjectRole : undefined;
+        if (earlier) yield* returnStoredPermissions(resolve(options.dataDirectory, "identity-database", "shards"));
         if (earlier) yield* returnProjectState({ storeFile, backupFile: `${storeFile}.before-project-return`, version: earlier });
       }) };
     }),

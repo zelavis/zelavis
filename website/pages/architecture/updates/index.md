@@ -130,6 +130,9 @@ The conversion runs while no older engine has the System Store open:
   whose record and files name different engines, and for a native Project placed on another server.
 - A Platform backup made by one of these releases is converted by the first start after
   `zelavis system-store import`.
+- API keys, accounts, roles and pending invitations that hold `server.backends.view` or
+  `server.backends.manage` get the current names, `server.isolation.view` and `server.isolation.manage`,
+  once the update is committed. Going back restores the old names.
 
 #### Going back
 
@@ -161,8 +164,10 @@ zelavis migrate-source ./my-app
 ```
 
 It lists what it would change; `--write` applies it. It rewrites literal uses of `@zelavis/app` in
-`recipeName`, `--recipe`, `recipe.name` comparisons and Hosting plan limits. Anything computed is listed
-with its line, and the command then exits with status 1.
+`recipeName`, `--recipe`, `recipe.name` comparisons and Hosting plan limits. It also renames the
+`server.backends.*` permissions, `deploymentBackends.enable("docker")` and `disable("docker")`, and the
+`zelavis backends` commands to their [isolation](/architecture/isolation/) form. Anything computed, and any use
+whose answer now has another shape, is listed with its line, and the command then exits with status 1.
 
 #### Hosting Provider
 

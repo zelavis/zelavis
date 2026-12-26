@@ -57,6 +57,9 @@ export interface AuthServiceApi {
 /** Private adapter input for a Project whose database can move to a standby. */
 export const projectAuthSealingSecret = Symbol("projectAuthSealingSecret");
 
+/** Private adapter input for the Platform: whether its host has committed this release (`CreateAuthOptions.releaseCommitted`). */
+export const platformReleaseCommitted = Symbol("platformReleaseCommitted");
+
 export interface AuthSubsystemOptions {
   readonly tenant: TenantApi;
   readonly role: "platform" | "project";
@@ -67,6 +70,7 @@ export interface AuthSubsystemOptions {
   readonly options: Exclude<ZelavisAuthOptions, boolean> | undefined;
   readonly emailOutbox?: EmailOutbox | undefined;
   readonly importFrom?: IdentitySource | undefined;
+  readonly releaseCommitted?: Effect.Effect<boolean, unknown> | undefined;
   readonly bootstrapToken?: string | undefined;
   readonly validateGrantScopes?: ((scopes: ReadonlyArray<NonNullable<ZelavisPrincipalGrant["scope"]>>) => Effect.Effect<boolean>) | undefined;
   readonly onAccountRemoved?: ((accountId: string) => Effect.Effect<void, unknown>) | undefined;
@@ -103,6 +107,7 @@ export const createAuthSubsystem = Effect.fn("auth.subsystem.create")(function* 
     passkeys: input.options?.passkeys,
     emailOutbox: input.emailOutbox,
     importFrom: input.importFrom,
+    releaseCommitted: input.role === "platform" ? input.releaseCommitted : undefined,
     bootstrapToken: input.role === "platform" ? input.bootstrapToken : undefined,
     validateGrantScopes: input.validateGrantScopes,
     onAccountRemoved: input.onAccountRemoved,

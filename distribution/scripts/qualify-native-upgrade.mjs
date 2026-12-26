@@ -1,7 +1,8 @@
 /**
  * The native upgrade gate's steps, run inside the disposable Debian/systemd container by qualify-native-upgrade-host.sh.
  * Two Projects made by a published release, one running and one stopped, must keep their engine, their data and every
- * later write through the update to the candidate, an interrupted one, the way back, and their own upgrade.
+ * later write through the update to the candidate, an interrupted one, the way back, and their own upgrade. An API key
+ * that may read where Projects run, under the permission name the published release had for it, must keep that access.
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -97,6 +98,14 @@ async function interrupted(harm) {
   assert.equal(harmed, true, `The candidate was not interrupted while it took over${failure ? `: ${failure.message}` : ''}`);
   return failure;
 }
+const isolationWith = async (state, path) => (await fetch(`${baseUrl}/zelavis/api/v1/runtime/${path}`, { headers: { authorization: `Bearer ${state.key}` }, signal: AbortSignal.timeout(30_000) })).status;
+/** The key works on the release that runs now. The candidate renames its permission when the update is committed, moments after it answers. */
+async function keyWorks(state) {
+  const path = await current() === to ? 'isolation' : 'deployment-backends';
+  let status;
+  for (let attempt = 0; attempt < 60 && status !== 200; attempt++) { if (attempt > 0) await wait(500); status = await isolationWith(state, path); }
+  assert.equal(status, 200, `the API key made on ${from} reads /runtime/${path}`);
+}
 const earlierRecords = state => {
   const projects = stored('projects');
   for (const id of ids) {
@@ -119,6 +128,8 @@ if (phase === 'create') {
   await client.projects.stop('dormant');
   await settled(client, 'dormant', 'stopped');
   state.recorded = stored('projects').nexus.engineVersion !== undefined;
+  state.key = (await client.json('/auth/service-accounts', { method: 'POST', body: { name: 'debug', permissions: ['server.backends.view', 'projects.list'], grants: [] } })).token;
+  await keyWorks(state);
   earlierRecords(state);
   await saveState(state);
   pass(`${from} made two native Projects with data; its records ${state.recorded ? 'name' : 'do not name'} the engine.`);
@@ -146,6 +157,7 @@ if (phase === 'create') {
 } else if (phase === 'held') {
   const client = await sdk(), state = await readState(), release = await current();
   const pid = await runner('nexus');
+  await keyWorks(state);
   await serving(client, state, `written under ${release} on engine ${from}`);
   assert.equal(await runner('nexus'), pid);
   // The lock in the Project's own files: early releases have no call that reports it.
@@ -192,6 +204,7 @@ if (phase === 'create') {
 } else if (phase === 'upgraded') {
   const client = await sdk(), state = await readState();
   assert.equal(await current(), to);
+  await keyWorks(state);
   await serving(client, state, `written on ${to}`);
   for (const id of ids) {
     assert.equal((await client.projects.versions(id)).current, to);

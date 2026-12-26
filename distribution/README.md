@@ -207,8 +207,8 @@ the installed ones) limited to 2 CPUs and 4 GiB. Run one gate at a time, never b
   `alpha.44` and `alpha.47` (data formats 2, 4 and 5). The release's own updater takes them to the packed candidate: with
   the candidate killed while it takes over, with the whole Platform killed, and undisturbed. Then come a restart, the
   updater's rollback (its refusal for `alpha.16` to `alpha.25`), another update, a refused offline downgrade, both
-  Projects' upgrades and a refused rollback. Every document and one new write are checked after each step. The candidate
-  must have a version of its own; before `release:version` set `ZELAVIS_QUALIFY_CANDIDATE_VERSION`.
+  Projects' upgrades and a refused rollback. Every document and one new write are checked after each step,
+  and so is an API key that holds a permission under its earlier name. The candidate must have a version of its own; before `release:version` set `ZELAVIS_QUALIFY_CANDIDATE_VERSION`.
   `ZELAVIS_NATIVE_SOURCES` picks other releases and `ZELAVIS_NATIVE_JOBS` (3) how many run at once.
 - **The shard drill across machines.** `ZELAVIS_QUALIFY_SHARDS_AGENT_SSH=<user>@<host>` (with
   `ZELAVIS_QUALIFY_SHARDS_SSH_KEY=<key file>`) runs `pnpm release:qualify:shards` with its Agent on that machine. The packed

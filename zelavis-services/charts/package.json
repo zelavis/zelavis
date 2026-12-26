@@ -1,7 +1,7 @@
 {
   "name": "@zelavis/charts",
   "version": "1.0.0-alpha.1",
-  "private": false,
+  "private": true,
   "description": "Official Zelavis charts plugin with ChartSpecV1 IR, telemetry and database providers, scoped caching, dashboards, exports, and schedules.",
   "license": "MIT",
   "type": "module",

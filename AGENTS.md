@@ -275,6 +275,10 @@ for the full format.
   must name the exact API, format, source shapes, and affected contracts. Never reinterpret a
   waiver as permission to add runtime compatibility aliases or legacy readers. Existing database
   layout tools, unrelated upgrade coverage and rollback between current-format releases remain required.
+  - Accepted by the owner on 2026-12-26 for `2.0.0-alpha.48`: the LMDB engine is removed without a converter. This covers
+    the `zelavis/db/lmdb` export and the engine name `lmdb` in database options, images and backups, as published in
+    `2.0.0-alpha.4` through `2.0.0-alpha.47`, with the databases, images and backups written in it. They are refused by
+    name and never opened as another engine. SQLite and RocksDB data keep their full upgrade coverage.
 - **Every release that breaks a published API or format must ship an executable automatic
   upgrader.** Cover all earlier published revisions in the target major and the ten most recent
   preceding published Zelavis major versions, or all if fewer. Include prereleases and every
