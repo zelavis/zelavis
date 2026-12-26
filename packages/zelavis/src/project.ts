@@ -2995,7 +2995,10 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                             if (latest.deletion) return latest;
                             return yield* recoverProjectUpdate(latest);
                         })));
-                        if (recovery._tag === "Failure") return;
+                        if (recovery._tag === "Failure") {
+                            yield* Effect.logWarning(`The unfinished update of Project "${project.id}" could not be settled yet; the next reconciliation tries again`, recovery.failure);
+                            return;
+                        }
                         project = recovery.success;
                     }
                     if (project.desiredState !== "running") {

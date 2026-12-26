@@ -280,7 +280,8 @@ for (const hang of ["before", "after"]) {
     assert.ok(existsSync(join(projects, "live", ".zelavis", "upgrade")), "the killed Platform left its upgrade journal");
 
     // The Project host that outlived its Platform waits for the commit it was promised, and rolls back when
-    // the deadline (15 s) passes. A Platform that starts sooner is told to retry; this one starts after.
+    // the deadline (15 s) passes. A Platform that starts sooner, or while the host is still switching back,
+    // is refused and settles the update on a later reconciliation, as its periodic one does.
     await sleep(17_000);
     const next = platform("2.0.0");
     t.after(() => next.close());
@@ -288,6 +289,7 @@ for (const hang of ["before", "after"]) {
     const manager = await next.manager;
     await manager.reconcile();
     let project = await manager.get("live");
+    for (let i = 0; i < 60 && project.runtimeUpdate; i++) { await sleep(500); await manager.reconcile(); project = await manager.get("live"); }
     assert.equal(project.runtimeUpdate, undefined, `the unfinished update was settled: ${project.runtimeUpdate?.error}`);
     if (project.runtime.status !== "running") project = await manager.start("live");
     assert.equal(project.runtime.status, "running");
