@@ -1,3 +1,4 @@
+import { trimEnds, trimTrailing } from "./core/trim.js";
 import { Effect } from "effect";
 import { present, integrationValue, type IntegrationFailure } from "./core/runtime/effect-boundary.js";
 /**
@@ -154,7 +155,7 @@ function buildDevRedirect(
   relativePath: string,
   search: string,
 ) {
-  const normalizedDevUrl = devUrl.replace(/\/+$/, "");
+  const normalizedDevUrl = trimTrailing(devUrl, "/");
   const normalizedPath = relativePath.replace(/^\/+/, "");
   const targetPath = normalizedPath ? `/${normalizedPath}` : "/";
   return {
@@ -167,7 +168,7 @@ function buildDevRedirect(
 }
 
 function normalizeDevExcludePath(path: string): string {
-  return path.replace(/^\/+/, "").replace(/\/+$/, "");
+  return trimEnds(path, "/");
 }
 
 function isDevRedirectExcluded(
@@ -241,7 +242,7 @@ export function rewriteBundleAssetBase(
 ): Uint8Array {
   if (!REWRITABLE_CONTENT.test(contentType)) return body;
 
-  const normalizedMount = mount === "/" ? "" : mount.replace(/\/+$/, "");
+  const normalizedMount = mount === "/" ? "" : trimTrailing(mount, "/");
   if (!normalizedMount) return body;
 
   const base = assetBase.startsWith("/") ? assetBase : `/${assetBase}`;
@@ -282,7 +283,7 @@ export function injectFrontendBasePath(
   if (!/^text\/html\b/i.test(contentType)) return body;
 
   const source = new TextDecoder().decode(body);
-  const normalizedMount = mount === "/" ? "/" : `/${mount.replace(/^\/+|\/+$/g, "")}`;
+  const normalizedMount = mount === "/" ? "/" : `/${trimEnds(mount, "/")}`;
   // `<` is escaped as well as JSON-encoded. JSON.stringify does not touch it,
   // and the HTML parser ends a script element at the first `</script>` even
   // inside a string literal — so a mount containing one would close the
@@ -455,7 +456,7 @@ function createAppAssetHandler(options: AppHandlerOptions) {
       if (!relativePath.endsWith(".html")) {
         candidates.push(`${relativePath}.html`);
         candidates.push(
-          `${relativePath.replace(/\/+$/, "")}/${indexHtml}`,
+          `${trimTrailing(relativePath, "/")}/${indexHtml}`,
         );
       }
     }

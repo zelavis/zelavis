@@ -1,3 +1,4 @@
+import { trimTrailing } from "./core/trim.js";
 import { Effect } from "effect";
 import { present, integration, integrationValue, type IntegrationFailure } from "./core/runtime/effect-boundary.js";
 /**
@@ -193,7 +194,7 @@ function normalizeHost(host: string): string {
   if (typeof host !== "string" || host.length === 0) {
     throw new TypeError("Domain binding host must be a non-empty string.");
   }
-  return host.toLowerCase().replace(/\.+$/, "");
+  return trimTrailing(host.toLowerCase(), ".");
 }
 
 /**
@@ -376,7 +377,7 @@ export function createKeyValueDomainBindingStore(
       "createKeyValueDomainBindingStore requires a `store` (ZelavisKeyValueStore).",
     );
   }
-  const prefix = (options.prefix ?? "domain-bindings").replace(/\/+$/, "");
+  const prefix = trimTrailing(options.prefix ?? "domain-bindings", "/");
   const keyFor = (host: string) => `${prefix}/${host}`;
   const hostFromKey = (key: string) => key.slice(prefix.length + 1);
 

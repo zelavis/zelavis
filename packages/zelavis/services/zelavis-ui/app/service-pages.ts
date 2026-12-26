@@ -1,3 +1,4 @@
+import { trimTrailing } from "../src/trim.ts";
 import { Effect, Fiber } from "effect";
 import { ApiError, answerWithSession, array, label, object, refusedAsExpired, request, type Config } from "./api.ts";
 import { message, node } from "./dom.ts";
@@ -60,7 +61,7 @@ export type BrokerGrant = { serviceName: string; apiPath: string };
 export function resolveBrokeredPath(path: unknown, grant: BrokerGrant): string | undefined {
   if (typeof path !== "string" || !path || path.length > 4096 || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("//") || /[\\#\u0000-\u0020]/.test(path) || /%(?:2e|2f|5c|25)/i.test(path) || path.split(/[/?]/).some(part => part === "." || part === "..")) return undefined;
   if (!pathOnly(grant.apiPath) || !grant.apiPath.startsWith(API_PREFIX)) return undefined;
-  const base = grant.apiPath.replace(/\/+$/, "");
+  const base = trimTrailing(grant.apiPath, "/");
   const result = new URL(path.replace(/^\/+/, ""), `http://service.invalid${base}/`);
   return result.pathname.startsWith(`${base}/`) ? result.pathname + result.search : undefined;
 }

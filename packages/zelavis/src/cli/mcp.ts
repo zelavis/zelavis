@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { createInterface } from "node:readline";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -182,7 +183,7 @@ export function runMcpCommand(
     }
 
     const base = new URL(url);
-    const rootPath = base.pathname === "/" ? "" : base.pathname.replace(/\/+$/, "");
+    const rootPath = base.pathname === "/" ? "" : trimTrailing(base.pathname, "/");
     const baseClientOptions = {
       baseUrl: base.origin,
       rootPath: rootPath || "/zelavis",

@@ -1,3 +1,4 @@
+import { trimEnds } from "../core/trim.js";
 import { Effect } from "effect";
 import { present, integrationValue, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 import type {
@@ -54,7 +55,7 @@ function normalizeStoragePrefix(prefix: string | undefined) {
     return "";
   }
 
-  return prefix.replace(/^\/+/, "").replace(/\/+$/, "");
+  return trimEnds(prefix, "/");
 }
 
 function joinStoragePath(prefix: string, path: string) {

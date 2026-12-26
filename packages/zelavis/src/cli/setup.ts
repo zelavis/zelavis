@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import * as prompts from "@clack/prompts";
 import { Effect } from "effect";
 import { IntegrationFailure, evaluate, integration, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
@@ -188,7 +189,7 @@ export function runSetupWizard(
           message: "Platform Hostname (FQDN)",
           placeholder: "panel.example.com",
           validate: (val) => {
-            const trimmed = String(val ?? "").trim().toLowerCase().replace(/\.+$/, "");
+            const trimmed = trimTrailing(String(val ?? "").trim().toLowerCase(), ".");
             if (!trimmed) return "Hostname is required";
             if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(trimmed)) {
               return "Must be a valid fully qualified domain name (e.g. panel.example.com)";

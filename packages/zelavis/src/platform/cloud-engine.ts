@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { Data, Effect, Semaphore } from "effect";
 import { workerFirstBootScript } from "../core/provider/index.js";
 import { createWebhookCapacityProvider } from "./cloud-webhook-provider.js";
@@ -65,7 +66,7 @@ export const composeCloudCapacity = (options: {
   const cloudAuthority = yield* claimCloudAuthority(options.store, options.platformId);
   const authority = options.authority ?? createNodeEnrollmentAuthority({ store: options.store, ...(options.now ? { now: options.now } : {}) });
   const secretKey = new Uint8Array(yield* integration(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${options.masterSecret}\u0000cloud-provisioning-state`))).pipe(Effect.mapError(cause => engineFailure("The cloud state key could not be derived.", cause))));
-  const platformUrl = `${options.endpoint.url.replace(/\/+$/, "")}/zelavis`;
+  const platformUrl = `${trimTrailing(options.endpoint.url, "/")}/zelavis`;
 
   const calls = Semaphore.makeUnsafe(2);
   const mutations = Semaphore.makeUnsafe(1);

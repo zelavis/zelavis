@@ -1,3 +1,4 @@
+import { trimTrailing } from "../src/trim.ts";
 import { cloudPolicyCard } from "./cloud-policy.ts";
 import { Effect } from "effect";
 import { ApiError, array, label, object, request } from "./api.ts";
@@ -292,7 +293,7 @@ const cloudPage = Effect.fn("ui.fabricCloud")(function*(context: ScreenContext) 
 });
 
 export const fabricScreen = Effect.fn("ui.fabricScreen")(function*(context: ScreenContext) {
-  const parts = context.path.replace(/\/+$/, "").split("/").slice(3);
+  const parts = trimTrailing(context.path, "/").split("/").slice(3);
   const [section, detail] = parts;
   const snapshot = object(yield* request(`${context.config.api.basePath}/fabric/snapshot`));
   const features = object(snapshot.features);

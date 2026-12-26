@@ -1,3 +1,4 @@
+import { trimTrailing } from "../src/trim.ts";
 import { Effect } from "effect";
 import { array, label, object, request, type Config, type Project } from "./api.ts";
 import { buildContentTypeRows, type ContentTypeRow } from "./content-studio.ts";
@@ -127,7 +128,7 @@ function sanitizeInstancePath(raw: unknown): string | undefined {
 
 /** Decode items returned by `GET /runtime/menu`, optionally rebasing every path under `mountPrefix`. */
 export function parseRuntimeMenuItems(raw: unknown, mountPrefix = ""): MenuItem[] {
-  const prefix = mountPrefix.replace(/\/+$/, "");
+  const prefix = trimTrailing(mountPrefix, "/");
   const rebase = (path: string) => (prefix ? (path === "/" ? prefix : `${prefix}${path}`) : path);
   const convert = (list: unknown): MenuItem[] => {
     const out: MenuItem[] = [];

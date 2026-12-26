@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { chmod, lstat, mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { X509Certificate } from "node:crypto";
@@ -258,7 +259,7 @@ export function runWorkerCommand(args: readonly string[]): Promise<void> {
     const caPem = parsed.caFile === undefined ? undefined : yield* integration(() => readFile(resolve(parsed.caFile!), "utf8"));
     const client = createZelavisClient({
       baseUrl: base.origin,
-      rootPath: base.pathname === "/" ? "/zelavis" : base.pathname.replace(/\/+$/, ""),
+      rootPath: base.pathname === "/" ? "/zelavis" : trimTrailing(base.pathname, "/"),
       fetch: createPinnedFetch({
         ...(parsed.fingerprint === undefined ? {} : { fingerprint: parsed.fingerprint }),
         ...(caPem === undefined ? {} : { caPem }),
@@ -287,7 +288,7 @@ export function runWorkerCommand(args: readonly string[]): Promise<void> {
     // over the same connection. A CA is copied here so the pin does not depend on a file elsewhere.
     if (caPem !== undefined) yield* writeAtomically(join(directory, PLATFORM_CA_FILE), caPem, 0o644);
     const platform = {
-      url: `${base.origin}${base.pathname === "/" ? "/zelavis" : base.pathname.replace(/\/+$/, "")}`,
+      url: `${base.origin}${base.pathname === "/" ? "/zelavis" : trimTrailing(base.pathname, "/")}`,
       ...(parsed.fingerprint === undefined ? {} : { fingerprint: normalizeFingerprint(parsed.fingerprint) }),
       ...(caPem === undefined ? {} : { caFile: PLATFORM_CA_FILE }),
     };

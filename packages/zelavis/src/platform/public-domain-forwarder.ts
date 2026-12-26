@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { respondToAcmeChallenge, type AcmeChallengeStore } from "../edge/certificates.js";
 import { normalizeProjectDomainHostname, PROJECT_DOMAIN_PROBE_PATH } from "../edge/project-domains.js";
 import type { ZelavisEdgeRouteStore } from "../edge/routes.js";
@@ -95,7 +96,7 @@ export function resolveVerifiedBinding(
     return present(Effect.gen(function* (): Effect.fn.Return<DomainBinding | undefined, IntegrationFailure> {
   // A trailing dot is the same DNS name; the store normalizes it away, so a
   // lookup that kept it would let `example.com.` reach the dashboard.
-  const normalized = (host.toLowerCase().split(":")[0] ?? "").replace(/\.+$/, "");
+  const normalized = trimTrailing(host.toLowerCase().split(":")[0] ?? "", ".");
   if (!normalized) return undefined;
 
   const binding = (yield* integrationValue(bindings.get(normalized).catch(() => undefined)));
@@ -165,7 +166,7 @@ export function guardProjectDomainHost(
 ): Promise<Response | undefined> {
   return present(Effect.gen(function* () {
     const url = new URL(request.url);
-    const hostname = normalizeProjectDomainHostname(url.hostname.replace(/\.+$/, ""));
+    const hostname = normalizeProjectDomainHostname(trimTrailing(url.hostname, "."));
     const validHostSpelling = !url.hostname.endsWith("..");
     if (!hostname) return undefined;
     const row = yield* integration(() => routes.getHostname(hostname));

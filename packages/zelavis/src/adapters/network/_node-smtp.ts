@@ -146,7 +146,7 @@ export function dotStuff(data: Uint8Array): Buffer {
 }
 
 const envelopeAddress = (value: string) => {
-  if (!/^[^\s<>\x00-\x1f\x7f]+@[^\s<>\x00-\x1f\x7f]+$/u.test(value) || value.length > 254) {
+  if (value.length > 254 || !/^[^\s<>\x00-\x1f\x7f]+@[^\s<>\x00-\x1f\x7f]+$/u.test(value)) {
     throw new TypeError("An envelope address must be a bare address without spaces, brackets or control characters.");
   }
   return value;

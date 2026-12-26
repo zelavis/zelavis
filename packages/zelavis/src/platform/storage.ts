@@ -1,3 +1,4 @@
+import { trimEnds } from "../core/trim.js";
 import { Cause, Effect } from "effect";
 import { createS3CompatibleFileStorage } from "../storage/s3.js";
 import { createZelavisMediaProcessor } from "./media-processing.js";
@@ -324,7 +325,7 @@ export function resolveStorageEndpointGroup(
             }
             const limit = input.limit === undefined ? 100 : Number(input.limit);
             if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new ZelavisValidationError("limit is 1 to 500.");
-            const into = typeof input.into === "string" ? input.into.replace(/^\/+|\/+$/g, "") : "";
+            const into = typeof input.into === "string" ? trimEnds(input.into, "/") : "";
             if (into.startsWith(".zelavis")) throw new ZelavisValidationError("Files cannot be imported under the reserved .zelavis/ prefix.");
             const prefix = typeof source.prefix === "string" ? source.prefix : undefined;
             const after = typeof input.after === "string" ? input.after : undefined;

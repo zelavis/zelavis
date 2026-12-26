@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -222,7 +223,7 @@ function mapAppError(raw: unknown): ZelavisRouteResponse {
 export function createAppCapabilitiesEndpointGroup(
   options: AppCapabilitiesServiceOptions,
 ): ZelavisEndpointGroup<AppCapabilitiesController> {
-  const appApiPrefix = (options.appApiPrefix ?? "/zelavis/api/v1/app").replace(/\/+$/, "");
+  const appApiPrefix = trimTrailing(options.appApiPrefix ?? "/zelavis/api/v1/app", "/");
   const lensRegistry = createInterfaceLensRegistry(options.extraLenses);
   const collectionProducer = createCollectionCapabilityProducer();
   const workloadProducer = createWorkloadCapabilityProducer();
@@ -1455,7 +1456,7 @@ export function createAppCapabilitiesEndpointGroup(
                 const visibleGraph = graphVisibleTo(graph, ctx.principal);
                 const reqUrl = new URL(ctx.request.url);
                 const projection = odataInterfaceLens.project(visibleGraph, {
-                  serviceRootUrl: `${reqUrl.origin}${reqUrl.pathname.replace(/\/+$/, "")}`,
+                  serviceRootUrl: `${reqUrl.origin}${trimTrailing(reqUrl.pathname, "/")}`,
                 });
                 return {
                   status: 200,

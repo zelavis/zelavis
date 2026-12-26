@@ -1,3 +1,4 @@
+import { trimEnds } from "../core/trim.js";
 import { createAppClient, createMcpSubclient, type ZelavisAppClient, type ZelavisAppClientOptions, type ZelavisAppClientShape, type ZelavisTypedAppConnection } from "./app-client.js";
 export type * from "./app-client.js";
 import type { EngineName } from "../db/storage-engine.js";
@@ -3775,7 +3776,7 @@ function normalizeRootPath(path: string): string {
     return "";
   }
 
-  return `/${trimmed.replace(/^\/+|\/+$/g, "")}`;
+  return `/${trimEnds(trimmed, "/")}`;
 }
 
 function isBodyInit(value: unknown): value is BodyInit {

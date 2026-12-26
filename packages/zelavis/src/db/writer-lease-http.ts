@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { Effect } from "effect";
 import { integration } from "../core/runtime/effect-boundary.js";
 import { StoreError } from "./errors.js";
@@ -28,7 +29,7 @@ export interface HttpLeaseStoreOptions {
 export const httpLeaseStore = (options: HttpLeaseStoreOptions): LeaseStore => {
   const send = options.fetch ?? fetch;
   const timeout = options.timeoutMillis ?? 3000;
-  const root = options.apiRoot.replace(/\/+$/, "");
+  const root = trimTrailing(options.apiRoot, "/");
   const call = (op: string, partition: string, init: { readonly method: string; readonly body?: unknown }) =>
     Effect.gen(function* () {
       const response = yield* integration((signal) => send(`${root}/runtime/${options.route ?? "writer-leases"}/${encodeURIComponent(partition)}`, {

@@ -8,6 +8,7 @@
  * an endpoint. What still needs code is a provider that is not OIDC at all
  * (GitHub), which is why it has a module of its own.
  */
+import { trimTrailing } from "../../core/trim.js";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { type OAuthFetch, fetchRefusingRedirects } from "../lib/oauth/callback.js";
@@ -46,7 +47,7 @@ export const discoverIssuer = Effect.fn("auth.oauth.discoverIssuer")(function* (
   if (issuerUrl === null) return yield* providerFailure("The issuer must be an absolute URL.");
   yield* assertHttps(issuerUrl, "The issuer");
 
-  const base = issuerUrl.href.replace(/\/+$/u, "");
+  const base = trimTrailing(issuerUrl.href, "/");
   const configurationUrl = `${base}${WELL_KNOWN}`;
   const response = yield* fetchRefusingRedirects(fetchImpl, configurationUrl, { headers: { accept: "application/json" } }).pipe(
     // A transport failure says nothing about which URL was tried or why an operator is seeing it.
@@ -68,7 +69,7 @@ export const discoverIssuer = Effect.fn("auth.oauth.discoverIssuer")(function* (
   // The document names its own issuer, and it must be the one that was asked
   // for. Without this a redirect could hand back another provider's metadata
   // and tokens would then be verified against the wrong keys.
-  const declaredIssuer = (yield* readString(document, "issuer")).replace(/\/+$/u, "");
+  const declaredIssuer = trimTrailing(yield* readString(document, "issuer"), "/");
   if (declaredIssuer !== base) {
     return yield* providerFailure(`The OpenID configuration at ${base} declares a different issuer, so it cannot be trusted for it.`);
   }

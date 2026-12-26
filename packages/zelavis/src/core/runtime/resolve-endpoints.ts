@@ -1,3 +1,4 @@
+import { trimEnds, trimTrailing } from "../trim.js";
 import type {
   ZelavisEndpointGroup,
   ZelavisResolvedRoute,
@@ -15,7 +16,7 @@ function normalizePathPart(part: string | undefined): string {
   }
 
   const noLeading = trimmed.replace(/^\/+/, "");
-  const noTrailing = noLeading.replace(/\/+$/, "");
+  const noTrailing = trimTrailing(noLeading, "/");
   return noTrailing;
 }
 
@@ -25,7 +26,7 @@ function normalizePath(path: string): string {
     return "/";
   }
 
-  return `/${cleaned.replace(/^\/+/, "").replace(/\/+$/, "")}`;
+  return `/${trimEnds(cleaned, "/")}`;
 }
 
 function joinPathParts(

@@ -6,6 +6,8 @@
  * (`/zelavis`, `/admin`, `/`; at `/` the root is the empty string). The dev server and the unit tests have no
  * adapter in front of them and use `/zelavis`, the Platform's default.
  */
+import { trimTrailing } from "../src/trim.ts";
+
 declare const __ZELAVIS_ROOT__: string | undefined;
 
 /** The mount path without a trailing slash: `/zelavis`, `""` at the origin root, or the build placeholder. */
@@ -23,7 +25,7 @@ const mountPrefix = new RegExp(`^${ROOT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(
 export const stripMount = (pathname: string): string => pathname.replace(mountPrefix, "");
 
 /** The dashboard route a pathname names: the mount and any trailing slashes removed, `/` for the root. */
-export const unmounted = (pathname: string): string => stripMount(pathname).replace(/\/+$/, "") || "/";
+export const unmounted = (pathname: string): string => trimTrailing(stripMount(pathname), "/") || "/";
 
 /** Accept dashboard-relative paths and paths that already include the current mount. */
 export function resolveReturnTo(value: string | null | undefined, origin: string): string {

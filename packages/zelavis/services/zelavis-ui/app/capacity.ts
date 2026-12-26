@@ -1,4 +1,5 @@
 /** Pure helpers for the node and cloud capacity pages: the join command, the node name rule and the provider list. */
+import { trimTrailing } from "../src/trim.ts";
 
 /** Node ids are what `zelavis worker join --node-id` accepts: a short, lower-case label. */
 export const NODE_ID_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -21,7 +22,7 @@ export function joinCommand(input: {
     : `sha256:${input.platform.fingerprint}`;
   return [
     "zelavis worker join",
-    `--platform-url ${input.platform.url.replace(/\/+$/, "")}/zelavis`,
+    `--platform-url ${trimTrailing(input.platform.url, "/")}/zelavis`,
     `--node-id ${input.nodeId}`,
     `--enrollment-token ${input.token}`,
     `--platform-fingerprint ${fingerprint}`,

@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { writeFile } from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import { integrationValue, present, IntegrationFailure } from "../core/runtime/effect-boundary.js";
@@ -107,7 +108,7 @@ function runWithConfiguredClient(
   execute: (client: ZelavisClient) => Promise<void>,
 ): Promise<void> {
   const base = new URL(flags.url);
-  const rootPath = base.pathname === "/" ? "" : base.pathname.replace(/\/+$/, "");
+  const rootPath = base.pathname === "/" ? "" : trimTrailing(base.pathname, "/");
   const baseOptions = {
     baseUrl: base.origin,
     rootPath: rootPath || "/zelavis",

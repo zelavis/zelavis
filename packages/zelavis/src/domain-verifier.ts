@@ -1,3 +1,4 @@
+import { trimTrailing } from "./core/trim.js";
 import { Effect } from "effect";
 import { evaluate, integration, present, integrationValue, unwrapFailure, IntegrationFailure } from "./core/runtime/effect-boundary.js";
 /**
@@ -263,10 +264,7 @@ export function verifyDomainBindingViaHttp(
   }
 
   const scheme = options.scheme ?? "http";
-  const path = (options.challengePath ?? DEFAULT_HTTP_CHALLENGE_PATH).replace(
-    /\/+$/,
-    "",
-  );
+  const path = trimTrailing(options.challengePath ?? DEFAULT_HTTP_CHALLENGE_PATH, "/");
   const url = `${scheme}://${normalized}${path}/${binding.verificationToken}`;
   const fetchImpl = options.fetch ?? globalThis.fetch;
   if (typeof fetchImpl !== "function") {
@@ -351,10 +349,7 @@ export function createDomainChallengeService(
   store: DomainBindingStore,
   options: CreateDomainChallengeServiceOptions = {},
 ): ZelavisRuntimeService {
-  const path = (options.challengePath ?? DEFAULT_HTTP_CHALLENGE_PATH).replace(
-    /\/+$/,
-    "",
-  );
+  const path = trimTrailing(options.challengePath ?? DEFAULT_HTTP_CHALLENGE_PATH, "/");
   const routePath = `${path}/:token`;
 
   const route: ZelavisServerRoute<unknown> = {

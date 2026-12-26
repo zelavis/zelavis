@@ -7,6 +7,8 @@
  * it. The mount is the root path without a trailing slash: `/zelavis`, `/admin`, or `""` at the origin root, which
  * turns `/__zelavis__/assets/x.js` into `/assets/x.js`.
  */
+import { trimTrailing } from "./trim.ts";
+
 export const PLACEHOLDER = "/__zelavis__";
 
 /** `/zelavis/` and `/zelavis` are `/zelavis`; `/` is the empty mount. Anything else is refused. */
@@ -15,7 +17,7 @@ export function mountOf(rootPath: string): string {
     throw new Error(`The dashboard cannot be mounted at "${String(rootPath)}".`);
   }
   if (rootPath.includes(PLACEHOLDER)) throw new Error("The dashboard cannot be mounted at its own build placeholder.");
-  return rootPath.replace(/\/+$/, "");
+  return trimTrailing(rootPath, "/");
 }
 
 export function replacePlaceholder(text: string, mount: string): string {

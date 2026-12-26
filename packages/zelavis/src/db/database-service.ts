@@ -1,3 +1,4 @@
+import { trimEnds } from "../core/trim.js";
 import { isPositiveInteger } from "../core/json-validation.js";
 import { Cause, Effect } from "effect";
 import { evaluate, integration, present, integrationValue, unwrapFailure } from "../core/runtime/effect-boundary.js";
@@ -2105,7 +2106,7 @@ export function defineDatabaseService(
           (child.api?.v1 ?? []).map((route) => ({
             ...route,
             path: `/${[child.basePath ?? child.name, route.path]
-              .map((part) => part.replace(/^\/+|\/+$/g, ""))
+              .map((part) => trimEnds(part, "/"))
               .filter(Boolean)
               .join("/")}`,
           })),
