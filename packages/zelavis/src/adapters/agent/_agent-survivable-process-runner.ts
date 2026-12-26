@@ -51,17 +51,21 @@ const recordSchema = objectFields<ProcessRecord>({
     control: optional(objectFields({ socketPath: boundedString, credentialsFile: boundedString })),
 });
 interface Identity { readonly startTicks: string; readonly group: number; readonly session: number; readonly dead: boolean }
+/** One `/proc/<pid>/stat` line, or undefined for a process the kernel is releasing: a dead one that has left its group and session, both then `-1`. */
+export function readKernelIdentity(source: string): Identity | undefined {
+  const fields = source.slice(source.lastIndexOf(")") + 2).trim().split(/\s+/);
+  const dead = ["Z", "X"].includes(fields[0]!);
+  if (dead && fields[2] === "-1" && fields[3] === "-1") return undefined;
+  if (!/^\d+$/.test(fields[19] ?? "") || !/^\d+$/.test(fields[2] ?? "")) throw new Error("Unverifiable kernel process identity.");
+  return { startTicks: fields[19]!, group: Number(fields[2]), session: Number(fields[3]), dead };
+}
 /** /proc start ticks + boot identity avoid elapsed-time tolerance and zombies. */
 const identity = Effect.fn("SurvivableRunner.identity")(function* (pid: number) {
   const source = yield* integration(() => readFile(`/proc/${pid}/stat`, "utf8")).pipe(
     Effect.catchIf(error => (error.cause as NodeJS.ErrnoException)?.code === "ENOENT" || (error.cause as NodeJS.ErrnoException)?.code === "ESRCH", () => Effect.succeed(undefined)),
   );
   if (source === undefined || source.length === 0) return undefined;
-  return yield* evaluate((): Identity => {
-    const fields = source.slice(source.lastIndexOf(")") + 2).trim().split(/\s+/);
-    if (!/^\d+$/.test(fields[19] ?? "") || !/^\d+$/.test(fields[2] ?? "")) throw new Error("Unverifiable kernel process identity.");
-    return { startTicks: fields[19]!, group: Number(fields[2]), session: Number(fields[3]), dead: ["Z", "X"].includes(fields[0]!) };
-  });
+  return yield* evaluate(() => readKernelIdentity(source));
 });
 interface Stream {
   readonly file: FileHandle;

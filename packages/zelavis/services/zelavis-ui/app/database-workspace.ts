@@ -19,6 +19,8 @@ function mountWorkspace(host: HTMLElement, initial: Props): PersistentClient {
   const router = getRouter(host.ownerDocument);
   if (!router) throw new Error("Database workspace needs the dashboard router");
   if (initial.error) { if (initial.signin) host.dataset.requiresLogin = "true"; host.replaceChildren(link("Sign in", "/login"), link("Projects", "/")); return { update() {}, dispose() {} }; }
+  // The same host is drawn again once the browser has renewed an expired session.
+  delete host.dataset.requiresLogin;
   let props = initial;
   const tenantList = () => { const tenants: unknown = JSON.parse(String(props.tenantsJson ?? "[]")); return Array.isArray(tenants) ? tenants.filter((value): value is string => typeof value === "string") : []; };
   const tenantsWithTables = () => new Set(JSON.parse(String(props.choicesJson ?? "[]")).map((item: unknown) => object(object(item).search)).filter((search: Record<string, unknown>) => typeof search.databaseTable === "string").map((search: Record<string, unknown>) => search.databaseTenant));

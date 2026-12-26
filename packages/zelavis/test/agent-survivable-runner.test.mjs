@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createLocalAgentProcessRunner } from '../dist/adapters/agent/_agent-process-runner.js';
+import { readKernelIdentity } from '../dist/adapters/agent/_agent-survivable-process-runner.js';
 import { createAgentProcessClient } from '../dist/adapters/agent/_agent-ipc.js';
 import { Effect, Fiber, PubSub } from 'effect';
 import { createServer } from 'node:net';
@@ -96,6 +97,14 @@ test('exec gate searches the supplied PATH for bare programs and never falls bac
   const missing = await runner.start({ ...command(directory, "throw Error('must never run')"),
     executable: basename(process.execPath), env: { PATH: join(directory, 'absent') } });
   assert.equal((await missing.exit).code, 127);
+});
+
+test('a process the kernel is releasing reads as gone, and any other unreadable identity is refused', () => {
+  const stat = (state, parent, group, session, start = '4242') => `77 (a ) b) ${[state, parent, group, session, ...Array(15).fill(0), start, 0].join(' ')}\n`;
+  assert.deepEqual(readKernelIdentity(stat('S', 1, 77, 77)), { startTicks: '4242', group: 77, session: 77, dead: false });
+  assert.equal(readKernelIdentity(stat('Z', 1, 77, 77)).dead, true, 'an unreaped process keeps its identity');
+  for (const state of ['X', 'Z']) assert.equal(readKernelIdentity(stat(state, 0, -1, -1)), undefined);
+  for (const source of [stat('S', 1, -1, -1), stat('X', 0, -1, 77), stat('S', 1, 77, 77, 'soon'), '77 (node) S 1']) assert.throws(() => readKernelIdentity(source), /Unverifiable/);
 });
 
 test('kernel lock refuses concurrent recovery and corrupted records refuse admission', { skip: !linux }, async t => {

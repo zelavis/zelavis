@@ -61,23 +61,42 @@ const requestOnce = (path: string, method = "GET", body?: unknown, apiPrefix = A
     Effect.mapError(error => error instanceof ApiError ? error : new ApiError({ message: `Zelavis did not respond within ${timeoutSeconds} seconds.` })),
   );
 
-export const request = Effect.fn("new-ui.request")(function*(path: string, method = "GET", body?: unknown, apiPrefix = API_PREFIX, timeoutSeconds = 30) {
-  const call = requestOnce(path, method, body, apiPrefix, timeoutSeconds);
-  return yield* call.pipe(Effect.catch(error => Effect.gen(function* () {
-    if (error.status !== 401 || error.code !== "access_token_expired") return yield* Effect.fail(error);
-    // A proxy request carries the dashboard's cookie, so refresh belongs to the parent API.
-    const auth = `${apiPrefix}${apiPrefix === API_PREFIX ? "v1/" : ""}auth/session`;
-    if (path === `${auth}/refresh`) return yield* Effect.fail(error);
-    const refreshed = yield* withAuthLock(`zelavis.auth.cookie:${auth}`, Effect.gen(function* () {
-      const session = yield* Effect.result(requestOnce(auth, "GET", undefined, apiPrefix));
-      if (session._tag === "Success") return true;
-      if (session.failure.code === "not_signed_in") return false;
-      if (session.failure.code !== "access_token_expired") return yield* Effect.fail(session.failure);
-      return object(yield* requestOnce(`${auth}/refresh`, "POST", {}, apiPrefix)).kind === "rotated";
-    })).pipe(Effect.mapError(cause => cause instanceof ApiError ? cause : new ApiError({ message: "Could not refresh the session." })));
-    return refreshed ? yield* call : yield* Effect.fail(new ApiError({ status: 401, code: "not_signed_in", message: "Sign in to continue." }));
-  })));
+/** Get a new access token for the dashboard's cookie, or fail when its session is over. One tab at a time. */
+const renewSession = Effect.fn("new-ui.renewSession")(function*(apiPrefix: string) {
+  // A proxy request carries the dashboard's cookie, so refresh belongs to the parent API.
+  const auth = `${apiPrefix}${apiPrefix === API_PREFIX ? "v1/" : ""}auth/session`;
+  const renewed = yield* withAuthLock(`zelavis.auth.cookie:${auth}`, Effect.gen(function* () {
+    const session = yield* Effect.result(requestOnce(auth, "GET", undefined, apiPrefix));
+    if (session._tag === "Success") return true;
+    if (session.failure.code === "not_signed_in") return false;
+    if (session.failure.code !== "access_token_expired") return yield* Effect.fail(session.failure);
+    return object(yield* requestOnce(`${auth}/refresh`, "POST", {}, apiPrefix)).kind === "rotated";
+  })).pipe(Effect.mapError(cause => cause instanceof ApiError ? cause : new ApiError({ message: "Could not refresh the session." })));
+  if (!renewed) return yield* Effect.fail(new ApiError({ status: 401, code: "not_signed_in", message: "Sign in to continue." }));
 });
+
+/**
+ * Runs `call` again once when it was refused for an expired access token, which lasts minutes while a page stays open for hours.
+ * Every browser request to the API goes through this; the refused one was never carried out, so sending it again is safe.
+ */
+export const withSession = <A>(call: Effect.Effect<A, ApiError>, apiPrefix = API_PREFIX): Effect.Effect<A, ApiError> =>
+  call.pipe(Effect.catch(error => error.status === 401 && error.code === "access_token_expired"
+    ? Effect.andThen(renewSession(apiPrefix), call)
+    : Effect.fail(error)));
+
+export const request = Effect.fn("new-ui.request")(function*(path: string, method = "GET", body?: unknown, apiPrefix = API_PREFIX, timeoutSeconds = 30) {
+  return yield* withSession(requestOnce(path, method, body, apiPrefix, timeoutSeconds), apiPrefix);
+});
+
+/** The failure `withSession` renews on, when a transport of its own was refused for an expired access token. */
+export const refusedAsExpired = (status: number, body: unknown) =>
+  status === 401 && object(body).code === "access_token_expired" ? new ApiError({ status, code: "access_token_expired", message: "Sign in to continue." }) : undefined;
+
+/** `withSession` for a caller to whom an answer of any status is a result: the refusal itself stands when the session cannot be renewed. */
+export const answerWithSession = <A>(send: Effect.Effect<A, ApiError>, expired: (answer: A) => boolean): Effect.Effect<A, ApiError> =>
+  send.pipe(Effect.flatMap(answer => expired(answer)
+    ? Effect.result(renewSession(API_PREFIX)).pipe(Effect.flatMap(renewed => renewed._tag === "Success" ? send : Effect.succeed(answer)))
+    : Effect.succeed(answer)));
 
 /** Raw text/XML/JSON API call bounded to the Zelavis API prefix (used by the API Explorer for GraphQL, SOAP, WSDL, OData, Proto, and Connect). */
 export const requestRaw = Effect.fn("new-ui.requestRaw")(function*(
@@ -94,33 +113,36 @@ export const requestRaw = Effect.fn("new-ui.requestRaw")(function*(
     return yield* Effect.fail(new ApiError({ message: "Refused a request outside the Zelavis API." }));
   }
   const timeoutSeconds = options.timeoutSeconds ?? 30;
-  const started = performance.now();
-  const response = yield* Effect.tryPromise({
-    try: (signal) =>
-      fetch(path, {
-        signal,
-        method: options.method ?? "GET",
-        credentials: "same-origin",
-        headers: options.headers ?? { accept: "*/*" },
-        ...(options.body !== undefined ? { body: options.body } : {}),
-      }),
-    catch: (cause) => new ApiError({ message: cause instanceof Error ? cause.message : "Could not connect to Zelavis." }),
-  }).pipe(
-    Effect.timeout(`${timeoutSeconds} seconds`),
-    Effect.mapError((error) =>
-      error instanceof ApiError ? error : new ApiError({ message: `Zelavis did not respond within ${timeoutSeconds} seconds.` }),
-    ),
-  );
-  const text = yield* responseText(response);
-  const durationMs = Math.max(0, Math.round(performance.now() - started));
-  return {
-    status: response.status,
-    ok: response.ok,
-    contentType: response.headers.get("content-type") ?? "text/plain",
-    headers: Object.fromEntries(response.headers.entries()),
-    text,
-    durationMs,
-  };
+  const send = Effect.gen(function*() {
+    const started = performance.now();
+    const response = yield* Effect.tryPromise({
+      try: (signal) =>
+        fetch(path, {
+          signal,
+          method: options.method ?? "GET",
+          credentials: "same-origin",
+          headers: options.headers ?? { accept: "*/*" },
+          ...(options.body !== undefined ? { body: options.body } : {}),
+        }),
+      catch: (cause) => new ApiError({ message: cause instanceof Error ? cause.message : "Could not connect to Zelavis." }),
+    }).pipe(
+      Effect.timeout(`${timeoutSeconds} seconds`),
+      Effect.mapError((error) =>
+        error instanceof ApiError ? error : new ApiError({ message: `Zelavis did not respond within ${timeoutSeconds} seconds.` }),
+      ),
+    );
+    const text = yield* responseText(response);
+    const durationMs = Math.max(0, Math.round(performance.now() - started));
+    return {
+      status: response.status,
+      ok: response.ok,
+      contentType: response.headers.get("content-type") ?? "text/plain",
+      headers: Object.fromEntries(response.headers.entries()),
+      text,
+      durationMs,
+    };
+  });
+  return yield* answerWithSession(send, answer => answer.status === 401 && answer.text.includes('"access_token_expired"'));
 });
 
 export function object(value: unknown): Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
@@ -147,7 +169,7 @@ export const uploadFile = Effect.fn("new-ui.uploadFile")(function*(apiBase: stri
   if (!apiBase.startsWith(API_PREFIX) || apiBase.includes("..")) return yield* Effect.fail(new ApiError({ message: "Invalid storage API mount." }));
   if (file.size > 32 * 1024 * 1024) return yield* Effect.fail(new ApiError({ message: "Dashboard uploads are limited to 32 MB." }));
   const encoded = yield* Effect.try({ try: () => storagePath(path), catch: cause => new ApiError({ message: String(cause) }) });
-  return yield* Effect.callback<unknown, ApiError>(resume => {
+  const send = Effect.callback<unknown, ApiError>(resume => {
     const transport = new XMLHttpRequest();
     transport.open("PUT", `${apiBase}/storage/files/${encoded}`);
     transport.withCredentials = true;
@@ -159,11 +181,12 @@ export const uploadFile = Effect.fn("new-ui.uploadFile")(function*(apiBase: stri
       let result: unknown;
       try { result = JSON.parse(transport.responseText); }
       catch (cause) { resume(Effect.fail(new ApiError({ message: `Invalid upload response: ${String(cause)}` }))); return; }
-      resume(transport.status >= 200 && transport.status < 300 ? Effect.succeed(result) : Effect.fail(new ApiError({ message: label(object(result).error, "Upload failed."), status: transport.status })));
+      resume(transport.status >= 200 && transport.status < 300 ? Effect.succeed(result) : Effect.fail(refusedAsExpired(transport.status, result) ?? new ApiError({ message: label(object(result).error, "Upload failed."), status: transport.status })));
     };
     transport.onerror = () => resume(Effect.fail(new ApiError({ message: "Upload connection failed." })));
     transport.onabort = () => resume(Effect.fail(new ApiError({ message: "Upload cancelled." })));
     transport.send(file);
     return Effect.sync(() => { transport.onload = null; transport.onerror = null; transport.onabort = null; transport.upload.onprogress = null; if (transport.readyState !== 4) transport.abort(); });
   }).pipe(Effect.timeout("60 seconds"), Effect.mapError(error => error instanceof ApiError ? error : new ApiError({ message: "Upload timed out after 60 seconds." })));
+  return yield* withSession(send);
 });

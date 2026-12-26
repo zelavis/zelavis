@@ -1,5 +1,5 @@
 import { Effect, Fiber } from "effect";
-import { ApiError, array, label, object, request } from "./api.ts";
+import { ApiError, array, label, object, refusedAsExpired, request, withSession } from "./api.ts";
 import { button, link, node } from "./dom.ts";
 import { readServerSentEvents } from "./sse.ts";
 
@@ -120,12 +120,12 @@ export function mount(host: HTMLElement, props: Record<string, unknown>) {
     draft = { role: "assistant", content: "", actions: [], activity: [], approvalIds: [], provider: undefined };
     streaming = true; render();
     const path = `${api}/runtime/assistant/threads/${encodeURIComponent(threadId)}/messages/stream`;
-    const response = yield* Effect.tryPromise({ try: () => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", accept: "text/event-stream" }, body: JSON.stringify({ content }), signal: abort.signal }), catch: () => new ApiError({ message: `Request failed for ${path}` }) });
-    if (!response.ok || !response.body) {
+    const body = yield* withSession(Effect.gen(function*() {
+      const response = yield* Effect.tryPromise({ try: () => fetch(path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", accept: "text/event-stream" }, body: JSON.stringify({ content }), signal: abort.signal }), catch: () => new ApiError({ message: `Request failed for ${path}` }) });
+      if (response.ok && response.body) return response.body;
       const refusal = yield* Effect.tryPromise({ try: () => response.json() as Promise<{ error?: unknown }>, catch: () => new ApiError({ message: `Request failed: ${response.status}` }) }).pipe(Effect.catch(() => Effect.succeed({} as { error?: unknown })));
-      return yield* Effect.fail(new ApiError({ message: typeof refusal.error === "string" ? refusal.error : `Request failed: ${response.status}`, status: response.status }));
-    }
-    const body = response.body;
+      return yield* Effect.fail(refusedAsExpired(response.status, refusal) ?? new ApiError({ message: typeof refusal.error === "string" ? refusal.error : `Request failed: ${response.status}`, status: response.status }));
+    }));
     yield* Effect.tryPromise({
       try: async () => {
         for await (const frame of readServerSentEvents(body)) {
