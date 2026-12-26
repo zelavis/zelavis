@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { isCacheDirectory } from "../core/agent/query-cache.js";
 import { Effect } from "effect";
 import { arrayOf, isFiniteNumber, isRecord, isString, literal, objectFields, optional } from "../core/json-validation.js";
@@ -56,7 +57,7 @@ const isEntry = objectFields<ShardPlacementView["placements"][number]>({
 export const httpShardChannel = (options: ShardChannelOptions): ShardChannel => {
   const send = options.fetch ?? fetch;
   const timeout = options.timeoutMillis ?? 10_000;
-  const root = `${options.apiRoot.replace(/\/+$/, "")}/runtime/project-shards/${encodeURIComponent(options.projectId)}`;
+  const root = `${trimTrailing(options.apiRoot, "/")}/runtime/project-shards/${encodeURIComponent(options.projectId)}`;
 
   const call = (suffix: string, init: { readonly method: string; readonly body?: unknown; readonly cache?: boolean }): Effect.Effect<Answer, ShardPlacementUnavailable> =>
     Effect.gen(function* () {

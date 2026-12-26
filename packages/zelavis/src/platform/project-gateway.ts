@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { createToolListSubscriptions, MCP_CLIENT_CAPABILITIES, MCP_PROTOCOL_VERSION, MCP_VERSION_METADATA } from "../core/mcp/subscriptions.js";
 import {
   REGISTRATION_SETTINGS_BODY_BYTES,
@@ -360,7 +361,7 @@ export function resolveProxyTarget(
 ): URL | undefined {
   let base: URL;
   try {
-    base = new URL(`${runtimeUrl.replace(/\/+$/, "")}/`);
+    base = new URL(`${trimTrailing(runtimeUrl, "/")}/`);
   } catch {
     return undefined;
   }
@@ -401,7 +402,7 @@ export function resolveProxyTarget(
   }
 
   const target = new URL(base.href);
-  target.pathname = `${base.pathname.replace(/\/+$/, "")}/${safeSegments.join("/")}`;
+  target.pathname = `${trimTrailing(base.pathname, "/")}/${safeSegments.join("/")}`;
 
   // Defence in depth: the construction above cannot change the origin, but
   // assert it rather than assume it.
@@ -409,7 +410,7 @@ export function resolveProxyTarget(
     return undefined;
   }
   if (
-    target.pathname !== base.pathname.replace(/\/+$/, "") &&
+    target.pathname !== trimTrailing(base.pathname, "/") &&
     !target.pathname.startsWith(base.pathname)
   ) {
     return undefined;

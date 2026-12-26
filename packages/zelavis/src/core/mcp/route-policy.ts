@@ -1,3 +1,4 @@
+import { trimEnds } from "../trim.js";
 import type { ZelavisResolvedRoute } from "../runtime/contracts.js";
 
 export const MAX_MCP_TOOL_NAME_LENGTH = 128;
@@ -8,10 +9,7 @@ export const MCP_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
  * (`1..128` characters, matching SEP-986 `[A-Za-z0-9_.-]`).
  */
 export function normalizeMcpToolName(raw: string): string {
-  const cleaned = raw
-    .trim()
-    .replace(/[^A-Za-z0-9_.-]+/g, "_")
-    .replace(/^[._-]+|[._-]+$/g, "");
+  const cleaned = trimEnds(raw.trim().replace(/[^A-Za-z0-9_.-]+/g, "_"), "._-");
   const base = cleaned.length > 0 ? cleaned : "zelavis_tool";
   return base.length <= MAX_MCP_TOOL_NAME_LENGTH
     ? base
@@ -28,7 +26,7 @@ export function isNonToolInfrastructureRoute(resolved: ZelavisResolvedRoute<any>
   if (endpointGroup.origin.type === "frontend") return true;
 
   const method = route.method.toUpperCase();
-  const normalized = fullPath.replace(/\{([^}]+)\}/g, ":$1");
+  const normalized = fullPath.replace(/\{([^{}]+)\}/g, ":$1");
 
   // Root / frontend catch-alls
   if (method === "GET" && (normalized === "/*path" || normalized === "/:path" || /\/\*path$/.test(normalized) && !normalized.includes("/api/"))) {

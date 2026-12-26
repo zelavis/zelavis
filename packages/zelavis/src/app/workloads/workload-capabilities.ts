@@ -1,3 +1,4 @@
+import { trimTrailing } from "../../core/trim.js";
 import * as Effect from "effect/Effect";
 import { messagePayloadValidator, readWorkloadSourceContract } from "./contracts.js";
 import {
@@ -92,7 +93,7 @@ export function compileWorkloadCapabilities(
 
       const contract = describeWorkload(workload);
       const exposure = contract.interfaces;
-      const basePrefix = `${options.appApiPrefix.replace(/\/+$/, "")}/workloads`;
+      const basePrefix = `${trimTrailing(options.appApiPrefix, "/")}/workloads`;
 
       const resource: ZelavisResourceDescriptor = {
         id: `workload:${workload.type}:${workload.name}`,

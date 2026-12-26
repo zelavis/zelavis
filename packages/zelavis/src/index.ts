@@ -1,3 +1,4 @@
+import { trimTrailing } from "./core/trim.js";
 import { createServicePrincipals, ServicePrincipalError, type ServicePrincipals } from "./platform/service-principals.js";
 import { createServiceSecrets } from "./platform/service-secrets.js";
 export { createServiceSecrets, type ZelavisServiceSecrets } from "./platform/service-secrets.js";
@@ -1234,7 +1235,7 @@ function normalizeExternalUrl(value: string | undefined): string | undefined {
   }
 
   try {
-    return new URL(trimmed).toString().replace(/\/+$/, "");
+    return trimTrailing(new URL(trimmed).toString(), "/");
   } catch {
     return undefined;
   }

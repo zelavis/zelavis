@@ -109,7 +109,7 @@ function extractPathParameters(pathTemplate: string): {
   pathParamNames: string[];
   wildcardParamName?: string;
 } {
-  const normalized = pathTemplate.replace(/\{([^}]+)\}/g, ":$1");
+  const normalized = pathTemplate.replace(/\{([^{}]+)\}/g, ":$1");
   const matches = normalized.match(/[:*]([a-zA-Z0-9_]+)/g) ?? [];
   const pathParamNames: string[] = [];
   let wildcardParamName: string | undefined;

@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { isFiniteNumber, isRecord } from "../core/json-validation.js";
 import * as Effect from "effect/Effect";
 import {
@@ -374,7 +375,7 @@ export function compileCollectionSchemaCapabilities(
 
   const surface = options.surface;
   const tag = surface === "content-studio" ? `content:${collection}` : `collection:${collection}`;
-  const base = `${options.appApiPrefix.replace(/\/+$/, "")}/collections/${encodeURIComponent(collection)}`;
+  const base = `${trimTrailing(options.appApiPrefix, "/")}/collections/${encodeURIComponent(collection)}`;
   const readAccess = resolveCollectionAccess("read", exposure);
   const writeAccess = resolveCollectionAccess("write", exposure);
 

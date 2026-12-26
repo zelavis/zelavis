@@ -37,10 +37,9 @@ function splitPath(path: string): string[] {
 
 function matchPath(
   pattern: string,
-  pathname: string,
+  pathParts: readonly string[],
 ): Record<string, string> | undefined {
   const patternParts = splitPath(pattern);
-  const pathParts = splitPath(pathname);
 
   const wildcardIndex = patternParts.findIndex((part) => part.startsWith("*"));
   if (wildcardIndex >= 0) {
@@ -948,6 +947,8 @@ export function createZelavisDispatcher<TService = unknown>(
         }
       | undefined;
 
+    // Split once for all routes: a caller chooses how long the path is.
+    const pathParts = splitPath(url.pathname);
     for (const resolvedRoute of routes) {
       const routeMethod = resolvedRoute.route.method;
 
@@ -963,7 +964,7 @@ export function createZelavisDispatcher<TService = unknown>(
         continue;
       }
 
-      const params = matchPath(resolvedRoute.fullPath, url.pathname);
+      const params = matchPath(resolvedRoute.fullPath, pathParts);
       if (!params) {
         continue;
       }

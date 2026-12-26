@@ -1,3 +1,4 @@
+import { trimTrailing } from "../../core/trim.js";
 import { readFile } from "node:fs/promises";
 import { Data, Effect } from "effect";
 import { integration } from "../../core/runtime/effect-boundary.js";
@@ -44,7 +45,7 @@ export const fetchPlatformTrust = (platform: PlatformPin, now: () => number = Da
     const caPem = platform.caFile === undefined ? undefined : yield* integration(() => readFile(platform.caFile!, "utf8"));
     const client = createZelavisClient({
       baseUrl: base.origin,
-      rootPath: base.pathname === "/" ? "/zelavis" : base.pathname.replace(/\/+$/, ""),
+      rootPath: base.pathname === "/" ? "/zelavis" : trimTrailing(base.pathname, "/"),
       fetch: createPinnedFetch({
         ...(platform.fingerprint === undefined ? {} : { fingerprint: platform.fingerprint }),
         ...(caPem === undefined ? {} : { caPem }),

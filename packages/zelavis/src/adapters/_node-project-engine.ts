@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Effect, Exit, Scope } from "effect";
@@ -57,7 +58,7 @@ export const leaseFromEnvironment = (projectId: string, environment: Readonly<Re
     // every lease names is right at every epoch.
     const platform = endpoint ? new URL(endpoint) : undefined;
     if (platform === undefined) throw new Error("A standby Project start needs ZELAVIS_LEASE_ENDPOINT, the Platform it follows its writer through.");
-    const rootPath = platform.pathname.replace(/\/+$/, "") || "/";
+    const rootPath = trimTrailing(platform.pathname, "/") || "/";
     return {
       role, leases, scope: projectId, owner, successor: standby, ttlMillis: ttl, endpoint,
       // A promoted standby is a stand-in: the Platform replaces it with this node's Project, which takes the lease at the

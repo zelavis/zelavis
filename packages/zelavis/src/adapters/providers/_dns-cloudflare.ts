@@ -5,6 +5,7 @@
  * It reads records and zones and creates and deletes single records; it is not an infrastructure-as-code engine.
  * The token is sent only as the `Authorization` header and never appears in an error message.
  */
+import { trimTrailing } from "../../core/trim.js";
 import { Data, Effect, Schema } from "effect";
 import { present } from "../../core/runtime/effect-boundary.js";
 import type { DnsProviderClient, DnsProviderDefinition, DnsProviderRecord } from "../../edge/dns-provider.js";
@@ -31,7 +32,7 @@ const IDENTIFIER = /^[A-Za-z0-9]{1,64}$/u;
 const MAX_BODY = 1_048_576;
 
 export function createCloudflareDnsProvider(options: { readonly apiBase?: string } = {}): DnsProviderDefinition {
-  const apiBase = (options.apiBase ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, "");
+  const apiBase = trimTrailing(options.apiBase ?? "https://api.cloudflare.com/client/v4", "/");
   return {
     name: "cloudflare",
     title: "Cloudflare",

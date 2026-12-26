@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { Effect } from "effect";
 import { present } from "../core/runtime/effect-boundary.js";
 /**
@@ -294,8 +295,8 @@ export function createMissingPlatformFrontendService(options: {
             // path beneath it because it routes them client-side; this page
             // routes nothing, so answering a mistyped path with 200 HTML would
             // dress up a typo as a working page.
-            const root = options.rootPath.replace(/\/+$/u, "");
-            if (pathname.replace(/\/+$/u, "") !== root) {
+            const root = trimTrailing(options.rootPath, "/");
+            if (trimTrailing(pathname, "/") !== root) {
               return { status: 404, body: { error: "Not found" } };
             }
 

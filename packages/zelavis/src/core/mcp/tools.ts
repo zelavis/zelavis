@@ -1,3 +1,4 @@
+import { trimTrailing } from "../trim.js";
 import { capabilityFromResolvedRoute, projectCapabilitiesToMcpTools } from "../capabilities/registry.js";
 export { isNonToolInfrastructureRoute, MAX_MCP_TOOL_NAME_LENGTH, MCP_TOOL_NAME_PATTERN, normalizeMcpToolName } from "./route-policy.js";
 import * as Base64 from "effect/encoding/Base64";
@@ -86,7 +87,7 @@ function projectSubsystemRoutesForPlatform(
     /\/runtime\/projects\/:[^/]+\/proxy\/\*path$/.test(r.fullPath),
   );
   const projected: ZelavisResolvedRoute<any>[] = [];
-  const base = gateway.apiPrefixPath.replace(/\/+$/, "");
+  const base = trimTrailing(gateway.apiPrefixPath, "/");
 
   if (hasDataGateway && gateway.databaseRoutes) {
     for (const route of gateway.databaseRoutes) {
@@ -188,7 +189,7 @@ export function deriveMcpToolsFromOpenApi(
   for (const [openApiPath, rawMethods] of Object.entries(openApiDoc.paths)) {
     if (!isPlainObject(rawMethods)) continue;
     // Convert `{param}` back to `:param` (or `*path` for trailing wildcard paths).
-    const routerPath = openApiPath.replace(/\{([^}]+)\}/g, (_m, key: string, offset: number) => {
+    const routerPath = openApiPath.replace(/\{([^{}]+)\}/g, (_m, key: string, offset: number) => {
       const isTrailingPath = key === "path" && offset + key.length + 2 === openApiPath.length;
       return isTrailingPath ? `*${key}` : `:${key}`;
     });

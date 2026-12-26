@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { Effect } from "effect";
 import { present, integrationValue, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 /**
@@ -198,7 +199,7 @@ export function compileTraefikPublication(
   }
 
   const generation = options.generation ?? `rev-${publication.revision}`;
-  const certDir = (options.certificateDirectory ?? "/var/lib/zelavis/edge/traefik/certs").replace(/\/+$/, "");
+  const certDir = trimTrailing(options.certificateDirectory ?? "/var/lib/zelavis/edge/traefik/certs", "/");
   const httpEntryPoint = options.entryPoints?.http ?? "web";
   const httpsEntryPoint = options.entryPoints?.https ?? "websecure";
   const redirectHttpToHttps = options.redirectHttpToHttps !== false;

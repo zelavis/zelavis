@@ -1,3 +1,4 @@
+import { trimEnds } from "../../core/trim.js";
 import { Cause, Effect } from "effect";
 import { readMessageContracts, readWorkloadSourceContract, validateWorkloadMessageContracts, type WorkloadSourceContract } from "./contracts.js";
 import { isValidTenantId } from "../../db/naming.js";
@@ -305,7 +306,7 @@ function normalizeRoutePath(path: string | undefined) {
     return "/";
   }
 
-  return `/${trimmed.replace(/^\/+/, "").replace(/\/+$/, "")}`;
+  return `/${trimEnds(trimmed, "/")}`;
 }
 
 function toHeaderRecord(headers: Headers): Record<string, string> {

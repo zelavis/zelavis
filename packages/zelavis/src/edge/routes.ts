@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { Effect } from "effect";
 import { evaluate, integration, present, integrationValue, IntegrationFailure } from "../core/runtime/effect-boundary.js";
 /**
@@ -229,7 +230,7 @@ const VALID_PATH_MATCHES = ["prefix", "exact"] as const;
 const VALID_SCOPES = ["platform", "project"] as const;
 
 function normalizeHostValue(host: string): string {
-  const normalized = host.trim().toLowerCase().replace(/\.+$/, "");
+  const normalized = trimTrailing(host.trim().toLowerCase(), ".");
   if (!normalized || normalized.length > 253 || !HOSTNAME_PATTERN.test(normalized)) {
     throw new ZelavisEdgeValidationError(
       `"${host}" is not a valid hostname. Must be a lowercase FQDN with labels of 1-63 alphanumeric/hyphen characters.`,

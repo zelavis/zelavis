@@ -1,3 +1,4 @@
+import { trimTrailing } from "../trim.js";
 import { Context, Effect, Schema } from "effect";
 import type { RecipeManifest, RecipeMethod } from "./manifest.js";
 
@@ -100,13 +101,13 @@ export function parseProcessPlan(input: unknown, allowed: {
         if (!allowed.ports.includes(process.readiness.port)) throw new Error(`Undeclared port "${process.readiness.port}".`);
       } else {
         const path = process.readiness.path;
-        const inside = (allowed.directories ?? []).some((directory) => path.startsWith(`${directory.replace(/\/+$/, "")}/`));
+        const inside = (allowed.directories ?? []).some((directory) => path.startsWith(`${trimTrailing(directory, "/")}/`));
         if (!inside || path.split("/").includes("..")) throw new Error("A readiness path must lie below the project or its socket directory.");
       }
       if (Object.keys(process.env).length > 128) throw new Error("Too many environment entries.");
       if (new Set(process.dependsOn).size !== process.dependsOn.length) throw new Error("Duplicate process dependencies.");
       for (const path of process.config ?? []) {
-        const inside = (allowed.directories ?? []).some((directory) => path.startsWith(`${directory.replace(/\/+$/, "")}/`));
+        const inside = (allowed.directories ?? []).some((directory) => path.startsWith(`${trimTrailing(directory, "/")}/`));
         if (!inside || path.split("/").includes("..")) throw new Error("A configuration path must lie below the project or its socket directory.");
       }
     }

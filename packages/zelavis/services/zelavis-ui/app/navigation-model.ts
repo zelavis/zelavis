@@ -1,3 +1,4 @@
+import { trimTrailing } from "../src/trim.ts";
 import { servicePages } from "./service-pages.ts";
 import { object, type Config, type Project } from "./api.ts";
 import { unmounted } from "./mount.ts";
@@ -126,7 +127,7 @@ export function createMenuStore() {
 
 const NAVIGATION_PARAMS = new Set(["sidebar", "sidebarView", "sidebarUtility", "sidebarUtilityPanel"]);
 /** "/" and "/projects" are the same page. */
-export const canonicalPath = (path: string) => { const clean = path.replace(/\/+$/, "") || "/"; return clean === "/" ? "/projects" : clean; };
+export const canonicalPath = (path: string) => { const clean = trimTrailing(path, "/") || "/"; return clean === "/" ? "/projects" : clean; };
 
 /**
  * Which item of a slide is the active one: exactly one, or none. Never more.
@@ -168,7 +169,7 @@ export function trailForLocation(panels: readonly Panel[], url: URL): string[] {
   const visit = (panel: Panel, ids: string[]) => {
     for (const item of panel.items) {
       const target = new URL(item.path, url.origin);
-      const match = (target.pathname.replace(/\/+$/, "") || "/") === pathname && [...target.searchParams].every(([key, value]) => url.searchParams.get(key) === value);
+      const match = (trimTrailing(target.pathname, "/") || "/") === pathname && [...target.searchParams].every(([key, value]) => url.searchParams.get(key) === value);
       const trail = item.branch ? [...ids, item.branch] : ids;
       if (match && trail.length * 10 + target.searchParams.size > best.score) best = { score: trail.length * 10 + target.searchParams.size, ids: trail };
       if (item.branch) { const child = panels.find(value => value.id === item.branch); if (child && !ids.includes(child.id)) visit(child, trail); }

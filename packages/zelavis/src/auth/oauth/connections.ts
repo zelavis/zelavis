@@ -7,6 +7,7 @@
  * connected by their name; any OpenID Connect issuer is connected under a name of the operator's choice by pasting
  * its issuer URL.
  */
+import { trimTrailing } from "../../core/trim.js";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -290,7 +291,7 @@ export function createConnections(options: {
     const body = decoded.value;
     const definition = options.providers?.get(provider);
     const enteredIssuer = body.issuer?.trim() || undefined;
-    if (definition && enteredIssuer && enteredIssuer.replace(/\/+$/u, "") !== definition.issuer.replace(/\/+$/u, "")) {
+    if (definition && enteredIssuer && trimTrailing(enteredIssuer, "/") !== trimTrailing(definition.issuer, "/")) {
       return yield* invalid(`Use the issuer declared by the ${provider} plugin.`);
     }
     const issuer = definition?.issuer ?? enteredIssuer;

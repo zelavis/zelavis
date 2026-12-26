@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { lookup } from "node:dns/promises";
 import { Effect } from "effect";
 import { integration, integrationValue, present, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
@@ -46,7 +47,7 @@ export function preflightHostname(
   rawHostname: string,
 ): Promise<ZelavisEdgeOnboardingPreflightResult> {
   return present(Effect.gen(function* (): Effect.fn.Return<ZelavisEdgeOnboardingPreflightResult> {
-  const hostname = rawHostname.trim().toLowerCase().replace(/\.+$/, "");
+  const hostname = trimTrailing(rawHostname.trim().toLowerCase(), ".");
 
   if (!hostname || !HOSTNAME_PATTERN.test(hostname)) {
     return {
@@ -121,7 +122,7 @@ export function performEdgeOnboarding(
     };
   }
 
-  const hostname = request.hostname.trim().toLowerCase().replace(/\.+$/, "");
+  const hostname = trimTrailing(request.hostname.trim().toLowerCase(), ".");
   if (!HOSTNAME_PATTERN.test(hostname)) {
     return {
       mode: request.mode,
@@ -247,7 +248,8 @@ export function rollbackEdgeOnboarding(
   return present(Effect.gen(function* (): Effect.fn.Return<ZelavisEdgeOnboardingResult, IntegrationFailure> {
     const localTargetUrl = options.localTargetUrl ?? "http://127.0.0.1:3000";
     const existingRoute = yield* integrationValue(context.routeStore.getRoute("platform:root"));
-    const targetHostname = options.hostname?.trim().toLowerCase().replace(/\.+$/, "") ?? existingRoute?.hostname;
+    const requestedHostname = options.hostname?.trim().toLowerCase();
+    const targetHostname = requestedHostname === undefined ? existingRoute?.hostname : trimTrailing(requestedHostname, ".");
     yield* integration(() => context.routeStore.deleteRoute("platform:root")).pipe(Effect.ignore);
     if (targetHostname && targetHostname !== "*") {
       yield* integration(() => context.routeStore.deleteHostname(targetHostname)).pipe(Effect.ignore);

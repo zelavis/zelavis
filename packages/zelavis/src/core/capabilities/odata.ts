@@ -1,3 +1,4 @@
+import { trimTrailing } from "../trim.js";
 import * as Effect from "effect/Effect";
 import { evaluate, integration, present, unwrapFailure } from "../runtime/effect-boundary.js";
 import { normalizeLensSelectFields, type ZelavisLensProjection, type ZelavisLensRelationInclude } from "./lens-kernel.js";
@@ -113,7 +114,7 @@ export function projectGraphToOData(
   options: ODataProjectionOptions = {},
 ): ODataProjection {
   const namespace = options.namespace ?? "Zelavis.App";
-  const serviceRootUrl = (options.serviceRootUrl ?? "/zelavis/api/v1/app/odata").replace(/\/+$/, "");
+  const serviceRootUrl = trimTrailing(options.serviceRootUrl ?? "/zelavis/api/v1/app/odata", "/");
   const entitySets = new Map<string, ODataEntitySetInfo>();
 
   const visibleCaps = graph.capabilities.filter((cap) => isCapabilityVisibleInLens(cap, "odata"));

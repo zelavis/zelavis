@@ -1,3 +1,4 @@
+import { trimTrailing } from "../core/trim.js";
 import { Effect } from "effect";
 import { present, integrationValue, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 export type RuntimeServiceStatus = "installed" | "available";
@@ -42,7 +43,7 @@ export interface RuntimeServicesClientOptions {
 const DEFAULT_RUNTIME_URL = "http://localhost:3000/zelavis";
 
 export function resolveRuntimeApiBase(url = DEFAULT_RUNTIME_URL): string {
-  const normalized = url.trim().replace(/\/+$/, "");
+  const normalized = trimTrailing(url.trim(), "/");
 
   if (!normalized) {
     throw new Error("Runtime URL cannot be empty.");
