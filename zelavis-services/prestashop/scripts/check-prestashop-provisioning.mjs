@@ -1,5 +1,6 @@
 /**
- * Qualify the PrestaShop recipe on the disposable Debian/systemd installation the WordPress harness prepared:
+ * Qualify the PrestaShop recipe on the disposable Debian/systemd installation
+ * distribution/scripts/qualify-apps.sh prepared:
  * PrestaShop 8 runs on the PHP 8.1 it pins (the host has none), its installer values are read from the Project
  * (the password only revealed, audited) and used to run PrestaShop's own command-line installer, the shop and its
  * back office serve; then the recipe of the running Project is upgraded under traffic.

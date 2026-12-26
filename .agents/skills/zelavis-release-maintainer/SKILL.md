@@ -27,6 +27,10 @@ long steps in the background, and keep the machine awake (lid open) while they r
 1. **Start from `dev`.** It must hold every change for the release, committed; another
    agent's uncommitted files in the main checkout are never staged. Each change carries
    a changeset (`.changeset/*.md`) saying what users get, in their words.
+   Run `pnpm apps:sources check` there: an app behind its official release is pinned with
+   `pnpm apps:sources update`, a changeset and `distribution/scripts/qualify-apps.sh <app>`. It also
+   reports the PHP, Caddy and MariaDB builds the recipes bring along; those serve running Projects too,
+   so change them as work of their own.
 2. **Use a temporary release worktree**, detached at `dev`, outside the Projects folder. This is
    the one sanctioned use of a worktree in this repository (otherwise all work happens in the main
    checkout on `dev`): it has no branch, lives only for this release, and its commits come back to

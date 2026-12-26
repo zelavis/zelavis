@@ -5,7 +5,7 @@
 # lock or data shape; ZELAVIS_NATIVE_SOURCES="2.0.0-alpha.30 2.0.0-alpha.47" qualifies others.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-IMAGE="${ZELAVIS_PROVISIONING_IMAGE:-zelavis-wordpress-systemd-test}"
+IMAGE="${ZELAVIS_PROVISIONING_IMAGE:-zelavis-systemd-test}"
 # alpha.8:  no engine lock, no persistent host; the first release whose own installer completes on a clean server.
 # alpha.15: the last of those.
 # alpha.17: an engine lock in the Project's files only.          alpha.18: also in its record.
@@ -24,7 +24,7 @@ cleanup() {
   rm -rf "$STAGE"
 }
 trap cleanup EXIT
-docker build -q -t "$IMAGE" -f "$REPO_ROOT/zelavis-services/wordpress/scripts/Dockerfile.provisioning" "$REPO_ROOT/zelavis-services/wordpress/scripts" >/dev/null
+docker build -q -t "$IMAGE" -f "$REPO_ROOT/distribution/scripts/Dockerfile.systemd" "$REPO_ROOT/distribution/scripts" >/dev/null
 (cd "$REPO_ROOT" && pnpm --filter zelavis pack --pack-destination "$STAGE" >/dev/null)
 mv "$STAGE"/zelavis-*.tgz "$STAGE/zelavis.tgz"
 

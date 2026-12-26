@@ -1,8 +1,7 @@
 /**
- * Qualify the DokuWiki recipe, the second managed recipe, on the disposable Debian/systemd installation
- * the WordPress harness prepared: it creates a Project, serves the wiki, and then upgrades the recipe of a
+ * Qualify the DokuWiki recipe on the disposable Debian/systemd installation
+ * distribution/scripts/qualify-apps.sh prepared: it creates a Project, serves the wiki, and then upgrades the recipe of a
  * running Project under traffic (only the web server's configuration differs, so nothing may restart).
- * Run through zelavis-services/wordpress/scripts/wordpress-provisioning-container.sh.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

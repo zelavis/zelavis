@@ -1,5 +1,6 @@
 /**
- * Qualify the Drupal recipe on the disposable Debian/systemd installation the WordPress harness prepared:
+ * Qualify the Drupal recipe on the disposable Debian/systemd installation
+ * distribution/scripts/qualify-apps.sh prepared:
  * the values Drupal's installer asks for are read from the Project (the password only revealed, audited),
  * used to run Drupal's own installer, and the installed site serves; then the recipe of the running
  * Project is upgraded under traffic.
@@ -84,7 +85,7 @@ if (phase === "create") {
   assert.notEqual(process.getuid(), 0, "the qualification client and Project must be unprivileged");
   const recipes = await client.projects.recipes();
   assert.deepEqual(recipes.find((recipe) => recipe.name === "@zelavis/drupal").hostPackages, process.arch === "x64" ? [] : ["mariadb-server"]);
-  let project = await client.projects.create({ id, name: "Qualification Drupal", recipeName: "@zelavis/drupal" });
+  let project = await client.projects.create({ id, name: "Qualification Drupal", recipeName: "@zelavis/drupal", installHostPackages: true });
   assert.equal(project.runtime.status, "running", JSON.stringify(project));
   phpBinary = JSON.parse(await readFile(`${directory}/.zelavis/recipe-state.json`, "utf8")).commands.php;
   assert.match(phpBinary, /^\/var\/lib\/zelavis\/runtimes\/[0-9a-f]{64}\/php$/, "the PHP is the recipe's own, in the Platform's store");

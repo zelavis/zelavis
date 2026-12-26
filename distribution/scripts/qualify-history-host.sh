@@ -43,7 +43,7 @@ sh /workspace/distribution/scripts/lib/candidate-registry-host.sh
 systemctl daemon-reload
 systemctl start zelavis.socket zelavis.service
 ready
-"$NODE" /workspace/zelavis-services/wordpress/scripts/check-wordpress-provisioning.mjs claim
+"$NODE" /workspace/distribution/scripts/check-installation.mjs claim
 chown zelavis:zelavis /var/lib/zelavis/qualification-session
 check() { runuser -u zelavis -- env ZELAVIS_PROVISIONING_DISPOSABLE=1 ZELAVIS_HISTORY_PREVIOUS="$ZELAVIS_HISTORY_PREVIOUS" ZELAVIS_HISTORY_TO="$TO" "$NODE" /workspace/distribution/scripts/qualify-history.mjs "$@"; }
 # Live updates, the way Update now moves a server: stage the release, then hand over to it. Never the

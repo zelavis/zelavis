@@ -1,5 +1,6 @@
 /**
- * Qualify the TYPO3 recipe on the disposable Debian/systemd installation the WordPress harness prepared:
+ * Qualify the TYPO3 recipe on the disposable Debian/systemd installation
+ * distribution/scripts/qualify-apps.sh prepared:
  * the values TYPO3's installer asks for are read from the Project (the password only revealed, audited),
  * used to run TYPO3's own setup command, and the installed site and backend serve; then the recipe of
  * the running Project is upgraded under traffic.

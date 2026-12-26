@@ -5,7 +5,7 @@
 # Debian/systemd.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-IMAGE="${ZELAVIS_PROVISIONING_IMAGE:-zelavis-wordpress-systemd-test}"
+IMAGE="${ZELAVIS_PROVISIONING_IMAGE:-zelavis-systemd-test}"
 STAGE=$(mktemp -d "${TMPDIR:-/tmp}/zelavis-history.XXXXXX")
 CONTAINER="zelavis-history-$(basename "$STAGE")"
 failed=yes
@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 PREVIOUS="${ZELAVIS_HISTORY_PREVIOUS:-$(node -e 'fetch("https://registry.npmjs.org/-/package/zelavis/dist-tags").then(r=>r.json()).then(v=>{if(!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v.alpha))throw Error("Invalid channel");process.stdout.write(v.alpha)})')}"
-docker build -q -t "$IMAGE" -f "$REPO_ROOT/zelavis-services/wordpress/scripts/Dockerfile.provisioning" "$REPO_ROOT/zelavis-services/wordpress/scripts" >/dev/null
+docker build -q -t "$IMAGE" -f "$REPO_ROOT/distribution/scripts/Dockerfile.systemd" "$REPO_ROOT/distribution/scripts" >/dev/null
 (cd "$REPO_ROOT" && pnpm --filter zelavis pack --pack-destination "$STAGE" >/dev/null)
 mv "$STAGE"/zelavis-*.tgz "$STAGE/zelavis.tgz"
 node "$REPO_ROOT/distribution/scripts/lib/candidate-registry.mjs" "$REPO_ROOT" "$STAGE/candidate-registry"

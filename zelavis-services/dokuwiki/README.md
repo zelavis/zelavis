@@ -18,4 +18,4 @@ administrator. Upgrading the recipe never changes DokuWiki itself; DokuWiki upda
 
 It brings its own PHP and its own web server (pinned builds of PHP's CLI and FPM and of Caddy in its manifest, unpacked into the Platform's store), so the host needs nothing at all: no PHP, no web server, no database, no package set.
 
-The software version is `2026.7.14` (the manifest allows numeric versions only); the pinned archive is DokuWiki's `2026-07-14c` release, whose letter is part of the archive address.
+The software version is `2026.7.14` (the manifest allows numeric versions only); the pinned archive is DokuWiki's `2026-07-14d` release, whose letter is part of the archive address. It comes from DokuWiki's GitHub releases, which hold the same file as `download.dokuwiki.org`.

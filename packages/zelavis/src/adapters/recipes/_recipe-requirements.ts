@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { Data, Effect } from "effect";
 import { integration } from "../../core/runtime/effect-boundary.js";
+import { packageSetProviding } from "../../project-host-packages.js";
 
 /**
  * The host requirements a recipe can name, and how this host finds them.
@@ -160,8 +161,11 @@ export const resolveRequirementCommands = (requires: readonly string[]): Effect.
     if (operatorOwned !== undefined) return yield* Effect.fail(new RequirementUnavailable({ message: operatorOwned }));
     const display = first.missing.map((name) => REQUIREMENTS[name]!.display).join(", ");
     if (process.platform === "linux") {
+      const set = packageSetProviding(first.missing);
       return yield* Effect.fail(new RequirementUnavailable({
-        message: `This host is missing ${display}. Approve host package installation in the create-project form, or run: zelavis host-operations submit zelavis.packages-install --arg set=wordpress-stack`,
+        message: set === undefined
+          ? `This host is missing ${display}. Install it with the host's package manager, then retry.`
+          : `This host is missing ${display}. Approve host package installation in the create-project form, or run: zelavis host-operations submit zelavis.packages-install --arg set=${set}`,
       }));
     }
     if (process.platform === "darwin" && (yield* brewAvailable)) {

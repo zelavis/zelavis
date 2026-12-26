@@ -12,6 +12,13 @@ export const HOST_PACKAGE_REQUIREMENTS: Readonly<Record<string, readonly string[
   terminal: Object.freeze(["tmux"]),
 });
 
+/** The smallest package set that provides every one of these requirements, if one does. */
+export function packageSetProviding(requirements: readonly string[]): string | undefined {
+  return Object.entries(HOST_PACKAGE_REQUIREMENTS)
+    .filter(([, provided]) => requirements.every((requirement) => provided.includes(requirement)))
+    .sort(([, a], [, b]) => a.length - b.length)[0]?.[0];
+}
+
 /** Requirement names this host can provide: only those a package set can install, and only when the operation Agent exists. */
 export function provisionableRequirements(hostOperationsAvailable: boolean): readonly string[] {
   return hostOperationsAvailable ? Object.freeze(Object.values(HOST_PACKAGE_REQUIREMENTS).flat()) : Object.freeze([]);

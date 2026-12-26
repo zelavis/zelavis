@@ -54,6 +54,12 @@
             "archive": "https://wordpress.org/wordpress-7.1.2.tar.gz",
             "sha256": "c0c666689d66b870d8825500bb8e402ed04de52602c61a6f516c6236b8c9ac67",
             "maxBytes": 67108864
+          },
+          {
+            "version": "7.2",
+            "archive": "https://wordpress.org/wordpress-7.2.tar.gz",
+            "sha256": "acacf7a3a824549863e0815ad0f6b2733af8e57483957d44144bf1ba0fa8fc40",
+            "maxBytes": 67108864
           }
         ],
         "runtimes": [
@@ -302,7 +308,6 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test \"test/**/*.test.mjs\"",
-    "update:wordpress": "node scripts/update-wordpress-release.mjs",
     "check:provisioning": "node scripts/check-wordpress-provisioning.mjs"
   },
   "files": [

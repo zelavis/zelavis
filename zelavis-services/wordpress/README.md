@@ -28,8 +28,8 @@ about the machine: the Platform's recipe runtime finds the executables (Debian p
 Homebrew), allocates the ports, picks the OS account, runs each phase in a process of its own
 under Node's permission model, supervises and adopts the processes, and cleans up.
 The WordPress releases on offer, with their archive addresses and SHA-256 digests, are the
-`zelavis.project.install` manifest in `package.json` (`pnpm update:wordpress` adds the
-newest); a Project chooses one when it is created and keeps it.
+`zelavis.project.install` manifest in `package.json` (`pnpm apps:sources update` adds
+the newest); a Project chooses one when it is created and keeps it.
 
 Files live below the Project's `app/` directory (`site/`, `db/`, `run/` and the generated
 configuration); generated credentials live in `.zelavis/secrets/`, outside it.
@@ -77,9 +77,9 @@ only newly introduced systemd units are disabled. Complete uninstall restores th
 owned policy and retains shared packages. macOS development uses the Homebrew
 owner's account.
 
-`scripts/wordpress-provisioning-container.sh` qualifies a clean packaged Debian
-systemd installation, the root broker, denied package authority, cancellation,
-WordPress startup, idempotent retry, Platform handover and rollback, live App
-engine upgrades, stable preview traffic, doctor and complete uninstall.
-`pnpm update:wordpress` refreshes software
-pins; add a recipe changeset to release them.
+`distribution/scripts/qualify-apps.sh wordpress` runs this recipe's check
+(`scripts/check-wordpress-provisioning.mjs`) on a clean packaged Debian/systemd
+installation: startup, idempotent retry, recipe upgrades and stable preview
+traffic. The harness, which every app shares, covers the installation itself.
+`pnpm apps:sources update` refreshes the software pins of every app; add a
+recipe changeset to release them.

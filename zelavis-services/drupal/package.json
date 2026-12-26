@@ -54,6 +54,12 @@
             "archive": "https://ftp.drupal.org/files/projects/drupal-11.4.9.tar.gz",
             "sha256": "198c0965f95e90b33da3d988ef28061a6ff95ec8c09c0c306424be71622ad104",
             "maxBytes": 67108864
+          },
+          {
+            "version": "11.4.15",
+            "archive": "https://ftp.drupal.org/files/projects/drupal-11.4.15.tar.gz",
+            "sha256": "b549a6bd47959f75f7330dcf151f1577947a5a140cd16434ea4afce1526d9d15",
+            "maxBytes": 67108864
           }
         ],
         "runtimes": [

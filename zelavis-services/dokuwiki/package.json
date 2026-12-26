@@ -37,8 +37,8 @@
         "software": [
           {
             "version": "2026.7.14",
-            "archive": "https://download.dokuwiki.org/src/dokuwiki/dokuwiki-2026-07-14c.tgz",
-            "sha256": "7e9b4dcb5ecb91a57f71b9b77dcec7bcf929959881464796611349ed1d183176",
+            "archive": "https://github.com/dokuwiki/dokuwiki/releases/download/release-2026-07-14d/dokuwiki-2026-07-14d.tgz",
+            "sha256": "7fcbffd115f53155525f243e591b492198df47c7244fc67a47cbe767e4a608b1",
             "maxBytes": 33554432
           }
         ],
