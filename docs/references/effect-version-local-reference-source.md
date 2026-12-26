@@ -28,7 +28,7 @@
   Project host verifies each selected engine in a short-lived process and waits for it to exit
   before starting the engine, so the verification allocations leave with that process.
 - Use **Effect v4** instead of Effect v3. The `effect` dependency is pinned to an
-  exact release (stable `4.0.0` since 2026-10-01); every `@effect/*` package that
+  exact release (`4.2.1` since 2026-12-26); every `@effect/*` package that
   is used moves with it.
 - Upstream reference source lives in the optional, Git-ignored `repos/effect/`
   checkout. Run `pnpm refs:sync` before Effect development; it derives the exact

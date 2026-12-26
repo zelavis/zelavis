@@ -1,5 +1,5 @@
 // @effect-diagnostics unstableApiUsage:off
-// Effect 4.0.0's `effect/ai/McpServer`, `McpProtocol`, `McpSchema`, and `effect/http/HttpRouter`
+// Effect's `effect/ai/McpServer`, `McpProtocol`, `McpSchema`, and `effect/http/HttpRouter`
 // are tagged `@stability unstable`: they can evolve in minor releases. Isolating
 // their usage in this single bridge module (matching `db/key-value-effect.ts`
 // and `db/workflow-engine.ts`) keeps the rest of Zelavis free of unstable API

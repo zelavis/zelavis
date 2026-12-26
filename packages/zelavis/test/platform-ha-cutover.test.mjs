@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -101,6 +101,8 @@ test("live Platform storage cutover moves state to a mounted HA directory with z
   const dirB = join(root, "replicated");
   await mkdir(dirA, { recursive: true, mode: 0o700 });
   await mkdir(dirB, { recursive: true, mode: 0o700 });
+  // The cutover serves from the real directory, and a temporary one can be reached through a link (macOS).
+  const resolvedB = await realpath(dirB);
   // Seed cold bulk artifacts to verify pre-sync + node-local exclusion.
   await mkdir(join(dirA, "services", "sample"), { recursive: true });
   await writeFile(join(dirA, "services", "sample", "marker.txt"), "service-bundle-bytes");
@@ -150,7 +152,7 @@ test("live Platform storage cutover moves state to a mounted HA directory with z
       for (let attempt = 0; attempt < 200; attempt += 1) {
         const status = await Effect.runPromise(requestNodeRuntimeControl(platform.host.endpoint, { action: "status" }));
         if (status.pendingCommit && !acknowledged) {
-          assert.equal(status.pendingCommit.targetDataDirectory, dirB);
+          assert.equal(status.pendingCommit.targetDataDirectory, resolvedB);
           await Effect.runPromise(requestNodeRuntimeControl(platform.host.endpoint, {
             action: "commit",
             nonce: status.pendingCommit.nonce,
@@ -167,11 +169,11 @@ test("live Platform storage cutover moves state to a mounted HA directory with z
       return cutoverPromise;
     },
   );
-  assert.equal(cutoverResult.dataDirectory, dirB);
+  assert.equal(cutoverResult.dataDirectory, resolvedB);
   assert.equal(cutoverResult.installationId, "ha-cluster-01");
 
   const afterCutover = await Effect.runPromise(requestNodeRuntimeControl(platform.host.endpoint, { action: "status" }));
-  assert.equal(afterCutover.dataDirectory, dirB);
+  assert.equal(afterCutover.dataDirectory, resolvedB);
   assert.equal((await readFile(join(dirB, ".zelavis-ha-installation-id"), "utf8")).trim(), "ha-cluster-01");
 
   // Node-local directories must NEVER be replicated into the HA volume.

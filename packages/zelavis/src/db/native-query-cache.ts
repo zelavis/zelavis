@@ -1,3 +1,6 @@
+// @effect-diagnostics unstableApiUsage:off
+// Effect's `HashRing` is tagged `@stability unstable`: it can change in a minor
+// release. This file is the one place it is used for consistent peer selection.
 import { StoreError } from "./errors.js";
 import { Effect, HashRing, PrimaryKey, Scope, Semaphore } from "effect";
 import { CACHE_GRANT_MS, isCacheDirectory, type CacheDirectory, type CachePeer } from "../core/agent/query-cache.js";

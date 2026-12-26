@@ -101,7 +101,23 @@ export const toEffectKeyValueStore = (
     ).pipe(Effect.asVoid),
     remove: (key) => attempt("remove", namespace.remove(key), key).pipe(Effect.asVoid),
     clear: attempt("clear", namespace.clear).pipe(Effect.asVoid),
+    clearPrefix: (prefix) => prefix.length === 0
+      ? attempt("clearPrefix", namespace.clear).pipe(Effect.asVoid)
+      : Effect.gen(function* () {
+          for (;;) {
+            const page = yield* attempt(
+              "clearPrefix",
+              namespace.scan({ prefix, limit: 1000 }),
+            );
+            if (page.entries.length === 0) return;
+            yield* attempt(
+              "clearPrefix",
+              namespace.write(page.entries.map((entry) => ({ _tag: "Remove" as const, key: entry.key }))),
+            );
+          }
+        }),
     size: attempt("size", namespace.size),
+    keys: attempt("keys", namespace.keys),
     modify: (key, f) => Effect.map(
       modify("modify", key, (held) => ({ encoding: "utf8", value: f(
         held.encoding === "utf8" ? held.value : held.value,

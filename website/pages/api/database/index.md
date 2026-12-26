@@ -842,10 +842,15 @@ yield* Transfer.execute({ id: 'transfer-42', amount: 30 }).pipe(
   result was recorded runs again, so a step's effect must be idempotent: `tenantWriteActivity` hands its write an
   idempotency key made of the execution and the step, so the Tenant applies it once.
 - **Compensation.** `Workflow.withCompensation` registers the undo of a completed step; if the workflow fails after
-  it, the undos run.
+  it, the undos run, each once however often the workflow was replayed.
 - **Restarts.** An execution is recorded before it runs and its result when it ends. When a workflow is registered
   (its layer built), every execution of it left unfinished resumes, without running recorded steps again, and its
-  durable clocks are scheduled again.
+  durable clocks are scheduled again. Shutting down undoes nothing. The payload and the result are
+  recorded as plain JSON and come back as the types their schemas declare. What JSON loses does not come back: pass a
+  `Duration`, a `Map`, bytes or a `Redacted` secret in a JSON form, or read it inside a step.
+- **Interrupts.** `Transfer.interrupt(executionId)` is recorded before it takes effect, so it survives a restart. It
+  stops the workflow at its next step or wait and runs the undos of the completed steps; a run that finishes without
+  reaching one stays finished.
 - **From the outbox.** `startFromOutbox({ outbox, topic, workflow, payloadOf, interval })` starts an execution for
   each message a Tenant's outbox holds on a topic and removes the message once the execution is recorded. Take the
   execution's idempotency key from the message id, so a message delivered twice starts one execution.
