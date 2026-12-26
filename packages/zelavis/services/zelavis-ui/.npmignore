@@ -1,0 +1,4 @@
+# The build output in .gitignore ships inside the zelavis package. Its `files` list picks what does; without this
+# file, npm and pnpm 12.20 or later apply .gitignore here and publish a Platform with no dashboard.
+node_modules/
+test-results/
