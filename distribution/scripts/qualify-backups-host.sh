@@ -32,4 +32,6 @@ for attempt in $(seq 1 60); do curl -fsS --max-time 2 http://127.0.0.1:3000/zela
 "$NODE" /workspace/distribution/scripts/check-installation.mjs claim
 chown zelavis:zelavis /var/lib/zelavis/qualification-session
 chown zelavis:zelavis /srv/offsite
+# The operator hands the key over readable by its owner only; on Linux that owner is not this machine's Platform user.
+if [ "$ROLE" = elsewhere ]; then install -o zelavis -g zelavis -m 600 /input/handoff.json /var/lib/zelavis/backup-handoff.json; fi
 runuser -u zelavis -- env ZELAVIS_PROVISIONING_DISPOSABLE=1 "$NODE" /workspace/distribution/scripts/qualify-backups.mjs "$ROLE"

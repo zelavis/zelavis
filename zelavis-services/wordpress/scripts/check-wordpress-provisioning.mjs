@@ -60,12 +60,13 @@ export function register() {
   } finally { await store.close(); }
   console.log("PASS: stopped WordPress historical recipe lock fixture prepared.");
 } else {
+  let project = ["verify-preview", "upgrade", "start-historical", "stop", "live-upgrade"].includes(phase) ? await client.projects.get("qualification-wordpress") : await (async () => { await installRecipeIfAvailable({ baseUrl, cookie: await readFile("/var/lib/zelavis/qualification-session", "utf8") }, "@zelavis/wordpress"); return client.projects.create({ id: "qualification-wordpress", name: "Qualification WordPress", recipeName: "@zelavis/wordpress", installHostPackages: true }); })();
   const recipes = await client.projects.recipes();
+  // Asked once the recipe is installed: before that the Platform has only its listing, which names every set it may need.
   // The fixed host package sets the WordPress this Platform offers still needs. The recipe brings its own MariaDB
   // where the vendor builds one (Linux x86_64), so it needs no host set there; elsewhere it names mariadb-server.
   const hostPackageSets = recipes.find((recipe) => recipe.name === "@zelavis/wordpress").hostPackages;
   assert.deepEqual(hostPackageSets, process.arch === "x64" ? [] : ["mariadb-server"]);
-  let project = ["verify-preview", "upgrade", "start-historical", "stop", "live-upgrade"].includes(phase) ? await client.projects.get("qualification-wordpress") : await (async () => { await installRecipeIfAvailable({ baseUrl, cookie: await readFile("/var/lib/zelavis/qualification-session", "utf8") }, "@zelavis/wordpress"); return client.projects.create({ id: "qualification-wordpress", name: "Qualification WordPress", recipeName: "@zelavis/wordpress", installHostPackages: true }); })();
   if (phase === "start-historical") {
     assert.equal(project.recipeStatus.state, "upgradeAvailable");
     project = await client.projects.start(project.id);

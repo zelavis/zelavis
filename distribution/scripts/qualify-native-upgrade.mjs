@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { refreshQualificationOwner } from './lib/qualification-auth.mjs';
@@ -145,7 +146,10 @@ if (phase === 'create') {
   earlierRecords(await readState());
   pass(`the candidate was killed while taking over; ${from} runs again with its own records.`);
 } else if (phase === 'interrupt-host') {
-  await interrupted(() => execFileSync('systemctl', ['kill', '--signal=SIGKILL', 'zelavis.service']));
+  // The kernel kills the unit's whole cgroup at once. `systemctl kill` walks it, and fails when a thread exits meanwhile.
+  const cgroup = execFileSync('systemctl', ['show', '--property=ControlGroup', '--value', 'zelavis.service'], { encoding: 'utf8' }).trim();
+  assert.match(cgroup, /zelavis\.service$/);
+  await interrupted(() => writeFileSync(`/sys/fs/cgroup${cgroup}/cgroup.kill`, '1'));
   for (let attempt = 0; attempt < 120 && !await fetch(`${baseUrl}/zelavis/api/v1/auth/bootstrap`).then(response => response.ok, () => false); attempt++) await wait(1000);
   assert.equal(await current(), from);
   earlierRecords(await readState());

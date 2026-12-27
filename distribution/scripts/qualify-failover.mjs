@@ -80,7 +80,11 @@ async function drill(name, body) {
     dockerQuiet("network", "rm", net);
     dockerQuiet("network", "rm", `${net}-r`);
     if (keep) console.log(`  kept for inspection: ${dirs.join(" ")}`);
-    else for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    else for (const dir of dirs) {
+      // The nodes run as root, so on Linux only root may remove what they wrote.
+      dockerQuiet("run", "--rm", "-v", `${dir}:/data`, IMAGE, "find", "/data", "-mindepth", "1", "-delete");
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }
 
