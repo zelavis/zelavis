@@ -39,6 +39,22 @@ async function running(client, id) {
   return project;
 }
 
+/**
+ * Makes an app on a published release. Those give up when a download server does not answer for half a minute (alpha.25 at
+ * once), and cannot be changed any more, so the app is made again, as its owner would. Only for making the
+ * history: what the candidate does is never tried twice.
+ */
+async function createOnOldRelease(client, input) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await client.projects.create(input); } catch (error) {
+      if (attempt === 3 || !/^The (?:download failed|server answered (?:5\d\d|429))\b/.test(error.message)) throw error;
+      console.log(`NOTE: ${input.name} could not be made (${error.message}) and is made again.`);
+      if ((await client.projects.list()).projects.some((project) => project.id === input.id)) await client.projects.remove(input.id);
+      await new Promise((resolve) => setTimeout(resolve, 15_000));
+    }
+  }
+}
+
 /** What opening a Project in the dashboard does: its runtime is asked through the Project gateway, which starts its integration host. */
 async function open(cookie, id) {
   for (const path of ['/zelavis/api/v1/runtime/config', '/zelavis/api/v1/runtime/access']) {
@@ -101,7 +117,7 @@ const sites = (state) => {
 if (phase === 'create-wordpress') {
   const { cookie, client } = await sdk();
   await installRecipeIfAvailable({ baseUrl, cookie }, '@zelavis/wordpress');
-  await client.projects.create({ id: 'blogger', name: 'Blogger', recipeName: '@zelavis/wordpress', installHostPackages: true });
+  await createOnOldRelease(client, { id: 'blogger', name: 'Blogger', recipeName: '@zelavis/wordpress', installHostPackages: true });
   const project = await running(client, 'blogger');
   const previewUrl = `http://127.0.0.1:${project.preview.port}`;
   const install = await fetch(`${previewUrl}/wp-admin/install.php?step=2`, { method: 'POST',
@@ -119,7 +135,7 @@ if (phase === 'create-wordpress') {
 } else if (phase === 'create-dokuwiki') {
   const { cookie, client } = await sdk();
   await installRecipeIfAvailable({ baseUrl, cookie }, '@zelavis/dokuwiki');
-  await client.projects.create({ id: 'wiki', name: 'Wiki', recipeName: '@zelavis/dokuwiki', installHostPackages: true });
+  await createOnOldRelease(client, { id: 'wiki', name: 'Wiki', recipeName: '@zelavis/dokuwiki', installHostPackages: true });
   const project = await running(client, 'wiki');
   await open(cookie, 'wiki');
   const state = await readState();
