@@ -61,11 +61,16 @@ async function exercise(client, id, state, label) {
   assert.deepEqual((await documents.get('notes', key)).data, body);
   state.notes[id][key] = body;
 }
+/** Starts the Project. A refusal hides its reason from the caller and early releases log none; the Project's record keeps it. */
+async function start(client, id) {
+  try { await client.projects.start(id); }
+  catch (error) { throw new Error(`${id} did not start on ${await current()}: ${JSON.stringify((await client.projects.get(id)).runtime)}`, { cause: error }); }
+}
 /** The running Project serves, and the stopped one starts, serves and stops. */
 async function serving(client, state, label) {
   await settled(client, 'nexus', 'running');
   await exercise(client, 'nexus', state, label);
-  await client.projects.start('dormant');
+  await start(client, 'dormant');
   await settled(client, 'dormant', 'running');
   await exercise(client, 'dormant', state, label);
   await client.projects.stop('dormant');
@@ -199,7 +204,7 @@ if (phase === 'create') {
     await client.projects.upgrade(id, { engineVersion: to, restart: true });
     assert.equal((await client.projects.get(id)).engineVersion, to);
   }
-  if ((await client.projects.get('nexus')).runtime.status !== 'running') await client.projects.start('nexus');
+  if ((await client.projects.get('nexus')).runtime.status !== 'running') await start(client, 'nexus');
   pass(`both Projects were upgraded from ${from} to ${to}.`);
 } else if (phase === 'upgraded') {
   const client = await sdk(), state = await readState();

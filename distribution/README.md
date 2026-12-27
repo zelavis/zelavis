@@ -200,6 +200,9 @@ the installed ones) limited to 2 CPUs and 4 GiB. Run one gate at a time, never b
   and removes the Project through that release’s SDK. Only its removal receipt passes to the managed installation.
   WordPress and DokuWiki follow the original published hops with their original Agent until the candidate update.
 
+Run them on mains power. A published release keeps the limits it shipped with: `2.0.0-alpha.17` gives a Project 15
+seconds to start, which a laptop slowed by an empty battery misses.
+
 - **Native Projects of published releases (`pnpm run release:qualify:native-upgrade`).** Installs published releases
   from npm, each in its own guest with its data on a volume, and lets each make a running and a stopped native Project
   with documents. One source per shape a release stored: `alpha.8` and `alpha.15` (no engine lock, updated by the
