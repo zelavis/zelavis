@@ -35,8 +35,10 @@ long steps in the background, and keep the machine awake (lid open) while they r
    the one sanctioned use of a worktree in this repository (otherwise all work happens in the main
    checkout on `dev`): it has no branch, lives only for this release, and its commits come back to
    `dev` by fast-forward in step 8.
-   `git worktree add --detach <empty temp dir>/zelavis-release dev` (on macOS or Linux,
-   `"$(mktemp -d)/zelavis-release"`; elsewhere any new directory outside the repository), and note its path. It
+   `git worktree add --detach <empty private dir>/zelavis-release dev`, and note its path. Make that directory
+   with `mktemp -d ~/Library/Caches/zelavis-release.XXXXXX` on macOS and under your home elsewhere, never in a
+   temporary folder: macOS deletes files older than three days from its own every night, installed packages
+   included, and the host-operation tests refuse to run below the world-writable `/tmp`. It
    exists only for this release and is removed in step 8; never create a standing folder
    beside the repository. Releases never touch the main checkout. Commit the release
    commits there and note their sha: if the folder is lost before step 8, recreate it with
