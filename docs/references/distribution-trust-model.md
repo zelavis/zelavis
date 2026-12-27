@@ -13,8 +13,9 @@ and none may be reintroduced without the owner asking for them explicitly.
   pnpm's publisher no longer starts that flow. Services and Platform publish in one run:
   `pnpm allowlist update` lists an unpublished service version with its local pack's digest
   (packing is deterministic), and the publisher refuses a service tarball whose digest is not
-  the listed one before anything is published; `release:check` ends by
-  naming the commit it qualified, and `ZELAVIS_RELEASE_QUALIFIED=<sha>` lets the
+  the listed one before anything is published; `release:check` and
+  `release:check:github` end by naming the commit they qualified (GitHub only tests
+  it: it builds nothing that ships and holds no secret), and `ZELAVIS_RELEASE_QUALIFIED=<sha>` lets the
   publish step skip re-running it for exactly that clean commit. The step-by-step
   runbook is the release-maintainer skill. Nothing is built,
   signed, uploaded or hosted per release.

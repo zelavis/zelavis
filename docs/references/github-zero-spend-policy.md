@@ -8,6 +8,9 @@ changing this policy. Every `actions/setup-node` step must omit `cache` and set
 `package-manager-cache: false`; do not replace it with `actions/cache` or another
 remote cache. Fresh dependency downloads are an intentional tradeoff.
 
+Release qualification runs on those same free runners (owner decision,
+2026-12-27): `pnpm release:check:github` starts one runner for each part, only
+from a tag a maintainer pushes, so the owner's Mac stays free for work.
 macOS/ARM qualification and extra installer/provisioning checks belong on the
 owner's Mac or in disposable environments on the existing VPS. Never direct
 untrusted public pull-request code to the everyday Mac or production VPS.
