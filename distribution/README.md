@@ -200,8 +200,10 @@ the installed ones) limited to 2 CPUs and 4 GiB. Run one gate at a time, never b
   and removes the Project through that release’s SDK. Only its removal receipt passes to the managed installation.
   WordPress and DokuWiki follow the original published hops with their original Agent until the candidate update.
 
-Run them on mains power. A published release keeps the limits it shipped with: `2.0.0-alpha.17` gives a Project 15
-seconds to start, which a laptop slowed by an empty battery misses.
+Run them on mains power and with memory to spare. A published release keeps the limits it shipped with:
+`2.0.0-alpha.17` gives a Project 15 seconds to start, which a machine that is swapping misses. The native upgrade gate
+runs one guest at once for each 4 GiB Docker has, three at most. `pnpm release:check` starts with
+`scripts/release-machine.mjs`, which refuses a machine on battery or short of memory, disk or Docker.
 
 - **Native Projects of published releases (`pnpm run release:qualify:native-upgrade`).** Installs published releases
   from npm, each in its own guest with its data on a volume, and lets each make a running and a stopped native Project
@@ -212,7 +214,7 @@ seconds to start, which a laptop slowed by an empty battery misses.
   updater's rollback (its refusal for `alpha.16` to `alpha.25`), another update, a refused offline downgrade, both
   Projects' upgrades and a refused rollback. Every document and one new write are checked after each step,
   and so is an API key that holds a permission under its earlier name. The candidate must have a version of its own; before `release:version` set `ZELAVIS_QUALIFY_CANDIDATE_VERSION`.
-  `ZELAVIS_NATIVE_SOURCES` picks other releases and `ZELAVIS_NATIVE_JOBS` (3) how many run at once.
+  `ZELAVIS_NATIVE_SOURCES` picks other releases and `ZELAVIS_NATIVE_JOBS` how many run at once.
 - **The shard drill across machines.** `ZELAVIS_QUALIFY_SHARDS_AGENT_SSH=<user>@<host>` (with
   `ZELAVIS_QUALIFY_SHARDS_SSH_KEY=<key file>`) runs `pnpm release:qualify:shards` with its Agent on that machine. The packed
   candidate goes into a directory of its own under `/var/tmp` there and runs as `nobody` in a transient systemd unit capped

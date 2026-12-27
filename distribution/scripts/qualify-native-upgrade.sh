@@ -11,7 +11,10 @@ IMAGE="${ZELAVIS_PROVISIONING_IMAGE:-zelavis-systemd-test}"
 # alpha.17: an engine lock in the Project's files only.          alpha.18: also in its record.
 # alpha.42: the last with data format 2.   alpha.44: format 4.   alpha.47: the current format, still with a recipe.
 SOURCES="${ZELAVIS_NATIVE_SOURCES:-2.0.0-alpha.47 2.0.0-alpha.17 2.0.0-alpha.42 2.0.0-alpha.15 2.0.0-alpha.44 2.0.0-alpha.18 2.0.0-alpha.8}"
-JOBS="${ZELAVIS_NATIVE_JOBS:-3}"
+# A published release keeps its own limits (alpha.17 gives a Project 15 seconds to start), so its guest needs room: one at
+# once for each 4 GiB Docker has, three at most.
+memory=$(docker info --format '{{.MemTotal}}')
+JOBS=$((memory / 4294967296)); JOBS=$((JOBS < 1 ? 1 : JOBS > 3 ? 3 : JOBS)); JOBS="${ZELAVIS_NATIVE_JOBS:-$JOBS}"
 STAGE=$(mktemp -d "${TMPDIR:-/tmp}/zelavis-native-upgrade.XXXXXX")
 RUN="zelavis-native-upgrade-$(basename "$STAGE" | tr '[:upper:].' '[:lower:]-')"
 cleanup() {
@@ -32,7 +35,7 @@ qualify() {
   local source="$1" container="$RUN-${1##*.}" log="$STAGE/$1.log" code=0
   {
     # The data is a volume, as on a server: a rename inside an image layer is not one a real disk refuses.
-    docker run -d --name "$container" --label "zelavis.qualification=$RUN" --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+    docker run -d --name "$container" --label "zelavis.qualification=$RUN" --memory 4g --memory-swap 4g --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
       -v /var/lib/zelavis \
       --mount "type=bind,source=$REPO_ROOT,target=/workspace,readonly" --mount "type=bind,source=$STAGE,target=/input,readonly" \
       -e ZELAVIS_PROVISIONING_DISPOSABLE=1 -e "ZELAVIS_NATIVE_FROM=$source" \
