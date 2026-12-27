@@ -65,7 +65,7 @@
   },
   "peerDependencies": {
     "effect": "4.2.1",
-    "zelavis": ">=2.0.0-alpha.47"
+    "zelavis": ">=2.0.0-alpha.48"
   },
   "devDependencies": {
     "@types/node": "^26.6.4",

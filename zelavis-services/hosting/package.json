@@ -1,6 +1,6 @@
 {
   "name": "@zelavis/hosting",
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.0-alpha.2",
   "type": "module",
   "description": "Sell hosting plans and provision Zelavis Projects through Ecommerce subscriptions.",
   "license": "MIT",
@@ -60,7 +60,7 @@
     "directory": "zelavis-services/hosting"
   },
   "peerDependencies": {
-    "zelavis": ">=2.0.0-alpha.47",
+    "zelavis": ">=2.0.0-alpha.48",
     "@zelavis/ecommerce": ">=2.0.0-alpha.5",
     "effect": "4.2.1"
   },

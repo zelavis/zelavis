@@ -1,5 +1,35 @@
 # @zelavis/ecommerce-paypal
 
+## 1.0.0-alpha.4
+
+### Patch Changes
+
+- c9c842c: Bundle follow-redirects 1.16.3, which keeps credential headers from following a redirect to another site.
+- Updated dependencies [7a1199f]
+- Updated dependencies [662e7c3]
+- Updated dependencies [662e7c3]
+- Updated dependencies [7ddf7cb]
+- Updated dependencies [662e7c3]
+- Updated dependencies [983d3af]
+- Updated dependencies [3c89164]
+- Updated dependencies [d08dd04]
+- Updated dependencies [662e7c3]
+- Updated dependencies [2ff5c52]
+- Updated dependencies [662e7c3]
+- Updated dependencies [b08b786]
+- Updated dependencies [ed75d3e]
+- Updated dependencies [662e7c3]
+- Updated dependencies [662e7c3]
+- Updated dependencies [ae17509]
+- Updated dependencies [ae17509]
+- Updated dependencies [662e7c3]
+- Updated dependencies [eda2cfa]
+- Updated dependencies [1d58147]
+- Updated dependencies [ae17509]
+- Updated dependencies [1d58147]
+  - zelavis@2.0.0-alpha.48
+  - @zelavis/ecommerce@2.0.0-alpha.5
+
 ## 1.0.0-alpha.3
 
 ### Patch Changes
