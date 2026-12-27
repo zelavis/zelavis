@@ -1,0 +1,120 @@
+name: Release qualification
+
+# `pnpm release:check`, one part to a server, all at once. `pnpm release:check:github` starts it by pushing a
+# `qualify/<commit>` tag at a release commit, waits for it and removes the tag; it never runs for a pull request.
+# It qualifies only: publishing stays `npm publish` from the owner's machine, and nothing here holds a secret.
+# scripts/test/release-qualification.test.mjs keeps it complete.
+# Zero paid GitHub usage: standard Ubuntu runners, no artifacts, no caches (docs/references/github-zero-spend-policy.md).
+
+on:
+  push:
+    tags:
+      - "qualify/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0"
+  # The pinned npm Fuzor the release ships.
+  ZELAVIS_FUZOR: npm
+
+jobs:
+  part:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The longest first: runners are handed out in this order.
+          - name: History
+            run: pnpm run release:qualify:history
+          - name: Fresh installation and every app
+            run: pnpm run release:qualify:native
+          - name: Update from the previous release
+            run: pnpm run release:qualify:update
+          - name: Agent conversion
+            run: pnpm run release:qualify:conversion
+          - name: Dashboard
+            browser: true
+            run: pnpm run ci:ui
+          - name: Native Projects of alpha.47
+            run: ZELAVIS_NATIVE_SOURCES=2.0.0-alpha.47 pnpm run release:qualify:native-upgrade
+          - name: Native Projects of alpha.44
+            run: ZELAVIS_NATIVE_SOURCES=2.0.0-alpha.44 pnpm run release:qualify:native-upgrade
+          - name: Native Projects of alpha.42
+            run: ZELAVIS_NATIVE_SOURCES=2.0.0-alpha.42 pnpm run release:qualify:native-upgrade
+          - name: Native Projects of alpha.18
+            run: ZELAVIS_NATIVE_SOURCES=2.0.0-alpha.18 pnpm run release:qualify:native-upgrade
+          - name: Native Projects of alpha.17
+            run: ZELAVIS_NATIVE_SOURCES=2.0.0-alpha.17 pnpm run release:qualify:native-upgrade
+          - name: Native Projects of alpha.15
+            run: ZELAVIS_NATIVE_SOURCES=2.0.0-alpha.15 pnpm run release:qualify:native-upgrade
+          - name: Native Projects of alpha.8
+            run: ZELAVIS_NATIVE_SOURCES=2.0.0-alpha.8 pnpm run release:qualify:native-upgrade
+          - name: Backups
+            run: pnpm run release:qualify:backups
+          - name: Platform tests 1/4
+            run: cd packages/zelavis && node --test --test-shard=1/4 test/*.test.mjs
+          - name: Platform tests 2/4
+            run: cd packages/zelavis && node --test --test-shard=2/4 test/*.test.mjs
+          - name: Platform tests 3/4
+            run: cd packages/zelavis && node --test --test-shard=3/4 test/*.test.mjs
+          - name: Platform tests 4/4
+            run: cd packages/zelavis && node --test --test-shard=4/4 test/*.test.mjs
+          - name: Rules, types and service tests
+            browser: true
+            run: |
+              pnpm run check:effect-source
+              pnpm run check:effect-usage
+              pnpm run check:tigerstyle
+              pnpm run test:repo-rules
+              pnpm run typecheck
+              pnpm -r --if-present --workspace-concurrency=1 --filter '!zelavis' test
+          - name: Distribution, docs and allow-list
+            run: |
+              pnpm run docs:check
+              pnpm allowlist check
+              node --test scripts/test/*.test.mjs
+              pnpm run distribution:test
+          - name: Agent, failover, shards and worker
+            run: |
+              pnpm run release:qualify:agent
+              pnpm run release:qualify:failover
+              pnpm run release:qualify:shards
+              pnpm run distribution:qualify:worker
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        if: matrix.browser
+        run: pnpm --filter @zelavis/ui exec playwright install --with-deps chromium
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Run
+        run: ${{ matrix.run }}

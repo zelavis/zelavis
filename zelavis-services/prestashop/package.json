@@ -1,6 +1,6 @@
 {
   "name": "@zelavis/prestashop",
-  "version": "8.2.8-alpha.3",
+  "version": "8.2.8-alpha.4",
   "private": false,
   "description": "Official Zelavis PrestaShop Project recipe: a native shop with Caddy, its own PHP 8.1 and a dedicated MariaDB.",
   "license": "MIT",
@@ -298,7 +298,7 @@
   },
   "peerDependencies": {
     "effect": "4.2.1",
-    "zelavis": ">=2.0.0-alpha.47"
+    "zelavis": ">=2.0.0-alpha.48"
   },
   "devDependencies": {
     "@types/node": "^26.6.4",

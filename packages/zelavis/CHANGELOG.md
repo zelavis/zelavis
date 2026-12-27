@@ -1,5 +1,65 @@
 # zelavis
 
+## 2.0.0-alpha.48
+
+### Major Changes
+
+- 662e7c3: Change the license of the Platform from MIT to GNU AGPL-3.0-only. The SDK, the service and recipe contracts and the official services stay MIT. Plugins, recipes and frontends that use only the MIT-licensed SDK, HTTP APIs and manifest contracts may use any license. Releases up to `2.0.0-alpha.47` keep the license they were published under.
+- b08b786: Remove the bundled `@zelavis/app` Project recipe package and run native Zelavis Projects directly in the Project role with one exact `engineVersion` pin and no `recipe`, `recipeStatus`, `recipeHistory`, or `recipeUpdateMode` fields.
+  
+  Breaking change, with automatic upgrades from every release up to `2.0.0-alpha.47`:
+  - **Update now** converts stored Projects, and each stays on its engine until you upgrade it. Projects made by releases up to `alpha.15`, which recorded no engine, start again after `zelavis projects upgrade <id>`. An interrupted or failed update returns to the previous release with its own records.
+  - The Platform can go back to `alpha.26` or later while no Project was created on, upgraded to or isolated by the new release. A downgrade without `--live` is refused.
+  - A copy from npm or a source checkout whose Projects hold data older than `alpha.45` wrote is refused with nothing changed. Move its data to a server installation to bring it forward.
+  - An installation over a release that kept its master secret in the System Store keeps that secret.
+  - A Project upgrade that stops before its earlier data was moved no longer leaves the Project unable to start.
+  - `ZelavisProjectCreateInput`, `POST /runtime/projects`, `POST /runtime/projects/:id/upgrade`, and `zelavis projects create|upgrade` enforce exclusive native (`engineVersion`) vs recipe (`recipeName`, `method`, `softwareVersion`, `installHostPackages`, `dataLayoutOnly`) options. `zelavis migrate-source <directory>` rewrites code that named `@zelavis/app`.
+  - `@zelavis/hosting` plan limits require explicit `zelavis: boolean` alongside optional `recipes?: string[]`, and provisions persist `kind: "zelavis" | "recipe"`. Existing plans and provisions are converted when the service starts. A plan that named no recipes now sells native Projects only. Update the service right after the Platform.
+  - Native Firecracker guest profiles remove `APP_VERSION` from `SHA256SUMS`.
+  - Third-party recipes (such as WordPress) retain their recipe locks, acquisition, managed integration, and upgrade lifecycle unchanged.
+- ae17509: Remove the LMDB engine and limit persistent database engines and image destinations to SQLite and RocksDB. SQLite remains the default. Unsupported engine names fail explicitly. Databases, images and backups written with LMDB cannot be opened in this release, and no migration tool is provided. If you chose LMDB, stay on your current release or export the data there first. Databases on SQLite, the default, are not affected.
+- 1d58147: Replace deployment backends with Zelavis Isolation. Use Server → Isolation, `client.isolation` or `zelavis isolation` to inspect automatic selection, require a minimum or enable Docker for pinned HTTP images. Images use private networking by default. Choose a single writer with local snapshots or an explicitly stateless pool. Scale Hardened Linux HTTP modules and Docker images across approved workers using fixed counts or measured connection and request load. Replace the four-slot ceiling with budget admission and support automatic HTTPS coordinator failover for embedded stateless pools through a SQLite witness or three redundant ingresses with a dedicated etcd quorum. Pin peer identities using mutual TLS. Roll pinned image updates one healthy slot at a time and export encrypted stopped-writer snapshots manually or on an opt-in SFTP timer. The old routes, SDK, CLI, permissions and package subpath are removed. **Update now** renames `server.backends.view` and `server.backends.manage` to `server.isolation.view` and `server.isolation.manage` in stored API keys, accounts, roles and pending invitations, and going back to an earlier release restores them. `zelavis migrate-source <directory>` rewrites your own code and lists what it cannot. Fabric retains placement authority. Guard sandbox storage, restart, cloning, release changes and migration policy revisions.
+
+### Minor Changes
+
+- 662e7c3: Describe and call an App through more interfaces. An App derives its operations from its collections and workloads and serves them as OpenAPI, TypeScript types, GraphQL, SOAP, JSON-RPC, OData and Connect, and as MCP tools limited to what the caller may do. Use `zelavis app`, `zelavis types`, `zelavis mcp`, the SDK or the new API Explorer in the dashboard.
+- 662e7c3: Give the Assistant more tools and set spending limits for it. A reply you stop keeps the text written so far. Deleting an account also deletes its Assistant threads.
+- 662e7c3: Give the Platform and every App the same dashboard. Each runtime describes its own menu at `GET /runtime/menu`, so an App shows the pages its version has. Auth, Server, Extensions and Settings look and work the same in both. The Database page adds saved views, pinned columns and a preview of what a schema change does to existing data. The sidebar keeps its place while the page refreshes in the background.
+- 983d3af: Cache repeated Tenant document queries in memory on SQLite and RocksDB. Clusters share encrypted results through Fabric Agents by default. Each cache lookup checks the committed partition revision inside its own snapshot. Hosts can choose local caching alone, Redis or Valkey, or disable caching. Native peers reuse authenticated TLS streams. All shared providers automatically bypass lookups and fills when measured costs outweigh reuse. They probe less often while sharing stays slow and resume on a faster hit. Set `cache.adaptive` to `false` to opt out.
+- 662e7c3: Keep the master secret outside the data directory without any setup, export it for recovery and rotate it with `zelavis master-secret`. If you are locked out and have no working email, stop the Platform and run `zelavis recover-owner` on the server to set a new owner password.
+- 662e7c3: Move a Platform onto replicated storage with `zelavis ha cutover`. It checks the copy before switching and returns to the original data if any step fails. Example Pacemaker and DRBD configuration for a second Platform server is in the repository under `distribution/ha`. You set up and test that failover yourself.
+- 662e7c3: Look after Projects with less work:
+  
+  - Clone a Project for testing, with chosen fields masked, secrets and sessions left out, workloads paused and an optional expiry date.
+  - Let a Project install recipe updates by itself. This is off until you turn it on for that Project.
+  - Restore a managed app from a backup in one step.
+  - Upgrading a managed app Project also brings its private Zelavis data to the current layout.
+- 662e7c3: See and control more of the servers. `zelavis metrics` and the Resources page show live use of the host and each Project, with alerts and export to Prometheus or OpenTelemetry. A failed switch to HTTPS can be rolled back or tried again, and certificate requests respect the waiting time the authority asks for. Set when workers may update. Cloud servers that were emptied are removed automatically.
+
+### Patch Changes
+
+- 7a1199f: Stop and recover Project processes reliably on a busy Linux host. A process that was exiting at that moment, even an unrelated one, no longer fails the Agent with "Unverifiable kernel process identity". The Platform log now says why an interrupted update could not be settled yet.
+- 7ddf7cb: Keep dashboard work going when the short-lived access token expires. File uploads, Assistant messages, service pages and API Explorer calls now renew the session and send the request again, and the Database page no longer asks a signed-in person to sign in.
+- 3c89164: Update Effect to 4.2.1. Schedules without a time zone now keep their local time when the clocks change.
+  
+  Sagas on `db.workflowEngine` are safer to stop and replay:
+  
+  - An interrupted saga stays interrupted after a restart. Before, its completed steps could be undone and the saga then run to the end.
+  - Shutting down no longer undoes the steps of a running saga, and each step is undone once however often the saga was replayed.
+  - A step cut off because the saga was woken runs again instead of failing the saga.
+  - Starting the same execution several times at once runs it once, and every saga waiting on the same child is woken.
+  - Dates and error classes in payloads and results come back as such after a restart, instead of as plain JSON.
+  - An interrupt no longer reverses a saga that finishes on its own.
+  
+  Key/value namespaces have a new `keys` read, which lists every live key at one moment.
+- d08dd04: Keep track of where a Project runs when it moves to its standby server. Opening the Project at the wrong moment could make Zelavis forget the new server, a Project stopped at that moment could be started again, and a Project that had just moved could be started on the old server.
+- 2ff5c52: Answer requests with very long runs of `/` or `.` in the path or Host header at once. Trimming them took quadratic time, so a single 15 KB request, sent without signing in, held the whole process for a third of a second.
+- ed75d3e: New bundled Zelavis Apps now prefer Firecracker on a qualified host, then Hardened Linux, then standard process execution. Existing Projects keep their stored isolation mode through a Platform update. Compatible process-mode Apps can opt into a scheduled Firecracker migration with verification before cutover.
+- ae17509: Support RocksDB power durability by synchronizing its write-ahead log before acknowledging commits. Ready transactions share a bounded WAL sync. Bindings without WAL synchronization refuse that durability.
+- ae17509: Keep existing App shards on their pinned engine and use RocksDB for new primaries when the App scales out to another Node. The Agent installs the verified prebuilt binding on demand. Replicas inherit their primary's engine.
+- eda2cfa: When an app needs a program the server does not have, the error names the smallest package set that provides it. An app missing only MariaDB was told to install the WordPress set, with a web server and PHP it does not use.
+- 1d58147: Fix RocksDB writes, lookups and ordered scans for long indexed values. Restores and drills automatically add missing engine labels to verified copies of older backups. Drills open RocksDB backups with the RocksDB driver.
+
 ## 2.0.0-alpha.47
 
 ### Patch Changes

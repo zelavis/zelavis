@@ -1,5 +1,34 @@
 # @zelavis/joomla
 
+## 5.4.9-alpha.4
+
+### Patch Changes
+
+- eda2cfa: New Projects install the current release of each app: WordPress 7.2, Drupal 11.4.15, Joomla 5.4.12, PrestaShop 8.2.9, TYPO3 13.4.42 and DokuWiki 2026-07-14d. The Drupal, Joomla, PrestaShop, TYPO3 and DokuWiki releases include security fixes. Earlier versions stay on offer, so existing Projects keep theirs and can still upgrade their recipe. DokuWiki is downloaded from its GitHub releases, which hold the same file and are easier to reach than its own download server.
+- Updated dependencies [7a1199f]
+- Updated dependencies [662e7c3]
+- Updated dependencies [662e7c3]
+- Updated dependencies [7ddf7cb]
+- Updated dependencies [662e7c3]
+- Updated dependencies [983d3af]
+- Updated dependencies [3c89164]
+- Updated dependencies [d08dd04]
+- Updated dependencies [662e7c3]
+- Updated dependencies [2ff5c52]
+- Updated dependencies [662e7c3]
+- Updated dependencies [b08b786]
+- Updated dependencies [ed75d3e]
+- Updated dependencies [662e7c3]
+- Updated dependencies [662e7c3]
+- Updated dependencies [ae17509]
+- Updated dependencies [ae17509]
+- Updated dependencies [662e7c3]
+- Updated dependencies [eda2cfa]
+- Updated dependencies [1d58147]
+- Updated dependencies [ae17509]
+- Updated dependencies [1d58147]
+  - zelavis@2.0.0-alpha.48
+
 ## 5.4.9-alpha.3
 
 ### Patch Changes

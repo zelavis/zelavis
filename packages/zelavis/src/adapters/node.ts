@@ -63,6 +63,7 @@ export { createRemoteProjectAgent } from "./agent/_remote-project-agent.js";
 import { createLocalSqliteSystemStore } from "./storage/_sqlite-system-store.js";
 import { describeInstallation } from "../cli/installation.js";
 import { openCurrentProjectState } from "./runtime/_project-state-upgrade.js";
+import { platformReleaseCommitted } from "../auth/subsystem.js";
 import {
   createLocalProjectRuntime,
   type LocalProjectRuntimeOptions,
@@ -271,8 +272,8 @@ export interface NodeAdapterOptions {
    */
   backupComponents?: ReadonlyArray<BackupComponent>;
   /**
-   * Whether this release has started and its persistent host has committed it. Until then, Project records of an earlier
-   * release keep the shape that release reads, so it can take over again. Defaults to committed.
+   * Whether this release has started and its persistent host has committed it. Until then, Project records and stored
+   * permissions of an earlier release keep the shape that release reads, so it can take over again. Defaults to committed.
    */
   releaseCommitted?: () => Promise<boolean>;
 }
@@ -831,6 +832,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
       return {
         subsystems: nextSubsystems,
         role: isProjectRuntime ? "project" : "platform",
+        ...(!isProjectRuntime && options.releaseCommitted ? { [platformReleaseCommitted]: options.releaseCommitted } : {}),
         ...(serviceSources.bundleStore ? { bundleStore: serviceSources.bundleStore } : {}),
         serviceRegistry: serviceSources.serviceRegistry,
         ...(projectDispatcher ? { projectDispatcher } : {}),

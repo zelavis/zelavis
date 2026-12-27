@@ -1,5 +1,33 @@
 # @zelavis/marketplace
 
+## 1.1.0-alpha.48
+
+### Patch Changes
+
+- Updated dependencies [7a1199f]
+- Updated dependencies [662e7c3]
+- Updated dependencies [662e7c3]
+- Updated dependencies [7ddf7cb]
+- Updated dependencies [662e7c3]
+- Updated dependencies [983d3af]
+- Updated dependencies [3c89164]
+- Updated dependencies [d08dd04]
+- Updated dependencies [662e7c3]
+- Updated dependencies [2ff5c52]
+- Updated dependencies [662e7c3]
+- Updated dependencies [b08b786]
+- Updated dependencies [ed75d3e]
+- Updated dependencies [662e7c3]
+- Updated dependencies [662e7c3]
+- Updated dependencies [ae17509]
+- Updated dependencies [ae17509]
+- Updated dependencies [662e7c3]
+- Updated dependencies [eda2cfa]
+- Updated dependencies [1d58147]
+- Updated dependencies [ae17509]
+- Updated dependencies [1d58147]
+  - zelavis@2.0.0-alpha.48
+
 ## 1.1.0-alpha.47
 
 ### Patch Changes

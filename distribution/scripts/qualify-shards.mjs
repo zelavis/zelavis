@@ -248,7 +248,11 @@ try {
   for (const container of containers) dockerQuiet("rm", "-f", container);
   dockerQuiet("network", "rm", net);
   if (keep) console.log(`  kept for inspection: ${work}`);
-  else rmSync(work, { recursive: true, force: true });
+  else {
+    // The containers run as root, so on Linux only root may remove what they wrote.
+    dockerQuiet("run", "--rm", "-v", `${work}:/work`, IMAGE, "find", "/work", "-mindepth", "1", "-delete");
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 if (failures.length > 0 || !completed) { console.error(`\n${failures.length} check(s) failed.`); process.exit(1); }
 console.log("\nremote shard qualification passed.");

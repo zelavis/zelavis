@@ -35,8 +35,10 @@ long steps in the background, and keep the machine awake (lid open) while they r
    the one sanctioned use of a worktree in this repository (otherwise all work happens in the main
    checkout on `dev`): it has no branch, lives only for this release, and its commits come back to
    `dev` by fast-forward in step 8.
-   `git worktree add --detach <empty temp dir>/zelavis-release dev` (on macOS or Linux,
-   `"$(mktemp -d)/zelavis-release"`; elsewhere any new directory outside the repository), and note its path. It
+   `git worktree add --detach <empty private dir>/zelavis-release dev`, and note its path. Make that directory
+   with `mktemp -d ~/Library/Caches/zelavis-release.XXXXXX` on macOS and under your home elsewhere, never in a
+   temporary folder: macOS deletes files older than three days from its own every night, installed packages
+   included, and the host-operation tests refuse to run below the world-writable `/tmp`. It
    exists only for this release and is removed in step 8; never create a standing folder
    beside the repository. Releases never touch the main checkout. Commit the release
    commits there and note their sha: if the folder is lost before step 8, recreate it with
@@ -49,9 +51,13 @@ long steps in the background, and keep the machine awake (lid open) while they r
    commit the snapshot. A service version npm does not have yet is listed with the digest
    of its local pack (packing is deterministic and npm's digest is the digest of the
    uploaded tarball), so nothing is published first and nothing waits for npm.
-5. **Qualify:** `ZELAVIS_FUZOR=npm pnpm release:check` in the worktree, from its root, with no
-   other build running in that checkout (`ZELAVIS_FUZOR=npm` builds against the pinned npm Fuzor
-   the release ships, never a local checkout). It takes about 40 minutes: workspace checks,
+5. **Qualify on GitHub:** `pnpm release:check:github` in the worktree, once the owner agrees to push. It
+   pushes a `qualify/<commit>` tag, which runs every part of `release:check` on its own free GitHub runner
+   (`.github/workflows/release-qualification.yml`), reports each part, removes the tag and prints
+   `Qualified <sha>`. The commit is public from then on; nothing is published. The owner's machine does
+   nothing meanwhile. Without GitHub, `ZELAVIS_FUZOR=npm pnpm release:check` runs the same parts one after
+   another on this machine, with no other build running in that checkout; allow over an hour, on mains power.
+   A new part joins both (`scripts/test/release-qualification.test.mjs`). The parts are the workspace checks,
    then Docker qualification: the fresh native Project engine handover gate
    (`release:qualify:native`: two pinned native Projects, a verified sibling release,
    dual worker proofs, isolation, tamper/missing refusal, parent rollback, child rollback,
@@ -82,13 +88,14 @@ long steps in the background, and keep the machine awake (lid open) while they r
    `Qualified <sha>`. Check [API and format upgrades](#api-and-format-upgrades) for the candidate.
    A change to `CURRENT_FORMAT` also requires the
    [storage layout checks](#storage-layout-releases) on that candidate before publishing.
-   A red run is fixed on `dev` (commit, push when the owner agrees),
+   Read a red part with the `gh run view` command it prints. A red run is fixed on `dev` (commit, push when the owner agrees),
    the worktree is re-versioned from `dev`, and qualification starts again. Never publish
    on red, and never count a lucky rerun as qualification: find why it failed.
 6. **Publish (owner).** Hand the owner, in a terminal tab:
    `npm login --auth-type=web`, then
    `ZELAVIS_RELEASE_QUALIFIED=<sha> pnpm release:publish:alpha` in the worktree. One run
-   publishes services and Platform together: it packs each pending package with `pnpm pack`
+   publishes services and Platform together: it builds the commit there with the npm Fuzor (a few
+   minutes, because GitHub qualification leaves no build on this machine), packs each pending package with `pnpm pack`
    (rewriting `workspace:` ranges), refuses before publishing anything if a service tarball's
    digest is not the one the allow-list names, and publishes with `npm publish`, `zelavis`
    first; npm prints "Authenticate your account at …" for each, which the owner approves. It
@@ -202,6 +209,7 @@ pnpm changeset
 pnpm release:status
 pnpm release:version
 pnpm release:version:alpha
+pnpm release:check:github
 pnpm release:check
 pnpm release:publish:alpha
 pnpm release:publish:latest

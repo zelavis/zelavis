@@ -16,7 +16,7 @@ import { describeFailure, evaluate, integration, present, unwrapFailure, Integra
 import { provisionProjectHostPackages, ZelavisHostPackageProvisioningError } from "./platform/host-package-provisioning.js";
 import { publicInstallChoices, publicProjectRecipe, publicServiceRegistryIdentity, type ServiceExtensionEntry, type ServiceExtensionPoint } from "./platform/service-registry-view.js";
 import { createEmailSubsystem, type EmailOutbox, type EmailSend } from "./app/email/index.js";
-import { createAuthSubsystem, projectAuthSealingSecret, type AuthServiceApi, type AuthSubsystem, type ZelavisAuthOptions } from "./auth/subsystem.js";
+import { createAuthSubsystem, platformReleaseCommitted, projectAuthSealingSecret, type AuthServiceApi, type AuthSubsystem, type ZelavisAuthOptions } from "./auth/subsystem.js";
 import { collectOAuthProviders } from "./auth/oauth/plugins.js";
 import { projectDatabaseIdentitySource, systemStoreIdentitySource } from "./auth/import/sources.js";
 import {
@@ -820,6 +820,7 @@ export interface ZelavisServerOptions {
 interface ZelavisRuntimeCompositionOptions extends ZelavisServerOptions {
   serviceRegistry?: ZelavisServiceRegistryOptions;
   [projectAuthSealingSecret]?: string;
+  [platformReleaseCommitted]?: () => Promise<boolean>;
 }
 
 
@@ -7716,6 +7717,8 @@ export function zelavis(
             options: authOption === true ? undefined : authOption,
             emailOutbox: emailSubsystem?.outbox,
             importFrom: projectRole ? projectDatabaseIdentitySource(database) : systemStoreIdentitySource(systemStore),
+            // A host without staged releases runs this one for good.
+            releaseCommitted: integration(() => compositionOptions[platformReleaseCommitted]?.() ?? true),
             bootstrapToken: options.bootstrap?.token ?? readOptionalProcessEnv("ZELAVIS_BOOTSTRAP_TOKEN"),
             environment: projectRole ? {} : readProcessEnvironment(),
             oauthProviders: collectOAuthProviders(serviceRegistry),

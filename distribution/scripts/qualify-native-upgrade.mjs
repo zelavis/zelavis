@@ -1,14 +1,17 @@
 /**
  * The native upgrade gate's steps, run inside the disposable Debian/systemd container by qualify-native-upgrade-host.sh.
  * Two Projects made by a published release, one running and one stopped, must keep their engine, their data and every
- * later write through the update to the candidate, an interrupted one, the way back, and their own upgrade.
+ * later write through the update to the candidate, an interrupted one, the way back, and their own upgrade. An API key
+ * that may read where Projects run, under the permission name the published release had for it, must keep that access.
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { refreshQualificationOwner } from './lib/qualification-auth.mjs';
+import { stopProject } from './lib/stop-project.mjs';
 import { prepareLocalCandidate, updateToLocalCandidate } from './lib/candidate-update.mjs';
 
 if (process.env.ZELAVIS_PROVISIONING_DISPOSABLE !== '1') throw Error('Disposable qualification only');
@@ -60,14 +63,19 @@ async function exercise(client, id, state, label) {
   assert.deepEqual((await documents.get('notes', key)).data, body);
   state.notes[id][key] = body;
 }
+/** Starts the Project. A refusal hides its reason from the caller and early releases log none; the Project's record keeps it. */
+async function start(client, id) {
+  try { await client.projects.start(id); }
+  catch (error) { throw new Error(`${id} did not start on ${await current()}: ${JSON.stringify((await client.projects.get(id)).runtime)}`, { cause: error }); }
+}
 /** The running Project serves, and the stopped one starts, serves and stops. */
 async function serving(client, state, label) {
   await settled(client, 'nexus', 'running');
   await exercise(client, 'nexus', state, label);
-  await client.projects.start('dormant');
+  await start(client, 'dormant');
   await settled(client, 'dormant', 'running');
   await exercise(client, 'dormant', state, label);
-  await client.projects.stop('dormant');
+  await stopProject(client, 'dormant', await current());
   await settled(client, 'dormant', 'stopped');
   await saveState(state);
 }
@@ -97,6 +105,14 @@ async function interrupted(harm) {
   assert.equal(harmed, true, `The candidate was not interrupted while it took over${failure ? `: ${failure.message}` : ''}`);
   return failure;
 }
+const isolationWith = async (state, path) => (await fetch(`${baseUrl}/zelavis/api/v1/runtime/${path}`, { headers: { authorization: `Bearer ${state.key}` }, signal: AbortSignal.timeout(30_000) })).status;
+/** The key works on the release that runs now. The candidate renames its permission when the update is committed, moments after it answers. */
+async function keyWorks(state) {
+  const path = await current() === to ? 'isolation' : 'deployment-backends';
+  let status;
+  for (let attempt = 0; attempt < 60 && status !== 200; attempt++) { if (attempt > 0) await wait(500); status = await isolationWith(state, path); }
+  assert.equal(status, 200, `the API key made on ${from} reads /runtime/${path}`);
+}
 const earlierRecords = state => {
   const projects = stored('projects');
   for (const id of ids) {
@@ -116,9 +132,11 @@ if (phase === 'create') {
     state.notes[id] = {};
     for (let n = 0; n < 3; n++) await exercise(client, id, state, `written on ${from}`);
   }
-  await client.projects.stop('dormant');
+  await stopProject(client, 'dormant', from);
   await settled(client, 'dormant', 'stopped');
   state.recorded = stored('projects').nexus.engineVersion !== undefined;
+  state.key = (await client.json('/auth/service-accounts', { method: 'POST', body: { name: 'debug', permissions: ['server.backends.view', 'projects.list'], grants: [] } })).token;
+  await keyWorks(state);
   earlierRecords(state);
   await saveState(state);
   pass(`${from} made two native Projects with data; its records ${state.recorded ? 'name' : 'do not name'} the engine.`);
@@ -129,7 +147,10 @@ if (phase === 'create') {
   earlierRecords(await readState());
   pass(`the candidate was killed while taking over; ${from} runs again with its own records.`);
 } else if (phase === 'interrupt-host') {
-  await interrupted(() => execFileSync('systemctl', ['kill', '--signal=SIGKILL', 'zelavis.service']));
+  // The kernel kills the unit's whole cgroup at once. `systemctl kill` walks it, and fails when a thread exits meanwhile.
+  const cgroup = execFileSync('systemctl', ['show', '--property=ControlGroup', '--value', 'zelavis.service'], { encoding: 'utf8' }).trim();
+  assert.match(cgroup, /zelavis\.service$/);
+  await interrupted(() => writeFileSync(`/sys/fs/cgroup${cgroup}/cgroup.kill`, '1'));
   for (let attempt = 0; attempt < 120 && !await fetch(`${baseUrl}/zelavis/api/v1/auth/bootstrap`).then(response => response.ok, () => false); attempt++) await wait(1000);
   assert.equal(await current(), from);
   earlierRecords(await readState());
@@ -146,6 +167,7 @@ if (phase === 'create') {
 } else if (phase === 'held') {
   const client = await sdk(), state = await readState(), release = await current();
   const pid = await runner('nexus');
+  await keyWorks(state);
   await serving(client, state, `written under ${release} on engine ${from}`);
   assert.equal(await runner('nexus'), pid);
   // The lock in the Project's own files: early releases have no call that reports it.
@@ -187,11 +209,12 @@ if (phase === 'create') {
     await client.projects.upgrade(id, { engineVersion: to, restart: true });
     assert.equal((await client.projects.get(id)).engineVersion, to);
   }
-  if ((await client.projects.get('nexus')).runtime.status !== 'running') await client.projects.start('nexus');
+  if ((await client.projects.get('nexus')).runtime.status !== 'running') await start(client, 'nexus');
   pass(`both Projects were upgraded from ${from} to ${to}.`);
 } else if (phase === 'upgraded') {
   const client = await sdk(), state = await readState();
   assert.equal(await current(), to);
+  await keyWorks(state);
   await serving(client, state, `written on ${to}`);
   for (const id of ids) {
     assert.equal((await client.projects.versions(id)).current, to);

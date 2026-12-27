@@ -2496,6 +2496,8 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         });
         return activated.placement;
     });
+    /** Whether this session has placed the Project on another node than the one a reconciliation pass planned it for. */
+    const movedFrom = (projectId: string, plannedNodeId: string) => (ownedPlacements.get(projectId)?.nodeId ?? plannedNodeId) !== plannedNodeId;
     const localPlacementToken = Effect.fn("Projects.localPlacementToken")(function* (projectId: string): Effect.fn.Return<ProjectPlacementToken | undefined, TaggedFailure> {
         const authority = options.authoritativePlacement;
         if (!authority)
@@ -3032,7 +3034,15 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                     }
                     const assignedNodeId = placement.elsewhere.get(project.id);
                     if (assignedNodeId !== undefined) {
-                        (yield* dispatchElsewhere(project, assignedNodeId));
+                        // Under the lifecycle lock and from the record as it is now, like every other transition: a
+                        // read refreshing the record would otherwise save the old one over the new placement, and a
+                        // Project stopped since the pass planned would be started again.
+                        yield* withProjectLifecycle(project.id, Effect.fn("Projects.reconcileDispatch")(function* () {
+                            const current = yield* read(project.id);
+                            if (closing || !current || current.deletion || current.runtimeUpdate || current.desiredState !== "running" ||
+                                hasPendingFirecrackerMigration(current.firecrackerMigration) || movedFrom(current.id, assignedNodeId)) return;
+                            yield* dispatchElsewhere(current, assignedNodeId);
+                        }));
                         return;
                     }
                     const backoff = startBackoff.get(project.id);
@@ -3053,7 +3063,8 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
                         const attempt = yield* Effect.result(withProjectLifecycle(project.id, Effect.fn("Projects.reconcileStart")(function* () {
                             // Creation or an operator transition may finish while this pass waits for its permit.
                             const current = yield* read(project.id);
-                            if (closing || !current || current.deletion || current.desiredState !== "running" || hasPendingFirecrackerMigration(current.firecrackerMigration)) return;
+                            if (closing || !current || current.deletion || current.desiredState !== "running" || hasPendingFirecrackerMigration(current.firecrackerMigration) ||
+                                movedFrom(current.id, localPlacementNodeId)) return;
                             const latest = yield* runtimeEffects.status(project.id);
                             if (latest.status === "starting" || settled(latest)) return;
                             if (latest.status === "running" && projectReplicaRequest(current).capabilities.statelessRuntimeReplicas) {
@@ -3203,6 +3214,15 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
             if (project && !toLocal) yield* write({ ...project, placement: { nodeId: lease.owner, dispatchedAt: new Date().toISOString() }, updatedAt: new Date().toISOString() });
         }));
     });
+    /** Runs work the Platform started itself. Closing cancels it and waits until its call in progress has ended. */
+    const untilClose = (work: Effect.Effect<void, TaggedFailure>): Effect.Effect<void, TaggedFailure> => Effect.acquireUseRelease(
+        Effect.forkIn(work, lifecycleScope),
+        fiber => Fiber.join(fiber).pipe(Effect.catchCause(cause =>
+            // A non-cancellable preparation may fail as shutdown interrupts its owner, producing a combined failure
+            // cause. The work is cancelled; resource cleanup still runs separately and retains its own failures.
+            closing ? Effect.void : Effect.failCause(cause))),
+        Fiber.interrupt,
+    );
     /**
      * Whether a reconciliation leaves this Project's writer alone because recovering it is its standby's. True while a
      * writer this session started still has a live lease and a standby stands by: either the writer is running (nothing
@@ -3748,7 +3768,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
             return { nodeId: current.nodeId, placement, send: (request) => dispatcher.dispatchRoute!({ projectId: id, nodeId: current.nodeId, placement, ...request }) };
         }),
         followWriterLease: Effect.fn("Projects.followWriterLease.public")(function* (id: string) {
-            yield* followWriter(id);
+            yield* untilClose(followWriter(id));
         }),
         stop: Effect.fn("Projects.stop")(function* (id: Parameters<ZelavisProjectManager["stop"]>[0]) {
             yield* clearStartBackoff(yield* evaluate(() => normalizeProjectId(id)));
@@ -4366,16 +4386,7 @@ const makeProjectManager = Effect.fn("Projects.make")(function* (options: Zelavi
         }),
         reconcile: Effect.fn("Projects.reconcile")(function* () {
             if (closing) return;
-            return yield* singleFlight(reconciliationRuns, "fleet", () => Effect.acquireUseRelease(
-                Effect.forkIn(reconcileFleet(), lifecycleScope),
-                fiber => Fiber.join(fiber).pipe(Effect.catchCause(cause =>
-                    // A non-cancellable preparation may fail as shutdown
-                    // interrupts its owner, producing a combined failure cause.
-                    // Reconciliation is cancelled; resource cleanup still runs
-                    // separately and retains its own failures.
-                    closing ? Effect.void : Effect.failCause(cause))),
-                Fiber.interrupt,
-            ));
+            return yield* singleFlight(reconciliationRuns, "fleet", () => untilClose(reconcileFleet()));
         }),
         close: Effect.fn("Projects.close")(function* () {
             return yield* singleFlight(closeRuns, "close", Effect.fn("Projects.transition")(function* () {

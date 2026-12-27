@@ -3,8 +3,9 @@
 The only supported persistent engines are Node SQLite (default) and RocksDB
 (for scale-out). Require both in workspace tests. Reject unsupported engine
 names when opening databases, creating images and recovering backups. By
-owner decision this pre-release removal has no migration or compatibility
-path. The usual release upgrade policy still applies to other changes.
+owner decision the removal of LMDB in `2.0.0-alpha.48` has no migration or
+compatibility path ([exact scope](../../AGENTS.md#upgrade-policy)). The usual
+release upgrade policy still applies to other changes.
 
 The 2026-10-30 decision retired both libSQL targets, their public package
 exports, peer/dev dependencies and configuration. Do not add a compatibility

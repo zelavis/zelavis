@@ -5,7 +5,7 @@ import { evaluate, integration, present, type TaggedFailure } from "../core/runt
 
 const usage = "zelavis migrate-source <directory> [--write] [--json]\n" +
   "  Rewrites code that calls Zelavis from the published contract up to 2.0.0-alpha.47, where a native Project was the recipe\n" +
-  "  @zelavis/app, to the current one. Without --write it only lists the changes. What it cannot rewrite safely is listed\n" +
+  "  @zelavis/app and Project isolation was called deployment backends, to the current one. Without --write it only lists the changes. What it cannot rewrite safely is listed\n" +
   "  with its line, and the command then exits with status 1.";
 const EXTENSIONS = new Set([".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".json", ".sh", ".bash", ".zsh", ".yml", ".yaml"]);
 const SKIPPED_DIRECTORIES = new Set(["node_modules", ".git", ".zelavis", "dist", "build"]);
@@ -34,6 +34,26 @@ export function migrateNativeProjectSource(source: string): string {
       return `${quote}zelavis${quote}${colon}true${others.length > 0 ? `, ${quote}recipes${quote}${colon}[${others.join(", ")}]` : ""}`;
     });
 }
+
+/** The current form of code that named Project isolation "deployment backends". Uses whose answer has another shape are left. */
+export function migrateIsolationSource(source: string): string {
+  return source
+    // The permissions an API key, a role or a service's own route names.
+    .replace(/(?<![\w.-])server\.backends\.(view|manage)(?![\w-])/gu, "server.isolation.$1")
+    // client.deploymentBackends.enable("docker")
+    .replace(/(\??\.)deploymentBackends(\??\.)(enable|disable)\(\s*(["'`])docker\4\s*\)/gu,
+      (_match, before: string, after: string, action: string) => `${before}isolation${after}setPolicy({ docker: ${action === "enable"} })`)
+    // zelavis backends enable docker
+    .replace(/\bzelavis([ \t]+)backends([ \t]+)(enable|disable)[ \t]+docker(?![\w-])/gu,
+      (_match, first: string, second: string, action: string) => `zelavis${first}isolation${second}docker ${action === "enable" ? "on" : "off"}`)
+    .replace(/\bzelavis([ \t]+)backends([ \t]+)(list|detect)(?![\w-])(?![^\n]*--json)/gu, "zelavis$1isolation$2$3");
+}
+
+/** What only the owner of the code can change, once the literal uses above were rewritten. */
+const REMAINING = [
+  /@zelavis\/app(?![\w-])/u,
+  /\bdeploymentBackends\b|\/deployment-backends(?![\w-])|\bzelavis[ \t]+backends\b|(["'`])zelavis\/backends\1|(?<![\w.-])server\.backends\./u,
+];
 
 const sourceFiles = Effect.fn("MigrateSource.files")(function* (root: string) {
   const files: string[] = [], directories = [root];
@@ -66,19 +86,18 @@ const migrateSource = Effect.fn("MigrateSource.run")(function* (args: readonly s
     const name = relative(root, path);
     if ((yield* integration(() => lstat(path))).size > MAX_FILE_BYTES) { remaining.push(`${name}: larger than ${MAX_FILE_BYTES} bytes, not read`); continue; }
     const source = yield* integration(() => readFile(path, "utf8"));
-    if (!source.includes("@zelavis/app")) continue;
-    const migrated = migrateNativeProjectSource(source);
+    const migrated = migrateIsolationSource(migrateNativeProjectSource(source));
     if (migrated !== source) {
       changed.push(name);
       if (write) yield* integration(() => writeFile(path, migrated));
     }
-    migrated.split("\n").forEach((line, index) => { if (/@zelavis\/app(?![\w-])/u.test(line)) remaining.push(`${name}:${index + 1}: ${line.trim().slice(0, 160)}`); });
+    migrated.split("\n").forEach((line, index) => { if (REMAINING.some(pattern => pattern.test(line))) remaining.push(`${name}:${index + 1}: ${line.trim().slice(0, 160)}`); });
   }
   if (args.includes("--json")) console.log(JSON.stringify({ written: write, changed, remaining }, null, 2));
   else {
     for (const name of changed) console.log(`${write ? "Rewrote" : "Would rewrite"} ${name}`);
     for (const entry of remaining) console.log(`Change by hand: ${entry}`);
-    if (changed.length === 0 && remaining.length === 0) console.log("Nothing here uses the earlier native Project contract.");
+    if (changed.length === 0 && remaining.length === 0) console.log("Nothing here uses an earlier Zelavis contract.");
     else if (!write && changed.length > 0) console.log("Run it again with --write to apply these changes.");
   }
   if (remaining.length > 0) process.exitCode = 1;

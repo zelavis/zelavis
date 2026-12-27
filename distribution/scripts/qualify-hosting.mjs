@@ -143,7 +143,9 @@ async function checkoutInChromium(chromium, url, origin, name, email) {
     const countryInput = scope.locator(habanero ? "#payment-countryInput" : "#billingCountry");
     if (await countryInput.isVisible()) await countryInput.selectOption("US");
     const postalInput = scope.locator(habanero ? "#payment-postalCodeInput" : "#billingPostalCode");
-    if (await postalInput.isVisible()) await postalInput.fill("10001");
+    // Stripe draws the ZIP field a moment after the country is chosen, and refuses a US card without one.
+    await postalInput.waitFor({ state: "visible" });
+    await postalInput.fill("10001");
     await scope.getByRole("button", { name: /^(Subscribe|Pay and subscribe|Pay)$/u }).click();
     await page.waitForURL(next => next.origin === origin && next.searchParams.get("hosting") === "checkout-done", { timeout: 60_000 });
   } finally {

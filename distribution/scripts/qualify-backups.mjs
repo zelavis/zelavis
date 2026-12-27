@@ -97,7 +97,7 @@ if (role === 'primary') {
   console.log('PASS: restoring a stopped Project used its temporary Fabric placement and left the Project stopped.');
   await writeFile(handoff, JSON.stringify({ schedule: 'offsite', runId: run.runId, recoveryKey: schedule.recoveryKey }), { mode: 0o600 });
 } else if (role === 'elsewhere') {
-  const { schedule, runId, recoveryKey } = JSON.parse(await readFile('/input/handoff.json', 'utf8'));
+  const { schedule, runId, recoveryKey } = JSON.parse(await readFile(handoff, 'utf8'));
   const drilled = await client.runtime.backups.drillFrom({ target, schedule, recoveryKey });
   assert.equal(drilled.ok, true, JSON.stringify(drilled));
   assert.equal(drilled.runId, runId, 'the run the first machine made');

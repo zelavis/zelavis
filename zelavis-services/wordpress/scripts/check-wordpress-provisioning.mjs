@@ -7,10 +7,12 @@ import { pathToFileURL } from "node:url";
 import { createQualificationFetch } from "/workspace/distribution/scripts/lib/qualification-auth.mjs";
 import { installedAdapter, installedPlatform as platform } from "/workspace/distribution/scripts/lib/installed-adapter.mjs";
 import { installRecipeIfAvailable } from "/workspace/distribution/scripts/lib/install-recipe.mjs";
+import { stopProject } from "/workspace/distribution/scripts/lib/stop-project.mjs";
 if (process.env.ZELAVIS_PROVISIONING_DISPOSABLE !== "1") throw new Error("Run through distribution/scripts/qualify-apps.sh on a disposable container.");
 await access("/.dockerenv");
 const phase = process.argv[2] ?? "create";
 const baseUrl = "http://127.0.0.1:3000";
+const { version: platformVersion } = JSON.parse(await readFile(`${platform}/package.json`, "utf8"));
 const { createZelavisClient } = await import(pathToFileURL(`${platform}/dist/sdk/fetch.js`).href);
 assert.notEqual(process.getuid(), 0, "the qualification client and Project must be unprivileged");
 const cookie = await readFile("/var/lib/zelavis/qualification-session", "utf8");
@@ -60,12 +62,13 @@ export function register() {
   } finally { await store.close(); }
   console.log("PASS: stopped WordPress historical recipe lock fixture prepared.");
 } else {
+  let project = ["verify-preview", "upgrade", "start-historical", "stop", "live-upgrade"].includes(phase) ? await client.projects.get("qualification-wordpress") : await (async () => { await installRecipeIfAvailable({ baseUrl, cookie: await readFile("/var/lib/zelavis/qualification-session", "utf8") }, "@zelavis/wordpress"); return client.projects.create({ id: "qualification-wordpress", name: "Qualification WordPress", recipeName: "@zelavis/wordpress", installHostPackages: true }); })();
   const recipes = await client.projects.recipes();
+  // Asked once the recipe is installed: before that the Platform has only its listing, which names every set it may need.
   // The fixed host package sets the WordPress this Platform offers still needs. The recipe brings its own MariaDB
   // where the vendor builds one (Linux x86_64), so it needs no host set there; elsewhere it names mariadb-server.
   const hostPackageSets = recipes.find((recipe) => recipe.name === "@zelavis/wordpress").hostPackages;
   assert.deepEqual(hostPackageSets, process.arch === "x64" ? [] : ["mariadb-server"]);
-  let project = ["verify-preview", "upgrade", "start-historical", "stop", "live-upgrade"].includes(phase) ? await client.projects.get("qualification-wordpress") : await (async () => { await installRecipeIfAvailable({ baseUrl, cookie: await readFile("/var/lib/zelavis/qualification-session", "utf8") }, "@zelavis/wordpress"); return client.projects.create({ id: "qualification-wordpress", name: "Qualification WordPress", recipeName: "@zelavis/wordpress", installHostPackages: true }); })();
   if (phase === "start-historical") {
     assert.equal(project.recipeStatus.state, "upgradeAvailable");
     project = await client.projects.start(project.id);
@@ -73,7 +76,7 @@ export function register() {
     console.log("PASS: historical integration fixture is running before the Platform update.");
   }
   if (phase === "stop") {
-    project = await client.projects.stop(project.id);
+    project = await stopProject(client, project.id, platformVersion);
     assert.equal(project.runtime.status, "stopped");
     console.log("PASS: WordPress stopped for the live-upgrade fixture.");
     process.exit(0);
@@ -198,7 +201,7 @@ export function register() {
     assert.equal(record.agent.status, "succeeded", set);
     assert.equal(record.agent.result.changed, false, set);
   }
-  if (phase === "create") await client.projects.stop(project.id);
+  if (phase === "create") await stopProject(client, project.id, platformVersion);
   if (phase === "verify-preview") {
     await client.projects.remove(project.id);
     await assert.rejects(fetch(previewUrl));

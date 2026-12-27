@@ -30,7 +30,8 @@ if (!["alpha", "latest"].includes(tag)) {
 }
 
 const REGISTRY = "https://registry.npmjs.org";
-const env = { ...process.env };
+// A release ships the pinned npm Fuzor, never a checkout that happens to lie beside the repository.
+const env = { ...process.env, ZELAVIS_FUZOR: "npm" };
 const tempDir = mkdtempSync(join(tmpdir(), "zelavis-release-"));
 const preStatePath = join(process.cwd(), ".changeset", "pre.json");
 const preState = existsSync(preStatePath)
@@ -146,6 +147,19 @@ function inDependencyOrder(packages) {
   return ordered;
 }
 
+/** Every file a manifest promises its users: entry points, types, exports and commands. */
+function entryFiles(manifest) {
+  const targets = (value) => typeof value === "string" ? [value] : value ? Object.values(value).flatMap(targets) : [];
+  return [...new Set([manifest.main, manifest.module, manifest.types, manifest.exports, manifest.bin].flatMap(targets))]
+    .map((target) => target.replace(/^\.\//u, ""));
+}
+
+/** Whether a tarball holds a target; a `*` pattern needs at least one file that fits it. */
+function contains(files, target) {
+  const [start, ...rest] = target.split("*");
+  return rest.length === 0 ? files.includes(target) : files.some((file) => file.startsWith(start) && file.endsWith(rest.at(-1)));
+}
+
 /**
  * pnpm packs, because it rewrites `workspace:` ranges to the exact versions being released; npm
  * publishes, because it runs npm's own browser login and 2FA, which pnpm no longer starts.
@@ -166,6 +180,11 @@ function pack(entry, index) {
   if (unresolved.length > 0) {
     throw new Error(`The packed ${entry.name} still names workspace ranges: ${unresolved.map(([name]) => name).join(", ")}.`);
   }
+  const files = capture("tar", ["-tzf", tarball], { maxBuffer: 64 * 1024 * 1024 }).split("\n").map((file) => file.replace(/^package\//u, ""));
+  const missing = entryFiles(packed).filter((target) => !contains(files, target));
+  if (missing.length > 0) {
+    throw new Error(`The packed ${entry.name} lacks files its package.json names: ${missing.join(", ")}. Its build is missing or incomplete.`);
+  }
   return tarball;
 }
 
@@ -177,7 +196,7 @@ try {
     console.log(`Using the qualification of ${head} by \`pnpm release:check\`.`);
   } else {
     if (env.ZELAVIS_RELEASE_QUALIFIED) {
-      console.log(`ZELAVIS_RELEASE_QUALIFIED names ${env.ZELAVIS_RELEASE_QUALIFIED}, not ${head}; qualifying ${head} now.`);
+      console.log(`ZELAVIS_RELEASE_QUALIFIED names another commit, not ${head}; qualifying ${head} now.`);
     }
     run("pnpm", ["release:check"]);
   }
@@ -205,6 +224,15 @@ try {
       throw new Error(`The Platform ships the allow-list that vouches for ${services.map((entry) => `${entry.name}@${entry.version}`).join(", ")}, so it is released with them: version zelavis too.`);
     }
     console.log(`Publishing ${pending.map((entry) => `${entry.name}@${entry.version}`).join(", ")} with tag "${tag}".`);
+    // Packing takes whatever build lies in the folder, and a commit qualified on another machine
+    // (`pnpm release:check:github`) has none here. So the release always builds its own commit.
+    console.log("Building this commit. It takes a few minutes; npm asks for your approval after that.");
+    run("pnpm", ["run", "build"]);
+    try {
+      run("git", ["diff", "--quiet"]);
+    } catch {
+      throw new Error("The build changed committed files (see `git status`). Commit them as part of the release and qualify again.");
+    }
     // Packed and checked first, so a package that cannot be packed, or a service whose tarball is not the
     // one the allow-list names, stops the release before anything is published.
     const tarballs = pending.map((entry, index) => ({ entry, tarball: pack(entry, index) }));

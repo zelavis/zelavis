@@ -13,14 +13,14 @@ const publisher = resolve(dirname(fileURLToPath(import.meta.url)), "../release-p
 // one already on npm and one private.
 const WORKSPACE = [
   { dir: "packages/auth", manifest: { name: "@zelavis/auth", version: "1.0.1-alpha.12", peerDependencies: { zelavis: "workspace:*" } } },
-  { dir: "packages/zelavis", manifest: { name: "zelavis", version: "2.0.0-alpha.12" } },
+  { dir: "packages/zelavis", manifest: { name: "zelavis", version: "2.0.0-alpha.12", exports: { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" }, "./db/*": "./dist/db/*.js" } } },
   { dir: "zelavis-services/wiki", manifest: { name: "@zelavis/wiki", version: "1.0.0", peerDependencies: { zelavis: "workspace:*" } } },
   { dir: "website", manifest: { name: "@zelavis/website", version: "0.0.1", private: true } },
 ];
 
 const HEAD = "4ead9a1c4a0000000000000000000000000000aa";
 
-function fixture(t, { pre, dirty = false, published = ["@zelavis/wiki@1.0.0"], keepWorkspaceRanges = false, qualified, listed = "match" } = {}) {
+function fixture(t, { pre, dirty = false, published = ["@zelavis/wiki@1.0.0"], keepWorkspaceRanges = false, qualified, listed = "match", unbuilt, buildFails = false, buildChangesFiles = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), "zelavis-publisher-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
@@ -43,6 +43,10 @@ function fixture(t, { pre, dirty = false, published = ["@zelavis/wiki@1.0.0"], k
     const staging = mkdtempSync(join(tmpdir(), "zelavis-pack-"));
     mkdirSync(join(staging, "package"));
     writeFileSync(join(staging, "package", "package.json"), JSON.stringify(packed));
+    if (manifest.name === "zelavis") for (const path of ["dist/index.d.ts", "dist/index.js", "dist/db/sqlite.js"].filter((path) => path !== unbuilt)) {
+      mkdirSync(dirname(join(staging, "package", path)), { recursive: true });
+      writeFileSync(join(staging, "package", path), "");
+    }
     const file = join(premade, `${manifest.name.replace("@", "").replace("/", "-")}-${manifest.version}.tgz`);
     execFileSync("tar", ["-czf", file, "-C", staging, "package"]);
     rmSync(staging, { recursive: true, force: true });
@@ -62,7 +66,7 @@ function fixture(t, { pre, dirty = false, published = ["@zelavis/wiki@1.0.0"], k
   const stub = (command, body) => {
     const path = join(bin, command);
     writeFileSync(path, `#!/usr/bin/env node
-import { appendFileSync, copyFileSync, readFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
 appendFileSync(process.env.ZELAVIS_TEST_COMMAND_LOG, JSON.stringify([${JSON.stringify(command)}, ...args]) + "\\n");
@@ -71,8 +75,13 @@ ${body}
     chmodSync(path, 0o755);
   };
   stub("git", `if (args[0] === "rev-parse") process.stdout.write(${JSON.stringify(HEAD)});
-else if (${dirty}) process.exit(1);`);
+else if (${dirty} || existsSync("changed-by-build")) process.exit(1);`);
   stub("pnpm", `
+if (args[1] === "build") {
+  appendFileSync(process.env.ZELAVIS_TEST_COMMAND_LOG, JSON.stringify(["fuzor", process.env.ZELAVIS_FUZOR]) + "\\n");
+  if (${buildChangesFiles}) writeFileSync("changed-by-build", "");
+  if (${buildFails}) process.exit(1);
+}
 if (args[0] === "ls") process.stdout.write(${JSON.stringify(JSON.stringify(listing))});
 if (args[0] === "pack") {
   const manifest = JSON.parse(readFileSync("package.json", "utf8"));
@@ -201,4 +210,32 @@ test("a qualification of another commit does not count", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.ok(result.commands.some(([command, action]) => command === "pnpm" && action === "release:check"));
   assert.match(result.stdout, /not 4ead9a1c4a/);
+  assert.doesNotMatch(result.stdout + result.stderr, /0{40}/, "what the variable holds is never printed");
+});
+
+test("a release builds its own commit against the npm Fuzor before it packs, also when it was qualified elsewhere", (t) => {
+  const result = fixture(t, { pre: "alpha", qualified: HEAD })("alpha");
+  assert.equal(result.status, 0, result.stderr);
+  const at = (command, action) => result.commands.findIndex((entry) => entry[0] === command && entry[1] === action);
+  assert.ok(at("pnpm", "run") !== -1 && at("pnpm", "run") < at("pnpm", "pack"));
+  assert.deepEqual(result.commands[at("pnpm", "run")], ["pnpm", "run", "build"]);
+  assert.ok(at("fuzor", "npm") !== -1);
+});
+
+test("a failed build, or one that changes committed files, stops the release before anything is packed", (t) => {
+  for (const [options, message] of [[{ buildFails: true }, /pnpm exited with status 1/], [{ buildChangesFiles: true }, /build changed committed files/]]) {
+    const result = fixture(t, { pre: "alpha", ...options })("alpha");
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+    assert.ok(!result.commands.some(([command, action]) => action === "pack" || (command === "npm" && action === "publish")));
+  }
+});
+
+test("a package without the files its package.json names is never published", (t) => {
+  for (const [unbuilt, named] of [["dist/index.js", /lacks files its package\.json names: dist\/index\.js\./], ["dist/db/sqlite.js", /dist\/db\/\*\.js/]]) {
+    const result = fixture(t, { pre: "alpha", unbuilt })("alpha");
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, named);
+    assert.equal(result.publishes.length, 0);
+  }
 });

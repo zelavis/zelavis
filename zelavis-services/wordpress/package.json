@@ -1,6 +1,6 @@
 {
   "name": "@zelavis/wordpress",
-  "version": "7.1.3-alpha.6",
+  "version": "7.1.3-alpha.7",
   "private": false,
   "description": "Official Zelavis WordPress Project recipe: a native site with dedicated Nginx, PHP-FPM and MariaDB.",
   "license": "MIT",
@@ -327,7 +327,7 @@
   },
   "peerDependencies": {
     "effect": "4.2.1",
-    "zelavis": ">=2.0.0-alpha.47"
+    "zelavis": ">=2.0.0-alpha.48"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

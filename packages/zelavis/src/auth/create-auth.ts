@@ -83,6 +83,7 @@ import { defineAdminRoutes } from "./routes/admin.js";
 import { defineRoleRoutes } from "./routes/roles.js";
 import { createRoleCatalogueCache } from "./roles/cache.js";
 import { rolesTables } from "./roles/tables.js";
+import { renameStoredPermissions } from "./access/upgrade.js";
 import type { ZelavisPrincipalGrant } from "../core/index.js";
 import {
   NO_REQUEST,
@@ -96,6 +97,9 @@ import {
   limiterTables,
   startSweeps,
 } from "./runtime/index.js";
+
+/** How often Auth asks whether its release was committed, while an update is being settled. */
+const RELEASE_POLL_MS = 250;
 
 type ImportFailure = IdentityImportFailure | TransactionConflict | TransactionTooLarge;
 
@@ -119,6 +123,11 @@ export interface CreateAuthOptions {
   readonly role: "platform" | "project";
   /** The prior engine must release write authority before supplying this source. */
   readonly importFrom?: IdentitySource | undefined;
+  /**
+   * Whether the host has committed this release. When given, Auth brings the access an earlier release stored to the
+   * current permission names as soon as it answers true; until then that release may still take over again.
+   */
+  readonly releaseCommitted?: Effect.Effect<boolean, unknown> | undefined;
   readonly projectId?: string | undefined;
   readonly ttl?: Partial<TtlConfig> | undefined;
   readonly emailOutbox?: EmailOutbox | undefined;
@@ -351,6 +360,25 @@ export const createAuth = Effect.fn("auth.create")(function* (options: CreateAut
     })),
     start: () => Effect.gen(function* () {
       if (importing && options.role === "platform") yield* finishImport;
+      const committed = options.releaseCommitted;
+      const rename = renameStoredPermissions(runtime, "current").pipe(Effect.tap((changed) => changed === 0 ? Effect.void : Effect.gen(function* () {
+        roleCatalogue.invalidate();
+        yield* Effect.logInfo(`Renamed the permissions of ${changed} stored account(s), role(s) and invitation(s).`);
+      })));
+      const awaitingRename = committed === undefined ? false : !(yield* Effect.orElseSucceed(committed, () => false));
+      if (committed !== undefined && !awaitingRename) yield* rename;
+      const renaming = committed === undefined || !awaitingRename ? undefined : yield* Effect.forkDetach(Effect.gen(function* () {
+        let done = false;
+        while (!done) {
+          yield* Effect.sleep(RELEASE_POLL_MS);
+          done = yield* Effect.gen(function* () {
+            if (!(yield* committed)) return false;
+            yield* rename;
+            return true;
+          }).pipe(Effect.catch((failure) => Effect.logWarning("Stored permissions still have their earlier names; this will be retried.", failure).pipe(
+            Effect.andThen(Effect.sleep(5_000)), Effect.as(false))));
+        }
+      }));
       const sweeping = yield* startSweeps(runtime, sweeps);
       const relaying = relay === undefined ? undefined : yield* relay.start();
       const migration = importing ? yield* Effect.forkDetach(finishImport.pipe(
@@ -359,6 +387,7 @@ export const createAuth = Effect.fn("auth.create")(function* (options: CreateAut
       return {
         waitForImport: migration === undefined ? Effect.void : Fiber.join(migration),
         stop: () => Effect.gen(function* () {
+          if (renaming !== undefined) yield* Fiber.interrupt(renaming);
           if (migration !== undefined) yield* Fiber.interrupt(migration);
           yield* sweeping.stop();
           if (relaying !== undefined) yield* relaying.stop();

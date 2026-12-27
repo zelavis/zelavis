@@ -1,6 +1,6 @@
 {
   "name": "@zelavis/drupal",
-  "version": "11.4.9-alpha.3",
+  "version": "11.4.9-alpha.4",
   "private": false,
   "description": "Official Zelavis Drupal Project recipe: a native site with its own Caddy, PHP-FPM and MariaDB.",
   "license": "MIT",
@@ -303,7 +303,7 @@
   },
   "peerDependencies": {
     "effect": "4.2.1",
-    "zelavis": ">=2.0.0-alpha.47"
+    "zelavis": ">=2.0.0-alpha.48"
   },
   "devDependencies": {
     "@types/node": "^26.6.4",

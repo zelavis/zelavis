@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { migrateNativeProjectSource } from "../dist/cli/migrate-source.js";
+import { migrateIsolationSource, migrateNativeProjectSource } from "../dist/cli/migrate-source.js";
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 const run = (...args) => new Promise(resolve => execFile(process.execPath, ["--disable-warning=ExperimentalWarning", cli, "migrate-source", ...args],
@@ -31,6 +31,40 @@ test("each published way to name a native Project becomes the current one", () =
   for (const other of ['recipeName: "@zelavis/wordpress"', 'recipes: ["@zelavis/wordpress"]', 'import "@zelavis/app-auth-oidc";', "--recipe @zelavis/app-auth-oidc"]) {
     assert.equal(migrateNativeProjectSource(other), other);
   }
+});
+
+test("each published way to name deployment backends becomes its isolation form", () => {
+  for (const [before, after] of [
+    ['permissions: ["server.backends.view", "server.backends.manage"]', 'permissions: ["server.isolation.view", "server.isolation.manage"]'],
+    ["  - server.backends.view", "  - server.isolation.view"],
+    ['await client.deploymentBackends.enable("docker")', "await client.isolation.setPolicy({ docker: true })"],
+    ["client?.deploymentBackends.disable('docker');", "client?.isolation.setPolicy({ docker: false });"],
+    ["zelavis backends enable docker --url $URL", "zelavis isolation docker on --url $URL"],
+    ["zelavis backends disable docker", "zelavis isolation docker off"],
+    ["zelavis backends detect", "zelavis isolation detect"],
+  ]) {
+    assert.equal(migrateIsolationSource(before), after);
+    assert.equal(migrateIsolationSource(after), after, "running it again changes nothing");
+  }
+  for (const other of ["my.server.backends.view", '"server.backends.viewer"', "client.deploymentBackends.list()", 'client.deploymentBackends.setDefault("docker")',
+    "client.deploymentBackends.enable(id)", "zelavis backends list --json", "zelavis backends default docker"]) {
+    assert.equal(migrateIsolationSource(other), other);
+  }
+});
+
+test("uses of deployment backends whose answer changed are listed for the owner", async t => {
+  const tree = await mkdtemp(join(tmpdir(), "zelavis-migrate-source-"));
+  t.after(() => rm(tree, { recursive: true, force: true }));
+  await writeFile(join(tree, "a.ts"), [
+    'import { createBuiltinDeploymentBackends } from "zelavis/backends";', "const { backends } = await client.deploymentBackends.list();",
+    'await fetch(`${base}/runtime/deployment-backends/docker/enable`, { method: "POST" });', 'const key = { permissions: ["server.backends.view"] };', "",
+  ].join("\n"));
+  const { code, stdout } = await run(tree, "--write", "--json");
+  assert.equal(code, 1);
+  const { changed, remaining } = JSON.parse(stdout);
+  assert.deepEqual(changed, ["a.ts"]);
+  assert.deepEqual(remaining.map(entry => entry.split(":")[1]), ["1", "2", "3"]);
+  assert.match(await readFile(join(tree, "a.ts"), "utf8"), /server\.isolation\.view/);
 });
 
 test("the command previews, rewrites only when asked, and lists what it leaves to the owner", async t => {
