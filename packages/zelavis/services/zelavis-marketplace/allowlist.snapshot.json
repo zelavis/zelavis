@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "sequence": 21,
-  "issuedAt": "2026-11-22T11:18:26.977Z",
-  "expiresAt": "2027-11-22T11:18:26.977Z",
+  "sequence": 22,
+  "issuedAt": "2026-12-27T07:16:58.655Z",
+  "expiresAt": "2027-12-27T07:16:58.655Z",
   "services": [
     {
       "name": "@zelavis/app-auth-oidc",
@@ -72,9 +72,14 @@
           "version": "2026.7.14-alpha.3",
           "integrity": "sha512-MZJd+1javUfapL8ThnFdu4nmQOU52RkeQkODP8QF9WAhkVb84z5Foio8ZAyj4l7aWYPWMU/VUInY3bHQ9/i1uQ==",
           "platform": "2.0.0-alpha.45"
+        },
+        {
+          "version": "2026.7.14-alpha.4",
+          "integrity": "sha512-v7Mv73Lj2DdAB+mMbtW6C8r+AYttGzTbT5mZhTzJozrpy+cBuAFK5eCKRfRWkDkFeJVp1hQnMcPLSh5B8ULBuw==",
+          "platform": "2.0.0-alpha.48"
         }
       ],
-      "latest": "2026.7.14-alpha.3"
+      "latest": "2026.7.14-alpha.4"
     },
     {
       "name": "@zelavis/drupal",
@@ -112,9 +117,14 @@
           "version": "11.4.9-alpha.3",
           "integrity": "sha512-s4ND31B0kz6vi40EjmF47Zl3iK8XVvte5uzg/WPLQ2RloYSAUMKsmdDJLZBNoyxxkrlzYWbqiTX8CvhyqgmxNg==",
           "platform": "2.0.0-alpha.45"
+        },
+        {
+          "version": "11.4.9-alpha.4",
+          "integrity": "sha512-VCuE/WAx6xKbBTc9lf/O2YPiPbhinmh2nSVSSFfuiT6+HfrZ6MIvGYH34gvajOpPfACdpRN5JO86SoU9CtwHpA==",
+          "platform": "2.0.0-alpha.48"
         }
       ],
-      "latest": "11.4.9-alpha.3"
+      "latest": "11.4.9-alpha.4"
     },
     {
       "name": "@zelavis/ecommerce",
@@ -174,9 +184,14 @@
           "version": "1.0.0-alpha.3",
           "integrity": "sha512-Hhda5urtvEeyOLGRg1oObO52OY/ToDZSUmR+offeXFQLSxS/4Gx5K4c5IOVw8pkkKBsjXp0Fb7rRfvf6Q87IKQ==",
           "platform": "2.0.0-alpha.4"
+        },
+        {
+          "version": "1.0.0-alpha.4",
+          "integrity": "sha512-o5uzV7H5t11U6sGIarw15wQrq/rAZk9+g1u5cukHZqEVGmMOwmRMd2JWC0gnvFl8mMvcnRE1gj4AaF1QcXNQ0w==",
+          "platform": "2.0.0-alpha.48"
         }
       ],
-      "latest": "1.0.0-alpha.3"
+      "latest": "1.0.0-alpha.4"
     },
     {
       "name": "@zelavis/ecommerce-stripe",
@@ -228,9 +243,14 @@
           "version": "1.0.0-alpha.1",
           "integrity": "sha512-/nn36lOt6mUGPlbDiOd0fL1QsJS51Jo+L9J9clh/h5VGL0hFl3C1mR2rsJKNBGrWNsT0pT77Rp7/1un0/fJRcw==",
           "platform": "2.0.0-alpha.46"
+        },
+        {
+          "version": "1.0.0-alpha.2",
+          "integrity": "sha512-+37WeBwztaVGGvM7HGCt89YD5akdzm7YfQhaaPB/5KlvZt2H1j+PRvdotPo9wR5YLI07aroXVJSKHusPTEFaNQ==",
+          "platform": "2.0.0-alpha.48"
         }
       ],
-      "latest": "1.0.0-alpha.1"
+      "latest": "1.0.0-alpha.2"
     },
     {
       "name": "@zelavis/joomla",
@@ -268,9 +288,14 @@
           "version": "5.4.9-alpha.3",
           "integrity": "sha512-03xYcWJ3SFrU8HQWzsXTdw3c1eBSlBno/2rvL+SzAv8XdtrI7BiaA1wddA2MRNhCd9ERrTS5ioVRuucSeNM+0w==",
           "platform": "2.0.0-alpha.45"
+        },
+        {
+          "version": "5.4.9-alpha.4",
+          "integrity": "sha512-IqS/BKk1UmMB6VLAP+oqGtcan6MdR8jxkfBmOK7VTIEkr1xmSP627jYg5rv5FeJOcqoBFNiRD4/G/iunJlpMGA==",
+          "platform": "2.0.0-alpha.48"
         }
       ],
-      "latest": "5.4.9-alpha.3"
+      "latest": "5.4.9-alpha.4"
     },
     {
       "name": "@zelavis/php-builds",
@@ -332,9 +357,14 @@
           "version": "8.2.8-alpha.3",
           "integrity": "sha512-JatzdzB13van8VAHuNQNkTfOgVaKTylZIAa8CFjfoHX0mrVcO3WNXUOl1XvBmXPd05mEzs1CbrzPvZQqHXlLWg==",
           "platform": "2.0.0-alpha.45"
+        },
+        {
+          "version": "8.2.8-alpha.4",
+          "integrity": "sha512-KN93Gdy5opnS1z2PK7Q9CZ+2DMU65hG2sm79oqdggI8O9TeE1oBDzVqWLymxAkvbbDvur4jR3QX4J14LJoZDWg==",
+          "platform": "2.0.0-alpha.48"
         }
       ],
-      "latest": "8.2.8-alpha.3"
+      "latest": "8.2.8-alpha.4"
     },
     {
       "name": "@zelavis/typo3",
@@ -372,9 +402,14 @@
           "version": "13.4.36-alpha.3",
           "integrity": "sha512-sqcnXPJW1PeX6CPV70MsRSbOdfZRpzZKkZsogdKEZhNDKKXWHUaRW/r+PvfolNCRFlIjnzDdoZ5x3ATCyeQNQg==",
           "platform": "2.0.0-alpha.45"
+        },
+        {
+          "version": "13.4.36-alpha.4",
+          "integrity": "sha512-DKhanK/ZhFq9FmSWWPVdSruz4HUvJyi45+OBE5YnbCjPiKchgGVTaxVw1F5iqWJEy4jpb8FwtT1xXQ18DhYuUA==",
+          "platform": "2.0.0-alpha.48"
         }
       ],
-      "latest": "13.4.36-alpha.3"
+      "latest": "13.4.36-alpha.4"
     },
     {
       "name": "@zelavis/wordpress",
@@ -445,9 +480,14 @@
           "version": "7.1.3-alpha.6",
           "integrity": "sha512-pFt7jIQcNtrqMhajB0H/nqE5f+8+BC3bq5q7RHPA1zaDLzNfrqXsMiVHb+jWXJNN8g2f5BoYTbgdJCjpeCUeuA==",
           "platform": "2.0.0-alpha.45"
+        },
+        {
+          "version": "7.1.3-alpha.7",
+          "integrity": "sha512-JEWO9oEKJ/wlfDntFTNSwC5GRJpBpD/alzoK5O7XJS9w9KAsV+aOe0wKHnLzxk9GSyewx50FSt0FahypXbxRIw==",
+          "platform": "2.0.0-alpha.48"
         }
       ],
-      "latest": "7.1.3-alpha.6"
+      "latest": "7.1.3-alpha.7"
     }
   ]
 }
