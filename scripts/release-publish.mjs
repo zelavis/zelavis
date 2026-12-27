@@ -196,7 +196,7 @@ try {
     console.log(`Using the qualification of ${head} by \`pnpm release:check\`.`);
   } else {
     if (env.ZELAVIS_RELEASE_QUALIFIED) {
-      console.log(`ZELAVIS_RELEASE_QUALIFIED names ${env.ZELAVIS_RELEASE_QUALIFIED}, not ${head}; qualifying ${head} now.`);
+      console.log(`ZELAVIS_RELEASE_QUALIFIED names another commit, not ${head}; qualifying ${head} now.`);
     }
     run("pnpm", ["release:check"]);
   }

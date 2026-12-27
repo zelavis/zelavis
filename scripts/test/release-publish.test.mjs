@@ -210,6 +210,7 @@ test("a qualification of another commit does not count", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.ok(result.commands.some(([command, action]) => command === "pnpm" && action === "release:check"));
   assert.match(result.stdout, /not 4ead9a1c4a/);
+  assert.doesNotMatch(result.stdout + result.stderr, /0{40}/, "what the variable holds is never printed");
 });
 
 test("a release builds its own commit against the npm Fuzor before it packs, also when it was qualified elsewhere", (t) => {
