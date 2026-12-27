@@ -190,6 +190,12 @@ Do not manually edit generated files unless the user explicitly asks for it and 
   services, and examples that consume it, which is exactly where a change to a
   shared API breaks something. Root verification takes seconds; there is no
   version of "too slow to bother" that justifies skipping it.
+- **While working, run `pnpm run check:quick`.** It takes about four minutes: every
+  rule check, the build, the typechecks, every service test and every Platform
+  test file but the slow ones in `scripts/slow-tests.json`, of which it adds those
+  that belong to the change. It names what it left out, and it never replaces
+  `verify` before a change is called done. A test file that grows past ten seconds
+  joins that list.
 - **Build and typecheck are not the same check.** Some packages build through a
   bundler that never runs `tsc`, so a type error can survive a green build and
   be caught only by `pnpm run typecheck`. Run both, which is what `verify` does.

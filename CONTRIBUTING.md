@@ -97,5 +97,5 @@ Publishable package changes use Changesets. Add a changeset when needed with
 for validation, versioning and npm publishing.
 
 Coding follows [the TigerStyle adaptation](docs/references/tigerstyle-typescript.md)
-for TypeScript and Effect v4. `pnpm verify` includes the repo-rule checks; TigerStyle has no debt allowances, and passing static checks does not replace
+for TypeScript and Effect v4. While working, `pnpm check:quick` answers in about four minutes and names the slow tests it left to CI. `pnpm verify` includes the repo-rule checks; TigerStyle has no debt allowances, and passing static checks does not replace
 behavioral tests. The separate legacy Effect migration baseline may only shrink.
