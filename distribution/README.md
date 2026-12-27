@@ -158,8 +158,8 @@ fallback is retained. Multi-host handover remains planned. See
 ## Releasing
 
 A release is the npm package. `pnpm release:publish:alpha` (or `:latest`) runs
-`pnpm release:check` (unless `ZELAVIS_RELEASE_QUALIFIED` names this exact clean commit), packs
-every public package npm lacks with `pnpm pack`, checks each service tarball against the digest
+`pnpm release:check` (unless `ZELAVIS_RELEASE_QUALIFIED` names this exact clean commit), builds
+that commit with the pinned npm Fuzor, packs every public package npm lacks with `pnpm pack`, checks each service tarball against the digest
 the shipped allow-list names, and publishes services and Platform in one run with `npm publish`,
 so npm's own browser login and 2FA run in the terminal. Versions already on npm are skipped; the
 requested `alpha` or `latest` tag is explicit for every package. That is all: there is no

@@ -94,7 +94,8 @@ long steps in the background, and keep the machine awake (lid open) while they r
 6. **Publish (owner).** Hand the owner, in a terminal tab:
    `npm login --auth-type=web`, then
    `ZELAVIS_RELEASE_QUALIFIED=<sha> pnpm release:publish:alpha` in the worktree. One run
-   publishes services and Platform together: it packs each pending package with `pnpm pack`
+   publishes services and Platform together: it builds the commit there with the npm Fuzor (a few
+   minutes, because GitHub qualification leaves no build on this machine), packs each pending package with `pnpm pack`
    (rewriting `workspace:` ranges), refuses before publishing anything if a service tarball's
    digest is not the one the allow-list names, and publishes with `npm publish`, `zelavis`
    first; npm prints "Authenticate your account at …" for each, which the owner approves. It
