@@ -329,6 +329,46 @@ test("reconciliation does not start a Project here after its writer moved to the
   }
 });
 
+test("closing waits for a change of writer that is being followed, and nothing of it runs afterwards", async () => {
+  const store = createMemorySystemStore();
+  await seed(store);
+  const running = driver();
+  const events = [];
+  let entered, finish, lease;
+  const starting = new Promise((resolve) => { entered = resolve; });
+  const finished = new Promise((resolve) => { finish = resolve; });
+  running.runtime.startStandby = async () => {
+    entered();
+    await finished;
+    events.push("standby started");
+    return { status: "standby" };
+  };
+  const manager = await createProjectManager({
+    store, projectRecipes: recipes, runtime: running.runtime, autoReconcile: false,
+    placement: () => planner("node-a"),
+    authoritativePlacement: createProjectPlacementAuthority({ store, mayPlace: () => true }),
+    dispatch: remoteDispatch([]),
+    leaseGuard: {
+      nodeId: "node-a", standbyNodeId: "node-b",
+      leases: { read: () => Effect.sync(() => lease === undefined ? undefined : { lease, version: 1 }) },
+      standbys: { read: async () => ({ projectId: "shop", nodeId: "node-b", writerEpoch: 1, state: "dispatched" }), write: async (record) => { if (events.includes("closed")) events.push(`${record.state} after closing`); return record; } },
+      environment: async () => ({}),
+    },
+  });
+  await manager.start("shop");
+  // The standby on node-b took the lease over; this host starts the new standby on its own node.
+  lease = { partition: "shop", owner: "node-b", epoch: 2, expiresAt: Date.now() + 60_000, acknowledgedHead: 0 };
+  const following = manager.followWriterLease("shop");
+  await starting;
+  const closed = manager.close().then(() => events.push("closed"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(events, [], "the Platform is not closed while the standby is still being started");
+  finish();
+  await Promise.all([following, closed]);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(events, ["standby started", "closed"]);
+});
+
 test("a replacement Platform waits for the old lease and advances the epoch", async () => {
   const store = createMemorySystemStore();
   await seed(store);
