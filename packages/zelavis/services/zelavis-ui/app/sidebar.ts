@@ -40,6 +40,14 @@ function revealOverflow(nav: HTMLElement) {
   nav.addEventListener("focusout", event => { const anchor = anchorOf(event); if (anchor) slide(anchor, false); });
 }
 
+/** Moving a focused field in the document drops its focus, and typing then goes nowhere. Returns how to give it back. */
+function holdFocus(container: HTMLElement): () => void {
+  const root = container.ownerDocument;
+  const focused = root.activeElement;
+  if (!(focused instanceof HTMLElement) || !container.contains(focused)) return () => {};
+  return () => { if (focused.isConnected && root.activeElement === root.body) focused.focus({ preventScroll: true }); };
+}
+
 export function createSidebar(host: HTMLElement, sidebar: HTMLElement, workspace: HTMLElement, main: HTMLElement, router: FuzorRouter, options: { onSignOut: () => void; config: () => Config | undefined }) {
   register();
   const iconFor = createSidebarIcons(host.ownerDocument);
@@ -192,6 +200,8 @@ export function createSidebar(host: HTMLElement, sidebar: HTMLElement, workspace
     };
     // Outgoing panels stay present until Back has animated to its parent.
     if (previousDepth > trail.length && initialized) timer = setTimeout(() => { synchronizing = true; trim(); if (media.matches && new URL(router.url()).searchParams.get("sidebarView") !== "menu") swiper.swiper.slideTo(trail.length, 0); synchronizing = false; }, reduced.matches ? 0 : 310); else trim();
+    // The workspace moves between the two layouts, for one when a tablet is turned while someone types.
+    const restoreFocus = holdFocus(workspace);
     if (media.matches) { if (mobileSlide.parentNode !== swiper) swiper.append(mobileSlide); if (workspace.parentNode !== mobileSlide) mobileSlide.append(workspace); } else { mobileSlide.remove(); if (workspace.parentNode !== main) main.append(workspace); }
     if (utilities.footer.parentNode !== sidebar) sidebar.append(utilities.footer);
     if (!initialized) {
@@ -213,6 +223,7 @@ export function createSidebar(host: HTMLElement, sidebar: HTMLElement, workspace
     mobileBack.disabled = false;
     host.dataset.shellAdopted = "true";
     host.classList.toggle("mobile-content", contentVisible);
+    restoreFocus();
     synchronizing = false;
   }
   const changed = () => {

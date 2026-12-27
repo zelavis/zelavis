@@ -804,6 +804,18 @@ try {
     console.log(`${library}: retained grid/inspector/sidebar and draft; failed save retained draft; retry persisted it`);
   }
   assert.equal(saved, 1);
+  // Turning a tablet moves the workspace between the two layouts; whoever is typing keeps the field and the caret.
+  const typed = page.getByLabel("Selected record JSON"), before = await typed.inputValue();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await typed.focus();
+  await typed.evaluate(box => box.setSelectionRange(1, 1));
+  for (const [width, height] of [[768, 1024], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(narrow => Boolean(document.querySelector("[data-shell-mobile] #workspace")) === narrow, width < 1024);
+    await page.keyboard.type(" ");
+  }
+  assert.equal(await typed.inputValue(), `${before[0]}  ${before.slice(1)}`, "Typing continues at the caret after a tablet is turned");
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.evaluate(() => { window.viewIdentity = { swiper: document.querySelector("swiper-container"), client: document.querySelector("fz-client[data-fz-component]") }; });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Selected record JSON").fill('{"title":"Mobile draft"}');
