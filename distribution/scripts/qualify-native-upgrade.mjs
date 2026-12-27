@@ -11,6 +11,7 @@ import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { refreshQualificationOwner } from './lib/qualification-auth.mjs';
+import { stopProject } from './lib/stop-project.mjs';
 import { prepareLocalCandidate, updateToLocalCandidate } from './lib/candidate-update.mjs';
 
 if (process.env.ZELAVIS_PROVISIONING_DISPOSABLE !== '1') throw Error('Disposable qualification only');
@@ -74,7 +75,7 @@ async function serving(client, state, label) {
   await start(client, 'dormant');
   await settled(client, 'dormant', 'running');
   await exercise(client, 'dormant', state, label);
-  await client.projects.stop('dormant');
+  await stopProject(client, 'dormant', await current());
   await settled(client, 'dormant', 'stopped');
   await saveState(state);
 }
@@ -131,7 +132,7 @@ if (phase === 'create') {
     state.notes[id] = {};
     for (let n = 0; n < 3; n++) await exercise(client, id, state, `written on ${from}`);
   }
-  await client.projects.stop('dormant');
+  await stopProject(client, 'dormant', from);
   await settled(client, 'dormant', 'stopped');
   state.recorded = stored('projects').nexus.engineVersion !== undefined;
   state.key = (await client.json('/auth/service-accounts', { method: 'POST', body: { name: 'debug', permissions: ['server.backends.view', 'projects.list'], grants: [] } })).token;

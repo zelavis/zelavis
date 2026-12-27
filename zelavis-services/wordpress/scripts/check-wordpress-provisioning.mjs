@@ -7,10 +7,12 @@ import { pathToFileURL } from "node:url";
 import { createQualificationFetch } from "/workspace/distribution/scripts/lib/qualification-auth.mjs";
 import { installedAdapter, installedPlatform as platform } from "/workspace/distribution/scripts/lib/installed-adapter.mjs";
 import { installRecipeIfAvailable } from "/workspace/distribution/scripts/lib/install-recipe.mjs";
+import { stopProject } from "/workspace/distribution/scripts/lib/stop-project.mjs";
 if (process.env.ZELAVIS_PROVISIONING_DISPOSABLE !== "1") throw new Error("Run through distribution/scripts/qualify-apps.sh on a disposable container.");
 await access("/.dockerenv");
 const phase = process.argv[2] ?? "create";
 const baseUrl = "http://127.0.0.1:3000";
+const { version: platformVersion } = JSON.parse(await readFile(`${platform}/package.json`, "utf8"));
 const { createZelavisClient } = await import(pathToFileURL(`${platform}/dist/sdk/fetch.js`).href);
 assert.notEqual(process.getuid(), 0, "the qualification client and Project must be unprivileged");
 const cookie = await readFile("/var/lib/zelavis/qualification-session", "utf8");
@@ -74,7 +76,7 @@ export function register() {
     console.log("PASS: historical integration fixture is running before the Platform update.");
   }
   if (phase === "stop") {
-    project = await client.projects.stop(project.id);
+    project = await stopProject(client, project.id, platformVersion);
     assert.equal(project.runtime.status, "stopped");
     console.log("PASS: WordPress stopped for the live-upgrade fixture.");
     process.exit(0);
@@ -199,7 +201,7 @@ export function register() {
     assert.equal(record.agent.status, "succeeded", set);
     assert.equal(record.agent.result.changed, false, set);
   }
-  if (phase === "create") await client.projects.stop(project.id);
+  if (phase === "create") await stopProject(client, project.id, platformVersion);
   if (phase === "verify-preview") {
     await client.projects.remove(project.id);
     await assert.rejects(fetch(previewUrl));
