@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { Zelavis } from "../dist/index.js";
 import { nodeAdapter } from "../dist/adapters/node.js";
+import { createFileMasterSecretProvider } from "../dist/adapters/storage/_node-master-secret.js";
+import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 import { runRecoverOwnerCommand } from "../dist/cli/recover-owner.js";
 
 function stdinFrom(text) {
@@ -159,4 +163,65 @@ test("recover-owner resets password, revokes sessions, preserves owner identity 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("recover-owner keeps the in-store key while an installed release still reads only that one", async t => {
+  // The command finds the installed releases from its own path, so it runs from a real release layout.
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "zelavis-recover-owner-rollback-")));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packageRoot = fileURLToPath(new URL("..", import.meta.url));
+  const releases = join(dir, "zelavis", "releases");
+  const platform = join(releases, "2.0.0-alpha.48", "platform");
+  await cp(join(packageRoot, "dist"), join(platform, "dist"), { recursive: true });
+  await cp(join(packageRoot, "package.json"), join(platform, "package.json"));
+  await symlink(join(packageRoot, "node_modules"), join(platform, "node_modules"), "dir");
+  await mkdir(join(releases, "2.0.0-alpha.47"));
+
+  const data = join(dir, "data");
+  const config = join(dir, "config");
+  const bootstrapToken = "r".repeat(48);
+  const open = () => new Zelavis({
+    bootstrap: { token: bootstrapToken },
+    adapter: nodeAdapter({
+      dataDirectory: data, projects: false, services: false, edge: false,
+      masterSecretProvider: createFileMasterSecretProvider(join(config, "master.key")),
+    }),
+  });
+  const first = open();
+  const claim = await jsonRequest(first, "/auth/bootstrap", {
+    method: "POST",
+    body: { bootstrapToken, username: "founder", password: "InitialOwnerPassword!2026", displayName: "Founder" },
+  });
+  assert.equal(claim.status, 201);
+  await first.close();
+
+  // What an update from alpha.47 leaves behind: the key outside the store, and the copy alpha.47 returns to.
+  const key = (await readFile(join(config, "master.key"), "utf8")).trim();
+  const withStore = async (use) => {
+    const store = createLocalSqliteSystemStore({ filename: join(data, "system", "zelavis.sqlite") });
+    try { return await use(store); } finally { await store.close?.(); }
+  };
+  await withStore((store) => store.set("platform", "master-secret", key));
+
+  const recover = (password) => {
+    const run = spawnSync(process.execPath, [
+      join(platform, "dist", "cli.js"), "recover-owner", "--password-stdin", "--data-dir", data, "--config-dir", config,
+    ], { input: `${password}\n`, encoding: "utf8", timeout: 60_000 });
+    assert.equal(run.status, 0, run.stderr);
+  };
+  const storedKey = () => withStore(async (store) => (await store.get("platform", "master-secret"))?.value);
+
+  recover("RecoveredOwnerPassword!2026");
+  assert.equal(await storedKey(), key, "alpha.47 can still take over");
+
+  await rm(join(releases, "2.0.0-alpha.47"), { recursive: true });
+  recover("RecoveredAgainPassword!2026");
+  assert.equal(await storedKey(), undefined, "nothing reads the in-store key any more");
+
+  const reopened = open();
+  t.after(() => reopened.close());
+  const signIn = await jsonRequest(reopened, "/auth/username-password/sign-in", {
+    method: "POST", body: { username: "founder", password: "RecoveredAgainPassword!2026" },
+  });
+  assert.equal(signIn.status, 200);
 });

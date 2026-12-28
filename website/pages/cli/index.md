@@ -337,6 +337,24 @@ That reports whether an owner exists and whether bootstrap is configured.
 The owner claims the installation with a username and password. `--email` is
 optional and is verified once email delivery is configured.
 
+### Set a new owner password
+
+An owner who is locked out of a Platform without working email sets a new password
+on the server itself. The command needs the Platform stopped, asks for the password
+with the echo turned off, and ends the owner's sessions. On a systemd installation,
+run as root:
+
+```bash
+cd / && systemctl stop zelavis.socket zelavis.service
+runuser -u zelavis -- env HOME=/var/lib/zelavis /opt/zelavis/current/bin/zelavis recover-owner \
+  --data-dir /var/lib/zelavis --config-dir /etc/zelavis
+systemctl start zelavis.socket zelavis.service
+```
+
+Leave out `--config-dir` when `/etc/zelavis/master.key` does not exist, which is
+the case on a server updated from `2.0.0-alpha.47` or earlier. Add `--reset-mfa`
+when the second factor is lost too. The password needs at least 15 characters.
+
 `zelavis auth <group> <action>` mirrors the [Auth API operations](/api/platform-operations/#authentication).
 Pass `--data JSON` to commands that take a request body and `--json` for
 machine-readable output. Use `--token` for an access token or service-account
