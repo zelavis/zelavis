@@ -1,7 +1,11 @@
 name: Dependabot Auto-merge
 
+# `pull_request`, not `pull_request_target`: GitHub blocks the latter in public
+# repositories. Dependabot's branches live in this repository, so the
+# permissions below still apply; a pull request from a fork only gets a
+# read-only token.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - reopened
@@ -15,13 +19,13 @@ permissions:
 jobs:
   enable-automerge:
     name: Enable auto-merge for safe Dependabot updates
-    if: github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
 
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
-        uses: dependabot/fetch-metadata@v2
+        uses: dependabot/fetch-metadata@v3
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
