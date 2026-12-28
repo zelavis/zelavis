@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
 import { acquireLocalDataOwnership } from "../adapters/runtime/_local-ownership.js";
-import { createNodeMasterSecretProvider } from "../adapters/storage/_node-master-secret.js";
+import { createNodeMasterSecretProvider, installedLegacyMasterSecretReader } from "../adapters/storage/_node-master-secret.js";
 import { createLocalSqliteSystemStore } from "../adapters/storage/_sqlite-system-store.js";
 import {
   recoverPlatformOwner,
@@ -152,7 +152,8 @@ export function runRecoverOwnerCommand(
       dataDirectory,
       ...(configDirectory ? { configDirectory } : {}),
     });
-    attachMasterSecretProvider(store, provider);
+    // Recovery must not cost the installation its way back: an installed release before alpha.48 reads only the in-store key.
+    attachMasterSecretProvider(store, provider, yield* installedLegacyMasterSecretReader());
     let identityDb: OpenNodeDatabase | undefined;
 
     yield* Effect.gen(function* () {
