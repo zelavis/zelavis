@@ -1,16 +1,17 @@
-import { isRecord } from "../core/json-validation.js";
-import { isExactVersion } from "../updates.js";
+import { isRecord } from "../../../core/json-validation.js";
+import { compareVersions, isExactVersion } from "../../../updates.js";
 
 /**
  * What an engine published before the direct native Project role (up to `2.0.0-alpha.47`) needs to run a Project.
  *
  * Such an engine starts only from a descriptor that locks the `@zelavis/app` recipe and from that recipe's frozen
  * package. A Platform update never changes a Project's engine, so these files stay as they are until the Project's own
- * upgrade moves it to an engine with the role. This module is the only place that knows their shape: it decides which
- * descriptor may be handed to such an engine. Nothing reads a recipe from it for the Platform's own records.
+ * upgrade moves it to an engine with the role. The Platform's own records use the current format throughout.
  */
 const PRE_ROLE_RECIPE = "@zelavis/app";
-const DIGEST = /^sha256:[a-f0-9]{64}$/;
+const digest = (value: unknown) => typeof value === "string" && /^sha256:[a-f0-9]{64}$/.test(value);
+export const supportsEngine = (version: unknown): version is string =>
+  isExactVersion(version) && compareVersions(version, "2.0.0-alpha.47") <= 0;
 const PROJECT_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 export interface PreRoleProjectDescriptor extends Readonly<Record<string, unknown>> {
@@ -31,10 +32,10 @@ export function isPreRoleProjectDescriptor(value: unknown): value is PreRoleProj
   if (typeof value.id !== "string" || value.id.length > 256 || !PROJECT_ID.test(value.id)) return false;
   const { recipe, engine } = value;
   if (!isRecord(recipe) || !isPreRoleRecipe(recipe) || !isExactVersion(recipe.version) ||
-      !isRecord(recipe.artifact) || !DIGEST.test(String(recipe.artifact.digest))) return false;
-  if (!isRecord(engine) || !isExactVersion(engine.createdWith)) return false;
+      !isRecord(recipe.artifact) || !digest(recipe.artifact.digest)) return false;
+  if (!isRecord(engine) || !supportsEngine(engine.createdWith)) return false;
   if (engine.runtime === undefined) return value.engineVersion === undefined;
-  return isRecord(engine.runtime) && isExactVersion(engine.runtime.version) && DIGEST.test(String(engine.runtime.digest)) &&
+  return isRecord(engine.runtime) && supportsEngine(engine.runtime.version) && digest(engine.runtime.digest) &&
     // A descriptor naming two engines is an interrupted change, not a lock.
     (value.engineVersion === undefined || value.engineVersion === engine.runtime.version);
 }

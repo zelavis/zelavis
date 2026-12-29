@@ -9,7 +9,7 @@ import { createArtifactDigest, type ZelavisArtifactDigest } from "../../core/art
 import { HANDED_DOWN_ALLOWLIST_FILE } from "../services/_marketplace-allowlist.js";
 import { digestArtifactDirectory } from "../recipes/_recipe-artifact.js";
 import { isNativeProjectDescriptor } from "../_node-project-role.js";
-import { isPreRoleProjectDescriptor, preRoleEngineVersion } from "../_pre-role-engine.js";
+import { assertRemoteNativeDescriptor } from "../project-engine/descriptor.js";
 import { ZELAVIS_VERSION } from "../../version.js";
 
 const MAX_FILES = 20_000;
@@ -114,12 +114,9 @@ export function packRemoteProjectSnapshot(
     throw new Error("Remote Project snapshot has no prepared descriptor or exceeds the file limit.");
   }
   const parsedDescriptor = parseJson(Buffer.from(descriptorFile.body, "base64").toString("utf8"), recordOf(isUnknown));
-  const isNative = parsedDescriptor.kind === "zelavis";
-  if (isPreRoleProjectDescriptor(parsedDescriptor)) {
-    throw new Error(`Project "${projectId}" runs engine ${preRoleEngineVersion(parsedDescriptor)}, which another Node cannot start. Upgrade the Project first.`);
-  }
-  if (isNative) {
-    if (!isNativeProjectDescriptor(parsedDescriptor) || files.length !== 1) {
+  if (parsedDescriptor.kind === "zelavis") {
+    assertRemoteNativeDescriptor(parsedDescriptor, projectId);
+    if (files.length !== 1) {
       throw new Error("Native remote Project snapshot must contain only a valid project.json descriptor.");
     }
   } else if (files.length < 2) {

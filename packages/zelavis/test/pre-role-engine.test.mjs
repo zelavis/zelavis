@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Effect } from "effect";
-import { isPreRoleProjectDescriptor, preRoleEngineVersion } from "../dist/adapters/_pre-role-engine.js";
+import { isPreRoleProjectDescriptor, preRoleEngineVersion } from "../dist/adapters/project-engine/v1/descriptor.js";
 import { isNativeProjectDescriptor } from "../dist/adapters/_node-project-role.js";
-import { freezeNodeProjectRelease, verifyNodeProjectRelease } from "../dist/adapters/projects/_node-project-release.js";
+import { installedEngineTarget, isLocalNativeDescriptor } from "../dist/adapters/project-engine/descriptor.js";
+import { packRemoteProjectSnapshot } from "../dist/adapters/agent/_remote-project-snapshot.js";
+import { freezeNodeProjectRelease, restoreNodeProjectRelease, verifyNodeProjectRelease } from "../dist/adapters/projects/_node-project-release.js";
 import { createNodeProcessProjectRuntime } from "../dist/adapters/projects/_node-project-runtime.js";
 import { createNodeRuntimeCatalog } from "../dist/adapters/runtime/_node-runtime-catalog.js";
 import { sealNodeRuntimeArtifact } from "../dist/adapters/runtime/_node-runtime-artifact.js";
@@ -56,10 +58,56 @@ test("only a published release's own descriptor is one of an engine from before 
     assert.equal(preRoleEngineVersion(descriptor), version);
     assert.equal(isNativeProjectDescriptor(descriptor), false);
     for (const change of [{ recipe: undefined }, { recipe: { ...descriptor.recipe, name: "@example/app" } }, { recipe: { ...descriptor.recipe, artifact: undefined } },
+      { recipe: { ...descriptor.recipe, artifact: { digest: [descriptor.recipe.artifact.digest] } } },
       { kind: "wordpress" }, { runtimeKind: "docker" }, { id: "../nexus" }, { engine: undefined }, { engineVersion: "2.0.0-alpha.99" }]) {
       assert.equal(isPreRoleProjectDescriptor({ ...descriptor, ...change }), false, `${version} ${JSON.stringify(change).slice(0, 80)}`);
     }
   }
+});
+
+test("only the versioned adapter and upgrader know the published native recipe format", async () => {
+  for (const file of ["project", "adapters/_node-project-runner", "adapters/_node-platform-engine", "adapters/_node-project-role",
+    "adapters/projects/_local-project-runtime", "adapters/projects/_node-project-runtime", "adapters/projects/_node-project-release",
+    "adapters/agent/_remote-project-snapshot", "adapters/runtime/_node-project-host"]) {
+    const source = await readFile(new URL(`../src/${file}.ts`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /project-engine\/v[0-9]+\/|preRole|pre-role-project|@zelavis\/app["']|exporterForUnlocked/i, file);
+  }
+});
+
+test("only the matching Project and release can use a pinned recipe as a native engine", async t => {
+  const { directory, descriptor, old, current, driver, project, read } = await installed(t);
+  const root = join(directory, "nexus");
+  assert.equal(isLocalNativeDescriptor(descriptor, "nexus"), true);
+  assert.equal(isLocalNativeDescriptor(descriptor, "other"), false);
+  assert.deepEqual(installedEngineTarget(descriptor, pinned), { target: "recipe", digest: old.digest });
+  assert.throws(() => installedEngineTarget(descriptor, next), /exact runtime engine lock/);
+  const disguised = { ...descriptor, engineVersion: next, engine: { ...descriptor.engine, runtime: current } };
+  assert.equal(isLocalNativeDescriptor(disguised, "nexus"), false);
+  assert.throws(() => installedEngineTarget(disguised, next), /invalid descriptor/);
+  await assert.rejects(packRemoteProjectSnapshot(directory, "nexus"), /another Node cannot start/);
+  await assert.rejects(run(freezeNodeProjectRelease(root, root, next)), /mismatched engine version/);
+  const frozen = await run(freezeNodeProjectRelease(root, root, pinned));
+  await assert.rejects(run(verifyNodeProjectRelease(root, "nexus", { ...frozen, version: next })), /mismatched engine version/);
+
+  await driver.prepare({ ...project, engineVersion: next }, undefined);
+  const upgraded = await read();
+  assert.deepEqual(installedEngineTarget(upgraded, next), { target: "native", digest: current.digest });
+  await rm(join(root, ".zelavis", "recipe"), { recursive: true });
+  await run(restoreNodeProjectRelease(root, "nexus", frozen));
+  assert.deepEqual(await read(), descriptor);
+  assert.deepEqual(await run(freezeNodeProjectRelease(root, root, pinned)), frozen);
+});
+
+test("a direct engine selection never reads a retained descriptor from an earlier upgrade", async t => {
+  const { directory, driver, project, read } = await installed(t);
+  const target = { ...project, engineVersion: next };
+  await driver.prepare(target, undefined);
+  const active = await read();
+  await writeFile(join(directory, "nexus", ".zelavis", "pre-role-project.json"), "null");
+  await driver.prepare(target, undefined);
+  assert.deepEqual(await read(), active);
+  await assert.rejects(driver.prepare(project, undefined), /Project descriptor/);
+  assert.deepEqual(await read(), active);
 });
 
 test("a Project stays on its earlier engine with that engine's own descriptor", async t => {
@@ -81,6 +129,7 @@ test("a Project does not start on an earlier engine whose installed bytes are no
   await write(changed);
   await assert.rejects(driver.prepare(project, undefined), /differs from this Project's exact runtime lock/);
   assert.deepEqual(await read(), changed);
+  assert.equal((await driver.versions(project)).versions.find(entry => entry.version === pinned).status, "unavailable");
 });
 
 test("the Project's own upgrade moves it to the native descriptor, and a failed one returns it", async t => {

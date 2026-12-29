@@ -9,6 +9,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const baselinePath = join(root, "scripts/effect-migration-baseline.json");
 export const migratedFiles = new Set([
   "packages/zelavis/src/project.ts", "packages/zelavis/src/core/runtime/lifecycle.ts",
+  "packages/zelavis/src/adapters/project-engine/handover.ts",
+  "packages/zelavis/src/adapters/project-engine/files.ts", "packages/zelavis/src/adapters/project-engine/host.ts",
+  "packages/zelavis/src/adapters/project-engine/installed.ts", "packages/zelavis/src/adapters/project-engine/v1/installed.ts",
   "packages/zelavis/src/adapters/projects/_local-project-runtime.ts", "packages/zelavis/src/adapters/projects/_node-project-runtime.ts",
   "packages/zelavis/src/adapters/projects/_server-frontend-project-runtime.ts", "packages/zelavis/src/adapters/_node-updates.ts",
   "packages/zelavis/src/adapters/_update-runner.ts", "zelavis-services/wordpress/src/runtime.ts",

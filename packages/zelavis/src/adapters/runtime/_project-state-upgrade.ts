@@ -8,7 +8,7 @@ import type { ZelavisSystemStoreRecord, ZelavisSystemStoreValue } from "../../sy
 import { isExactVersion } from "../../updates.js";
 import { ZELAVIS_VERSION } from "../../version.js";
 import { CURRENT_FORMAT } from "../../db/format.js";
-import { isPreRoleProjectDescriptor, isPreRoleRecipe, preRoleEngineVersion, type PreRoleProjectDescriptor } from "../_pre-role-engine.js";
+import { isPreRoleProjectDescriptor, isPreRoleRecipe, preRoleEngineVersion, type PreRoleProjectDescriptor } from "../project-engine/v1/descriptor.js";
 import { createLocalSqliteSystemStore, type LocalSqliteSystemStore } from "../storage/_sqlite-system-store.js";
 import { publishedDataFormat } from "../storage/_published-data-format.js";
 

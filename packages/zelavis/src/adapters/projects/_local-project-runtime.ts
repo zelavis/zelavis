@@ -1,4 +1,4 @@
-import { isUnknown, optional, objectFields, parseJson } from "../../core/json-validation.js";
+import { isRecord, isUnknown, optional, objectFields, parseJson } from "../../core/json-validation.js";
 import { unwrapFailure } from "../../core/runtime/effect-boundary.js";
 import type { TaggedFailure } from "../../core/runtime/effect-boundary.js";
 import { provideHostPackagesTo } from "../services/_service-resolution.js";
@@ -23,8 +23,7 @@ import { RECIPE_ARTIFACT_DIRECTORY, digestArtifactDirectory, materializeRecipeAr
 import { prepareManagedRecipeUpdate } from "../recipes/_managed-recipe-update.js";
 import { recipeCommands, restoreRecipeBackup } from "../recipes/_recipe-project-runtime.js";
 import { parseRecipeManifest } from "../../core/recipe/index.js";
-import { isNativeProjectDescriptor } from "../_node-project-role.js";
-import { isPreRoleProjectDescriptor } from "../_pre-role-engine.js";
+import { isLocalNativeDescriptor } from "../project-engine/descriptor.js";
 import { restoreNodeProjectRelease } from "./_node-project-release.js";
 /**
  * Where a recipe that provides its own runtime comes from, and whether this host
@@ -295,32 +294,21 @@ export function createLocalProjectRuntime(options: LocalProjectRuntimeOptions): 
         return driverOfProject.get(project.id) ?? node;
     };
     const forProjectId = Effect.fn("LocalProjects.step")(function* (projectId: string) {
-        const record = (yield* Effect.flatMap(integration(() => readFile(join(directory, projectId, "project.json"), "utf8")), value => evaluate(() => JSON.parse(value)))) as {
-            recipe?: {
-                name?: unknown;
-                version?: unknown;
-                managed?: unknown;
-                artifact?: {
-                    digest?: unknown;
-                };
-            };
-            kind?: unknown;
-            runtimeKind?: unknown;
-        };
+        const source = yield* integration(() => readFile(join(directory, projectId, "project.json"), "utf8"));
+        const record = yield* evaluate(() => parseJson(source, isRecord, "Project descriptor"));
         yield* evaluate(() => assertNative(record.runtimeKind));
         if (record.kind === "zelavis") {
-            const descriptor = { ...record, id: projectId };
-            if (!isNativeProjectDescriptor(descriptor) && !isPreRoleProjectDescriptor(descriptor)) {
+            if (!isLocalNativeDescriptor(record, projectId)) {
                 return yield* Effect.fail(new ZelavisProjectRuntimeError(`Project "${projectId}" has an invalid native descriptor.`));
             }
             return node;
         }
         if (record.kind === SERVER_FRONTEND_KIND)
             return selectFrontend();
-        const name = record.recipe?.name;
-        if (typeof name === "string") {
-            const digest = record.recipe?.artifact?.digest;
-            const chosen = yield* recipeDriver(projectId, { name, ...(typeof record.recipe?.version === "string" ? { version: record.recipe.version } : {}), ...(typeof digest === "string" ? { artifact: { digest } } : {}) }, "use");
+        const recipe = record.recipe;
+        if (isRecord(recipe) && typeof recipe.name === "string") {
+            const digest = isRecord(recipe.artifact) ? recipe.artifact.digest : undefined;
+            const chosen = yield* recipeDriver(projectId, { name: recipe.name, ...(typeof recipe.version === "string" ? { version: recipe.version } : {}), ...(typeof digest === "string" ? { artifact: { digest } } : {}) }, "use");
             if (chosen)
                 return chosen.driver;
         }

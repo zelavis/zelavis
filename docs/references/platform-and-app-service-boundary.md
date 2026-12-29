@@ -655,16 +655,18 @@ qualification runners (`distribution/scripts/failover/lab.mjs`, `qualify-platfor
 `qualify-public-ingress.mjs`) are verified offline; live multi-host hardware partition, power-loss STONITH, and external
 public HTTPS sustained-load drills remain blocked until run against an authorized disposable multi-host lab (`ZELAVIS_LAB_FILE`).
 
-Releases up to `2.0.0-alpha.47` stored a native Project with a lock on the recipe `@zelavis/app`. Three isolated
-modules hold everything that still knows that shape; no other code reads it:
+Releases up to `2.0.0-alpha.47` stored a native Project with a lock on the recipe `@zelavis/app`. Three places
+handle that published format.
 
 - `packages/zelavis/src/adapters/runtime/_project-state-upgrade.ts` converts the System Store's Project records when the
   Platform opens it, and returns them when it hands over to such a release. Until the host commits the release the old
   shape stays on disk, because the host may go back to the old engine at any moment. All records are planned first; one
   that cannot be placed refuses the whole update.
-- `packages/zelavis/src/adapters/_pre-role-engine.ts` describes what an engine of those releases needs in its Project's
-  files. A Project stays pinned to such an engine until its explicit upgrade, so the Project driver prepares that
-  engine's own descriptor for it.
+- `packages/zelavis/src/adapters/project-engine/v1/` owns the published descriptor, exact engine lock and retained
+  copy for rollback. The Project driver and persistent host call the version-independent functions in
+  `project-engine/`. Only the descriptor checks load in the host. A pinned Project keeps its engine and frozen
+  recipe until its explicit upgrade. New selections and remote placement require the direct native role.
+  `project-engine/handover.ts` checks the target before shutdown and calls the return programs after the owner closes.
 - `zelavis-services/hosting/src/state-upgrade.ts` converts Hosting's plans and provisions.
 
 `zelavis migrate-source` rewrites client code. `zelavis/app` remains only the public subpath of the built-in App stack.
