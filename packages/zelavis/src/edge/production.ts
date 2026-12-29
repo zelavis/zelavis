@@ -1,4 +1,5 @@
-import { Effect } from "effect";
+import { Effect, Scope } from "effect";
+import type { ZelavisCertificateController } from "./certificates.js";
 import { evaluate, integration } from "../core/runtime/effect-boundary.js";
 import { ZelavisEdgeConflictError, type ZelavisEdgeManager } from "./index.js";
 import { toPublicationSummary, type ZelavisEdgeRouteStore } from "./routes.js";
@@ -22,6 +23,57 @@ export const applyRenewedEdgeCertificates = Effect.fn("Edge.applyRenewedCertific
     });
   }
   yield* integration(() => manager.switchAdapter(activeAdapterId, toPublicationSummary(active)));
+});
+
+interface ProductionCertificates {
+  readonly routes: ZelavisEdgeRouteStore;
+  readonly manager: ZelavisEdgeManager;
+  readonly certificates: ZelavisCertificateController;
+}
+
+/** Reapply on the first pass, too. The previous engine may have stopped
+ * between committing new material and notifying the proxy. Reapplying is
+ * independent of issuance, so recovery does not spend another ACME order. */
+export function productionCertificateCheck(options: ProductionCertificates) {
+  const { routes, manager, certificates } = options;
+  let restage = true;
+  return Effect.fn("Edge.checkProductionCertificates")(function* (signal: AbortSignal) {
+    const policy = yield* integration(() => manager.getPolicy());
+    const active = policy.activePublication;
+    if (!policy.activeAdapterId || active?.id !== "zelavis-edge-routes") return;
+    const publication = yield* integration(() => routes.getPublication(Number(active.revision)));
+    if (!publication) return yield* Effect.logWarning("edge.renewal.publication-missing");
+    const hosts = new Set(publication.routes.map(route => route.hostname));
+    const certificateRefs = publication.hostnames.flatMap(row =>
+      row.tlsMode === "managed" && row.certificateRef && hosts.has(row.host) ? [row.certificateRef] : []);
+    if (certificateRefs.length === 0) return;
+    const result = yield* integration(() => certificates.checkRenewals({ certificateRefs, signal }));
+    if (signal.aborted) return;
+    if (result.failed.length) yield* Effect.logWarning("edge.renewal.order-failed", { refs: result.failed.map(item => item.ref) });
+    if (!restage && result.renewed.length === 0) return;
+    restage = true;
+    yield* applyRenewedEdgeCertificates({ manager, routes, renewed: certificateRefs });
+    restage = false;
+    if (result.renewed.length) yield* Effect.logInfo("edge.renewal.applied", { refs: result.renewed });
+  });
+}
+
+/** One serial worker per serving Platform engine. Scope finalizers run in
+ * reverse order: abort network work, then join the fiber before store close. */
+export const startCertificateRenewal = Effect.fn("Edge.startCertificateRenewal")(function* (
+  options: ProductionCertificates, scope: Scope.Scope,
+) {
+  const shutdown = new AbortController();
+  const check = productionCertificateCheck(options);
+  yield* Effect.forkIn(Effect.gen(function* () {
+    // Let the host start accepting challenges after cold start or handover.
+    yield* Effect.sleep("1 minute");
+    while (!shutdown.signal.aborted) {
+      yield* check(shutdown.signal).pipe(Effect.catch(() => Effect.logWarning("edge.renewal.check-failed")));
+      yield* Effect.sleep("12 hours");
+    }
+  }), scope);
+  yield* Scope.addFinalizer(scope, Effect.sync(() => shutdown.abort()));
 });
 
 /** Production ingress is Platform state, compiled by the ordinary Edge adapter. */

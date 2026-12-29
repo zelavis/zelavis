@@ -754,11 +754,14 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             broker: hostOperations,
             agent: operationAgent,
           });
+          const baseDir = join(dataDirectory, "edge", "traefik");
           const traefikAdapter = createTraefikEdgeAdapter({
+            baseDir,
             invoker,
             routeStore: edgeRoutes,
           });
           const traefikCerts = createTraefikCertificateDistributor({
+            baseDir,
             invoker,
             certificateResolver: (ref) => present(Effect.gen(function* () {
               const resolved = yield* integration(() => Promise.resolve(edgeCertificates?.resolveCertificate(ref)));

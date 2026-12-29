@@ -13,7 +13,7 @@ import type { ZelavisProjectManager, ZelavisProjectRecord, ZelavisProjectRuntime
 import { createZelavisEdgePreviews, type ZelavisEdgePreviews } from "../edge/previews.js";
 import { requestNodeRuntimeControl, NODE_RUNTIME_PREVIEW_ID, NODE_RUNTIME_PREVIEW_KEY } from "./runtime/_node-runtime-control.js";
 import type { NodeRuntimeEngine } from "./_node-runtime-worker.js";
-import { ensureProductionEdge } from "../edge/production.js";
+import { ensureProductionEdge, startCertificateRenewal } from "../edge/production.js";
 import { classifyProjectPublicAuthIngress, hasCanonicalSitePath } from "../platform/project-public-auth.js";
 import { isolationDriver } from "../isolation/registry.js";
 import { projectStateHandover } from "./project-engine/handover.js";
@@ -196,6 +196,11 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
         projects: runtime.endpointGroups["platform.control-plane"]?.context.projects as ZelavisProjectManager | undefined,
         holdPreviews: held => { conversionHoldsPreviews = held; },
       }).pipe(Scope.provide(controlScope), Effect.onError(() => Scope.close(controlScope, Exit.void)));
+      if (options.installation?.edge && resources?.edge && resources.edgeRoutes && resources.edgeCertificates) {
+        yield* startCertificateRenewal({
+          manager: resources.edge, routes: resources.edgeRoutes, certificates: resources.edgeCertificates,
+        }, controlScope);
+      }
       const fetch = (request: Request, context?: Parameters<typeof runtime.fetch>[1]) => {
         const projectId = request.headers.get(NODE_RUNTIME_PREVIEW_ID);
         if (!projectId) return runtime.fetch(request, context);

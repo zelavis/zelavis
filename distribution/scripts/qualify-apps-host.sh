@@ -82,6 +82,20 @@ if [ -z "${ZELAVIS_PROVISIONING_FROM_NPM:-}" ]; then
     printf 'FAIL: the default management listener must be private.\n'; exit 1
   fi
   printf 'PASS: production IP ingress via Traefik; default management listener stays private.\n'
+  # Exercise the installed operation as the root Agent, then read as the
+  # actual proxy account. Never activate this test generation.
+  edge_dir=/var/lib/zelavis/edge/traefik
+  stage=/opt/zelavis/current/operations/zelavis.edge-stage/v1/artifact
+  for material in original replacement; do
+    sh "$stage" --generation qualification --cert-name qualification --cert-pem chain --key-pem "$material"
+    key="$edge_dir/certs/qualification.key"
+    test "$(stat -c '%U:%G:%a' "$key")" = root:zelavis:640
+    test "$(runuser -u zelavis -- cat "$key")" = "$material"
+    if runuser -u nobody -- test -r "$key"; then exit 1; fi
+  done
+  rm "$key" "$edge_dir/certs/qualification.crt"
+  rmdir "$edge_dir/generations/qualification"
+  printf 'PASS: the proxy can read initial and replacement keys, unrelated users cannot.\n'
 fi
 stat -c '%U:%G %a %n' /opt/zelavis/host-agent/agent /opt/zelavis/host-agent/agent/token /opt/zelavis/host-agent/agent/agent.sock
 "$NODE" "$SCRIPTS/check-installation.mjs" claim

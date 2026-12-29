@@ -48,10 +48,9 @@ Edge manager and adapter. Packaged Linux releases include and supervise the
 pinned Traefik binary. Default system installations publish an HTTP fallback
 through the canonical route store and enable the proxy on ports 80 and 443.
 `http://<server-ip>/zelavis/` works without a hostname; management listeners stay
-on loopback unless explicitly exposed. Hostname-specific routes outrank this fallback. The remaining host adapter
-must compile canonical route publications, stage certificate material through
-signed Agent operations, perform live probes, and atomically activate or roll
-back the generated directory before the installer can publish a hostname.
+on loopback unless explicitly exposed. Hostname-specific routes outrank this fallback.
+The Traefik adapter compiles the routes and uses signed Agent operations to
+stage certificate material and replace the watched configuration.
 
 ## Where Edge runs
 
@@ -72,6 +71,29 @@ endpoint, or “configure later.” The browser and terminal wizards currently
 perform the authenticated Edge readiness check and leave hostname/TLS setup incomplete when the host integration is unavailable.
 Choosing “configure later” leaves IP-based HTTP ingress active. HTTPS is not
 established by the HTTP fallback.
+
+On a default packaged Linux installation, point a hostname such as
+`panel.example.com` at the server. Every published A and AAAA address must
+reach the same ingress. Allow inbound TCP ports 80 and 443. Choose
+**Zelavis-managed HTTPS** in terminal setup or use the authenticated CLI
+after setup.
+
+```bash
+zelavis edge onboard --mode managed --hostname panel.example.com
+zelavis edge certificates
+```
+
+Open `https://panel.example.com/zelavis/` to sign in. HTTP requests for this
+hostname redirect to HTTPS except for the ACME HTTP-01 challenge path at
+`/.well-known/acme-challenge/`. Keep port 80 reachable for renewal. The
+IP-based HTTP fallback remains available, so use the HTTPS hostname for login.
+
+The installed Platform checks active managed certificates one minute after
+startup and every 12 hours thereafter. It renews ACME certificates when
+one third of their lifetime remains, up to 30 days before expiry. The first
+check also reapplies the active certificate material to recover from an
+interrupted update. A failed application is retried on the next check.
+External TLS stays under the operator's control.
 
 ## Connect a Project hostname
 

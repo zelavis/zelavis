@@ -160,6 +160,17 @@ function forwardBoundProject(options: PublicDomainForwarderOptions, projectId: s
   });
 }
 
+/** HTTP-01 always uses the origin root, independent of the dashboard/API mount. */
+export function serveAcmeChallenge(request: Request, canonicalPath: boolean, store: AcmeChallengeStore) {
+  const url = new URL(request.url);
+  const token = canonicalPath && request.method === "GET"
+    ? /^\/\.well-known\/acme-challenge\/([A-Za-z0-9_-]{1,256})$/.exec(url.pathname)?.[1]
+    : undefined;
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (!token || !hostname || hostname.endsWith(".")) return Effect.succeed(toResponse(siteNotFound));
+  return integration(() => respondToAcmeChallenge(store, token, hostname)).pipe(Effect.map(toResponse));
+}
+
 /** Canonical Project hostname ownership precedes every Platform route. */
 export function guardProjectDomainHost(
   routes: ZelavisEdgeRouteStore, options: PublicDomainForwarderOptions, request: Request, canonicalPath: boolean,
@@ -178,9 +189,8 @@ export function guardProjectDomainHost(
       if (url.pathname === PROJECT_DOMAIN_PROBE_PATH) return new Response(null, {
         status: 204, headers: { "cache-control": "no-store", "x-zelavis-project-domain": "ready" },
       });
-      const challenge = /^\/\.well-known\/acme-challenge\/([A-Za-z0-9_-]{1,256})$/.exec(url.pathname)?.[1];
-      if (challenges && challenge && row.tlsMode !== "external") {
-        return toResponse(yield* integration(() => respondToAcmeChallenge(challenges, challenge, hostname)));
+      if (challenges && url.pathname.startsWith("/.well-known/acme-challenge/") && row.tlsMode !== "external") {
+        return yield* serveAcmeChallenge(request, canonicalPath, challenges);
       }
     }
     if (row.projectDomain.routing !== "active") return toResponse(siteUnavailable);

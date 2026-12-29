@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -71,7 +71,7 @@ async function setupEdgeOperationsInstallation(t) {
   await writeFile(platformAuthority, JSON.stringify(platform.trust), { mode: 0o644 });
 
   const edgeBaseDir = join(root, "traefik");
-  await mkdir(edgeBaseDir, { recursive: true });
+  await mkdir(edgeBaseDir, { recursive: true, mode: 0o700 });
 
   return {
     root,
@@ -235,6 +235,7 @@ test("Edge Host Operations: lifecycle, envelope authorization, and execution", a
   assert.equal(stagedConfig.trim(), configContent.trim());
   const stagedCert = await readFile(join(edgeBaseDir, "certs", "app.test.crt"), "utf8");
   assert.ok(stagedCert.includes("BEGIN CERTIFICATE"));
+  assert.equal((await stat(join(edgeBaseDir, "certs", "app.test.key"))).mode & 0o777, 0o600);
 
   // 2. Test zelavis.edge-validate: validate the staged generation
   const validateResult = await submitOperation("zelavis.edge-validate", {

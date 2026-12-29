@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { integration, integrationValue, present, unwrapFailure, type IntegrationFailure } from "../core/runtime/effect-boundary.js";
 import type { ZelavisEdgeRouteStore, ZelavisEdgeHostname } from "./routes.js";
 import { toPublicationSummary } from "./routes.js";
+import { isProjectDomainLoopbackTarget } from "./project-domains.js";
 import type { ZelavisEdgeManager, ZelavisEdgePublication } from "./index.js";
 
 export type ZelavisEdgeOnboardingMode = "managed" | "external" | "later";
@@ -12,7 +13,7 @@ export interface ZelavisEdgeOnboardingRequest {
   mode: ZelavisEdgeOnboardingMode;
   /** Required when mode is "managed" or "external". Fully qualified domain name. */
   hostname?: string;
-  /** Optional local platform target URL. Defaults to "http://127.0.0.1:3000". */
+  /** Defaults to the installed Platform listener, or http://127.0.0.1:3000 when embedded. */
   localTargetUrl?: string;
 }
 
@@ -104,7 +105,11 @@ export function performEdgeOnboarding(
 ): Promise<ZelavisEdgeOnboardingResult> {
   return present(Effect.gen(function* (): Effect.fn.Return<ZelavisEdgeOnboardingResult, IntegrationFailure> {
   const { routeStore, edgeManager } = context;
-  const localTargetUrl = request.localTargetUrl ?? "http://127.0.0.1:3000";
+  const fallback = request.localTargetUrl ? undefined : yield* integration(() => routeStore.getRoute("platform:default"));
+  const installed = fallback?.scope === "platform" && fallback.hostname === "*" && fallback.targets.length === 1
+    ? fallback.targets[0]?.url : undefined;
+  const localTargetUrl = request.localTargetUrl ??
+    (installed && isProjectDomainLoopbackTarget(installed) ? installed : "http://127.0.0.1:3000");
 
   if (request.mode === "later") {
     return {

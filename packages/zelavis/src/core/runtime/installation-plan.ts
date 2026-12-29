@@ -196,7 +196,7 @@ export function planZelavisProductionEdgeDirectories(paths: ZelavisInstallPaths)
   const scope = installationInstanceScope(paths.prefix, paths.instance);
   if (scope.named) return [];
   const steps: ZelavisInstallStep[] = [];
-  for (const path of [`${paths.dataDirectory}/edge`, `${paths.dataDirectory}/edge/traefik`, `${paths.dataDirectory}/edge/traefik/active`]) {
+  for (const path of [`${paths.dataDirectory}/edge`, `${paths.dataDirectory}/edge/traefik`, `${paths.dataDirectory}/edge/traefik/active`, `${paths.dataDirectory}/edge/traefik/certs`]) {
     addStep(steps, `edge:${path}`, `Create the proxy-readable Edge directory ${path}`, { kind: "mkdir", path, mode: 0o750 });
     addStep(steps, `owner:${path}`, `Keep Edge output root-owned and readable by the proxy group`, { kind: "command", command: "chown", args: [`root:${scope.account}`, path] });
   }

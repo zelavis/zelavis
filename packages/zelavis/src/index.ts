@@ -214,7 +214,7 @@ import { createRegistrarController, type RegistrarController } from "./edge/regi
 import { collectRegistrars, type RegistrarDefinition } from "./edge/registrar-provider.js";
 import { edgeDnsRoutes } from "./platform/edge-dns-routes.js";
 import { projectDomainRoutes } from "./platform/project-domain-routes.js";
-import { guardControlPlaneHost, guardProjectDomainHost } from "./platform/public-domain-forwarder.js";
+import { guardControlPlaneHost, guardProjectDomainHost, serveAcmeChallenge } from "./platform/public-domain-forwarder.js";
 import { hasCanonicalSitePath } from "./platform/project-public-auth.js";
 import { principalHasPermission } from "./core/runtime/request-dispatcher.js";
 import { compareVersions, isExactVersion, ZelavisUpdateRefusal, type ZelavisUpdateControl } from "./updates.js";
@@ -8756,6 +8756,12 @@ export function zelavis(
                   recordObserved(response);
                   return { matched: true, response };
                 }
+              }
+              // Project ownership wins. The Platform's HTTP-01 path must precede the frontend redirect.
+              if (!projectRole && edgeCertificates && pathname.startsWith("/.well-known/acme-challenge/")) {
+                const response = yield* serveAcmeChallenge(request, hasCanonicalSitePath(request, context), edgeCertificates.challengeStore);
+                recordObserved(response);
+                return { matched: true, response };
               }
               if (publicDomainOptions.domainBindings) {
                 const response = yield* integration(() =>

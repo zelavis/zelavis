@@ -95,11 +95,17 @@ test("Traefik compiler generates HTTPS router, HTTP redirect, and certificate bi
     certificateDirectory: "/etc/zelavis/certs",
   });
 
-  assert.equal(result.manifest.routerCount, 2); // 1 https + 1 http redirect
+  assert.equal(result.manifest.routerCount, 3); // HTTPS, redirect, HTTP-01
   assert.equal(result.manifest.serviceCount, 1);
   assert.equal(result.manifest.certificateCount, 1);
 
   const config = result.configuration;
+
+  const challenge = config.http.routers.router_platform_platform_dashboard_acme;
+  assert.equal(challenge.rule, 'Host(`platform.example.com`) && PathPrefix(`/.well-known/acme-challenge/`)');
+  assert.deepEqual(challenge.entryPoints, ["web"]);
+  assert.equal(challenge.middlewares, undefined);
+  assert.equal(challenge.service, "svc_platform_platform_dashboard");
 
   // HTTPS router
   const httpsRouter = config.http.routers["router_platform_platform_dashboard_https"];

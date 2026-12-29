@@ -240,6 +240,38 @@ test("createZelavisCertificateController: stores, retrieves, and resolves manual
   assert.equal(list[0].hostname, "custom.example.com");
 });
 
+test("scoped renewal respects short lifetimes and refuses to replace a manually rotated key", async () => {
+  const store = createMemorySystemStore();
+  const hostname = "short.example.com", ref = "certificate:" + hostname;
+  const day = 86_400_000, start = Date.now();
+  let now = start;
+  const controller = createZelavisCertificateController({
+    store, masterSecret: "test-secret", now: () => new Date(now),
+    defaultDirectoryUrl: "http://127.0.0.1:1/directory",
+  });
+  const issuedAt = new Date(start).toISOString();
+  await store.set(CERTIFICATES_NAMESPACE, ref, {
+    ref, hostname, issuer: "acme", status: "valid", version: 1, updatedAt: issuedAt, issuedAt,
+    expiresAt: new Date(start + 6 * day).toISOString(),
+  });
+  const check = () => controller.checkRenewals({ certificateRefs: [ref, ref] });
+  assert.deepEqual(await check(), { checked: 1, renewed: [], failed: [] });
+  now += 4 * day;
+  const get = store.get.bind(store);
+  let rotate = true;
+  store.get = async (namespace, key) => {
+    const snapshot = await get(namespace, key);
+    if (rotate && namespace === CERTIFICATES_NAMESPACE && key === ref) {
+      rotate = false;
+      await controller.importManualCertificate({ ref, hostname, keyPem: "manual", certPem: "manual" });
+    }
+    return snapshot;
+  };
+  assert.match((await check()).failed[0].error, /changed before renewal/);
+  assert.deepEqual(await check(), { checked: 1, renewed: [], failed: [] });
+  assert.equal((await controller.resolveCertificate(ref)).keyPem, "manual");
+});
+
 test("createZelavisCertificateController: renewal check ignores valid non-expiring certs", async () => {
   const store = createMemorySystemStore();
   const masterSecret = "secret-key-123";

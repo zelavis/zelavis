@@ -272,13 +272,19 @@ export function compileTraefikPublication(
         ...(routeMiddlewares.length > 0 ? { middlewares: routeMiddlewares } : {}),
       };
 
-      // Project-managed ACME renewal must reach the host-matched challenge before redirection.
-      if (hostnameConfig?.projectDomain && hostnameConfig.tlsMode === "managed") {
+      // Initial issuance uses the HTTP fallback. Renewal must still reach the
+      // host's root responder after the HTTPS redirect has been published.
+      if (hostnameConfig?.tlsMode === "managed" && (hostnameConfig.projectDomain ||
+          (route.scope === "platform" && route.pathPrefix === "/" && route.pathMatch === "prefix"))) {
+        const challenge = "PathPrefix(`/.well-known/acme-challenge/`)";
         routers[`router_${route.scope}_${safeId}_acme`] = {
           entryPoints: [httpEntryPoint],
-          rule: `${rule} && (PathPrefix(\`/.well-known/acme-challenge/\`) || Path(\`/.well-known/zelavis-project-domain\`))`,
+          rule: hostnameConfig.projectDomain
+            ? `${rule} && (${challenge} || Path(\`/.well-known/zelavis-project-domain\`))`
+            : `${rule} && ${challenge}`,
           service: serviceName,
-          priority: Math.max(1, priority + 1),
+          // A zero priority leaves Traefik to sort by rule length.
+          ...(priority > 0 ? { priority: priority + 1 } : {}),
         };
       }
 

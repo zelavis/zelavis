@@ -236,6 +236,8 @@ The Edge's status, switching, routes and publishing were already in all three fo
 | Onboard a hostname | `POST onboard` with `{ mode, hostname?, localTargetUrl? }` | `onboardHostname(body)` | `onboard --mode M [--hostname H] [--local-target-url U]` |
 | Certificates | `GET certificates`, `POST certificates/renew` with `{ hostname?, renewIfWithinDays? }` | `certificates()`, `renewCertificates(body?)` | `certificates`, `renew [--hostname H] [--renew-if-within-days N]` |
 
+The default Linux installation [checks active managed certificates automatically](/architecture/edge/#first-run-hostname).
+Use `renew` to request an extra check or supply a hostname to force an order.
 Renewal reapplies the active Edge publication when it uses a renewed
 certificate. If a newer route publication is pending, renewal stores the
 certificate and returns a conflict. Apply the intended publication to serve the

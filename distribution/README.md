@@ -367,7 +367,14 @@ A default system installation serves `http://<server-ip>/zelavis/` through Traef
 The management listener binds `127.0.0.1:3000`; `--public` explicitly exposes
 that listener. User and named instances have no host Edge and remain local by
 default. The first-owner token gates the claim; HTTPS needs hostname/certificate
-configuration. The Project Agent is enabled for every system installation. Releases
+configuration. With DNS pointing to the server and TCP 80 and 443 open, choose
+managed HTTPS in terminal setup or run `zelavis edge onboard --mode managed --hostname panel.example.com`
+with your own hostname from an authenticated CLI. Keep port 80 reachable for
+HTTP-01. The installed Platform handles renewal without a separate timer or
+service token. The Agent stages private keys as `root:zelavis` with mode
+`0640` for the unprivileged Traefik service.
+
+The Project Agent is enabled for every system installation. Releases
 stay in `releases/<version>` with a `current` link. Older versions are refused
 unless `--allow-downgrade` is given; previous releases are kept.
 

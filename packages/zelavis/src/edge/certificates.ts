@@ -104,6 +104,9 @@ export interface CheckRenewalsOptions {
   renewIfWithinDays?: number;
   directoryUrl?: string;
   contactEmail?: string;
+  /** Automatic checks only consider certificates referenced by active managed routes. */
+  certificateRefs?: readonly string[];
+  signal?: AbortSignal;
 }
 
 export interface RenewalsResult {
@@ -439,7 +442,7 @@ export function createZelavisCertificateController(
   }));
   }
 
-  return {
+  const controller = {
     challengeStore,
 
     attachDns(attachOptions) {
@@ -504,6 +507,7 @@ export function createZelavisCertificateController(
 
     orderCertificate(
       orderOptions: OrderCertificateOptions,
+      renewal?: ZelavisEdgeCertificateRecord,
     ): Promise<ZelavisEdgeCertificateSummary> {
       return present(Effect.gen(function* (): Effect.fn.Return<ZelavisEdgeCertificateSummary, IntegrationFailure> {
       yield* evaluate(() => orderOptions.signal?.throwIfAborted());
@@ -517,6 +521,13 @@ export function createZelavisCertificateController(
       // 1. Check existing cert
       const observed = yield* integration(() => store.get(CERTIFICATES_NAMESPACE, ref));
       const existing = observed?.value as unknown as ZelavisEdgeCertificateRecord | undefined;
+      // Another order or an operator may have replaced or retired a certificate
+      // while the worker was renewing an earlier hostname in the batch.
+      if (renewal && (!existing || existing.issuer !== "acme" || existing.status !== renewal.status ||
+          existing.version !== renewal.version || existing.updatedAt !== renewal.updatedAt ||
+          existing.projectDomainId !== renewal.projectDomainId)) {
+        throw new Error("The certificate changed before renewal.");
+      }
       if (existing && !orderOptions.forceRenew) {
         const expiresTime = Date.parse(existing.expiresAt);
         const daysRemaining = (expiresTime - now().getTime()) / (1000 * 60 * 60 * 24);
@@ -709,32 +720,44 @@ export function createZelavisCertificateController(
     checkRenewals(
       checkOptions = {},
     ): Promise<RenewalsResult> {
-      const self = this;
       return present(Effect.gen(function* (): Effect.fn.Return<RenewalsResult, IntegrationFailure> {
-      const renewIfWithinDays = checkOptions.renewIfWithinDays ?? 30;
-      const thresholdMs = renewIfWithinDays * 24 * 60 * 60 * 1000;
-      const records = yield* integrationValue(store.list(CERTIFICATES_NAMESPACE));
+      const { certificateRefs, signal } = checkOptions;
+      const records = certificateRefs === undefined
+        ? yield* integration(() => store.list(CERTIFICATES_NAMESPACE))
+        : yield* Effect.forEach([...new Set(certificateRefs)], ref => integration(() => store.get(CERTIFICATES_NAMESPACE, ref)),
+          { concurrency: 4 });
       const renewed: string[] = [];
       const failed: { ref: string; error: string }[] = [];
 
       for (const r of records) {
+        if (signal?.aborted) break;
+        if (!r) continue;
         const cert = r.value as unknown as ZelavisEdgeCertificateRecord;
-        if (!cert || cert.issuer !== "acme" || cert.status !== "valid") {
+        if (!cert || cert.issuer !== "acme" || (cert.status !== "valid" && cert.status !== "expired")) {
           continue;
         }
 
         const expiresTime = Date.parse(cert.expiresAt);
         const timeUntilExpiry = expiresTime - now().getTime();
+        // A short-lived certificate must not trigger a new order every time we check.
+        const day = 86_400_000;
+        const thresholdMs = checkOptions.renewIfWithinDays === undefined
+          ? Math.min(30 * day, (expiresTime - Date.parse(cert.issuedAt)) / 3)
+          : checkOptions.renewIfWithinDays * day;
 
-        if (timeUntilExpiry < thresholdMs) {
-          yield* integration(() => self.orderCertificate({
+        if (timeUntilExpiry <= thresholdMs) {
+          // DNS-01 propagation alone can take two minutes. Match the
+          // initial order deadlines and stay within the hostname lease.
+          const wildcard = [cert.hostname, ...(cert.sanHostnames ?? [])].some(name => name.startsWith("*."));
+          const deadline = AbortSignal.timeout(wildcard ? 300_000 : 90_000);
+          yield* integration(() => controller.orderCertificate({
             hostname: cert.hostname,
             sanHostnames: cert.sanHostnames,
             directoryUrl: checkOptions.directoryUrl,
             contactEmail: checkOptions.contactEmail,
             forceRenew: true,
-            signal: AbortSignal.timeout(90_000),
-          })).pipe(
+            signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+          }, cert)).pipe(
             Effect.tap(() => Effect.sync(() => { renewed.push(cert.ref); })),
             Effect.catch((failure) => Effect.sync(() => {
               const error = unwrapFailure(failure);
@@ -754,7 +777,8 @@ export function createZelavisCertificateController(
       };
       }));
     },
-  };
+  } satisfies ZelavisCertificateController;
+  return controller;
 }
 
 // ---------------------------------------------------------------------------

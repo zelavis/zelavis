@@ -1,5 +1,5 @@
 #!/bin/sh
-set -u
+set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH LC_ALL=C
 
@@ -56,16 +56,45 @@ if [ -n "$manifest_json" ]; then
 fi
 
 if [ -n "$cert_name" ]; then
-  certs_dir="$base_dir/certs"
-  mkdir -p "$certs_dir" || { printf '{"error":"failed to create certs directory"}\n'; exit 1; }
-  if [ -n "$cert_pem" ]; then
-    printf '%s\n' "$cert_pem" > "$certs_dir/$cert_name.crt"
-    chmod 0644 "$certs_dir/$cert_name.crt"
+  # The root Agent publishes to the unprivileged Traefik group. Never
+  # truncate or change the ownership of a pre-existing key through a link.
+  case "$cert_name" in *[!a-zA-Z0-9._-]*) exit 1 ;; esac
+  # Only the installed root-owned tree grants group access. An Agent
+  # running in its own private directory keeps the key owner-only.
+  cd -P "$base_dir"
+  shared=false
+  if [ "$(id -u)" = 0 ]; then
+    [ "$(pwd -P)" = "$base_dir" ] || exit 1
+    case "$(stat -c '%u:%G:%a' .)" in
+      0:zelavis:750) shared=true ;;
+      0:*:700) ;;
+      *) exit 1 ;;
+    esac
   fi
-  if [ -n "$key_pem" ]; then
-    printf '%s\n' "$key_pem" > "$certs_dir/$cert_name.key"
-    chmod 0600 "$certs_dir/$cert_name.key"
+  [ ! -L certs ] || exit 1
+  if [ "$shared" = true ]; then
+    [ "$(stat -c '%u:%G:%a' certs)" = "0:zelavis:750" ] || exit 1
+  elif [ ! -e certs ]; then
+    mkdir -m 0700 certs
   fi
+  cd certs
+  umask 077
+  stage=$(mktemp -d .stage.XXXXXXXX)
+  trap 'rm -f "$stage/key" "$stage/crt"; rmdir "$stage"' EXIT
+  for part in key crt; do
+    case "$part" in key) pem=$key_pem ;; crt) pem=$cert_pem ;; esac
+    [ -n "$pem" ] || continue
+    printf '%s\n' "$pem" > "$stage/$part"
+    if [ "$shared" = true ]; then
+      chgrp zelavis "$stage/$part"
+      chmod 0640 "$stage/$part"
+    fi
+  done
+  for part in key crt; do
+    [ -f "$stage/$part" ] || continue
+    [ ! -d "$cert_name.$part" ] || exit 1
+    mv -f "$stage/$part" "./$cert_name.$part"
+  done
 fi
 
 printf '{"status":"staged","generation":"%s","path":"%s"}\n' "$generation" "$gen_dir"

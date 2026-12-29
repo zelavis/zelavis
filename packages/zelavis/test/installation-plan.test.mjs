@@ -74,7 +74,7 @@ test("fresh install plans the existing inventory, without mutations or secret ma
   assert.equal(host.tokens, 1);
   assert.match(await host.read("/etc/systemd/system/zelavis.service"), /--host 127\.0\.0\.1/);
   assert.ok(host.actions.some((a) => a.command === "systemctl" && a.args.join(" ") === "enable zelavis-traefik.service"));
-  for (const directory of ["edge", "edge/traefik", "edge/traefik/active"]) {
+  for (const directory of ["edge", "edge/traefik", "edge/traefik/active", "edge/traefik/certs"]) {
     const path = `${paths.dataDirectory}/${directory}`;
     assert.ok(host.actions.some(action => action.kind === "mkdir" && action.path === path && action.mode === 0o750));
     assert.ok(host.actions.some(action => action.command === "chown" && action.args.join(" ") === `root:zelavis ${path}`));
