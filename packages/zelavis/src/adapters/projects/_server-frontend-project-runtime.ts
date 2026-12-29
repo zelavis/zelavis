@@ -3,6 +3,7 @@ import type { TaggedFailure } from "../../core/runtime/effect-boundary.js";
 import { defineEffectProjectRuntime } from "../project-runtime.js";
 import { Cause, Effect } from "effect";
 import { evaluate, integration, type EffectOperations } from "../../core/runtime/effect-boundary.js";
+import { isString, objectFields, parseJson } from "../../core/json-validation.js";
 /**
  * Runs a `server` frontend as a Project-owned runtime.
  *
@@ -16,17 +17,20 @@ import { evaluate, integration, type EffectOperations } from "../../core/runtime
  * runner emits a JSON readiness event on stdout, but an arbitrary frontend
  * knows nothing about Zelavis, so the only portable signal is that the port it
  * was told to bind starts accepting connections.
+ *
+ * Behind an Agent that outlives the Platform, a frontend keeps serving through
+ * a Platform restart or update and is taken back afterwards (`adopt`).
  */
 import { connect, createServer } from "node:net";
-import { mkdir, readFile, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join, resolve } from "node:path";
 import type { ZelavisProjectRecipeLock, ZelavisProjectDescriptor, ZelavisProjectLogEntry, ZelavisProjectRuntimeDriver, ZelavisProjectRuntimeSnapshot, } from "../../project.js";
 import { ZelavisProjectRuntimeError } from "../../project.js";
 import type { ZelavisProjectDriverCapabilities } from "../../core/workload/index.js";
 import { MAX_CHILD_LOG_MESSAGE_BYTES } from "./_node-project-runtime.js";
 import { projectProcessEnvironment } from "./_project-process-environment.js";
 import { createLocalAgentProcessRunner } from "../agent/_agent-process-runner.js";
-import type { ZelavisAgentProcess, ZelavisAgentProcessRunner, } from "../../core/agent/process-command.js";
+import type { ZelavisAgentProcess, ZelavisAgentProcessExit, ZelavisAgentProcessRunner, } from "../../core/agent/process-command.js";
 import { readFrontendManifest, type ZelavisServerFrontendManifest, } from "../../core/service/frontend.js";
 import type { ZelavisPackageManifest } from "../../core/service/manifest.js";
 
@@ -66,7 +70,15 @@ interface PreparedFrontend {
     readonly start: readonly string[];
     readonly portEnv: string;
 }
-const capabilities: ZelavisProjectDriverCapabilities = Object.freeze({
+/** Which process serves a frontend and where: the Agent hands a process back without its environment, so without its port. */
+interface ServedFrontend {
+    readonly processId: string;
+    readonly port: number;
+    readonly startedAt: string;
+}
+const isServedFrontend = objectFields<ServedFrontend>({ processId: isString, startedAt: isString,
+    port: (value): value is number => Number.isInteger(value) && Number(value) > 0 && Number(value) < 65536 });
+const capabilitiesOf = (agent: ZelavisAgentProcessRunner): ZelavisProjectDriverCapabilities => Object.freeze({
     independentRuntimeVersion: true,
     movable: false,
     liveMigration: false,
@@ -82,9 +94,22 @@ const capabilities: ZelavisProjectDriverCapabilities = Object.freeze({
     tenantPlacement: false,
     databaseSharding: false,
     runtimeOwnership: "platform-process",
-    survivesControlPlaneRestart: false,
+    survivesControlPlaneRestart: agent.survivesControlPlaneRestart === true && typeof agent.attach === "function",
     description: "Runs a server frontend as a child process owned by the Project it serves.",
 });
+/**
+ * An installation carries its own Node and needs none on the host, so `node`,
+ * `npm` and `npx` in a frontend's start command must still be found. The host's
+ * own tools come first. Read at every start: an update moves the private Node.
+ */
+function frontendProcessEnvironment(): Record<string, string> {
+    const environment = projectProcessEnvironment();
+    const directories = (environment.PATH ?? ["/usr/bin", "/bin"].join(delimiter)).split(delimiter);
+    const platformNode = dirname(process.execPath);
+    if (!directories.includes(platformNode)) directories.push(platformNode);
+    return { ...environment, PATH: directories.join(delimiter) };
+}
+
 const allocatePort = () => Effect.callback<number, TaggedFailure>(resume => {
     const server = createServer();
     server.once("error", error => resume(Effect.fail(new IntegrationFailure(error))));
@@ -116,6 +141,7 @@ export function createServerFrontendProjectRuntime(options: ServerFrontendProjec
         createLocalAgentProcessRunner({
             stateDirectory: join(root, ".agent-processes"),
         });
+    const capabilities = capabilitiesOf(agent);
     const prepared = new Map<string, PreparedFrontend>();
     const projectDirectory = (projectId: string) => join(root, projectId);
     function appendLog(state: FrontendProcess, stream: ZelavisProjectLogEntry["stream"], message: string): void {
@@ -146,6 +172,57 @@ export function createServerFrontendProjectRuntime(options: ServerFrontendProjec
         const value = (yield* evaluate(() => JSON.parse(raw))) as PreparedFrontend;
         prepared.set(projectId, value);
         return value;
+    });
+    const servedFile = (projectId: string) => join(projectDirectory(projectId), "frontend-process.json");
+    const writeServed = Effect.fn("FrontendProjects.writeServed")(function* (projectId: string, served: ServedFrontend) {
+        const file = servedFile(projectId);
+        yield* integration(() => writeFile(`${file}.next`, `${JSON.stringify(served)}\n`, { encoding: "utf8", mode: 0o600 }));
+        yield* integration(() => rename(`${file}.next`, file));
+    });
+    /** The record is a hint: without a readable one, a process found running is stopped and started afresh. */
+    const readServed = (projectId: string) => integration(() => readFile(servedFile(projectId), "utf8")).pipe(
+        Effect.flatMap(raw => evaluate(() => parseJson(raw, isServedFrontend, "Frontend process record"))),
+        Effect.orElseSucceed(() => undefined),
+    );
+    /** A frontend that ended by itself must not look like one that serves: the Platform starts what is not running. */
+    function recordExit(state: FrontendProcess, exit: ZelavisAgentProcessExit): void {
+        const stoppedAt = new Date().toISOString();
+        if (state.stopping || exit.requested) {
+            state.snapshot = { status: "stopped", stoppedAt };
+            return;
+        }
+        const output = state.logs.filter((entry) => entry.stream === "stderr").slice(-5).map((entry) => entry.message).join("\n");
+        const error = `Frontend exited unexpectedly (${exit.reason ?? `code ${exit.code}, signal ${exit.signal}`}).${output ? `\n${output}` : ""}`;
+        state.snapshot = { status: "failed", stoppedAt, error };
+        appendLog(state, "system", error);
+    }
+    /**
+     * Takes back the process the Agent kept running for a frontend while the Platform was away. One that is not the
+     * recorded process, no longer runs the prepared command or does not answer is stopped: nothing else would ever
+     * stop it, and the next start would run beside it.
+     */
+    const adoptFrontend = Effect.fn("FrontendProjects.adoptFrontend")(function* (projectId: string): Effect.fn.Return<void, TaggedFailure> {
+        if (!agent.attach || processes.get(projectId)?.process?.running) return;
+        const attached = (yield* integration(() => agent.attach!(projectId))).filter(entry => entry.process.running);
+        if (attached.length === 0) return;
+        const plan = yield* readPrepared(projectId).pipe(Effect.orElseSucceed(() => undefined));
+        const served = yield* readServed(projectId);
+        for (const { process: child, command, replay } of attached) {
+            const current = plan !== undefined && served !== undefined && child.id === served.processId && child.listen !== undefined &&
+                !processes.get(projectId)?.process?.running && command.cwd === plan.directory &&
+                JSON.stringify([command.executable, ...(command.args ?? [])]) === JSON.stringify(plan.start) && (yield* portAccepts(served.port));
+            if (!current) {
+                yield* integration(() => child.stop());
+                continue;
+            }
+            const url = `http://127.0.0.1:${served.port}`;
+            const state: FrontendProcess = { process: child, logs: [], snapshot: { status: "running", url, startedAt: served.startedAt }, stopping: false };
+            processes.set(projectId, state);
+            for (const { stream, line } of replay) appendLog(state, stream, line);
+            appendLog(state, "system", `Re-attached to the running frontend at ${url}.`);
+            child.listen!(({ stream, line }) => appendLog(state, stream, line));
+            void child.exit.then(exit => recordExit(state, exit));
+        }
     });
     function stoppedSnapshot(state?: FrontendProcess): ZelavisProjectRuntimeSnapshot {
         return {
@@ -179,7 +256,6 @@ export function createServerFrontendProjectRuntime(options: ServerFrontendProjec
                 portEnv: (frontend as ZelavisServerFrontendManifest).portEnv ?? DEFAULT_PORT_ENV,
             };
             prepared.set(project.id, value);
-            const { writeFile } = yield* integration(() => import("node:fs/promises"));
             yield* integration(() => writeFile(join(directory, "frontend.json"), `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 }));
             // The Project record too, in the same shape the Zelavis runner writes.
             // The local runtime routes `stop`, `logs`, and `destroy` by reading this
@@ -191,8 +267,20 @@ export function createServerFrontendProjectRuntime(options: ServerFrontendProjec
                 runtime: { driver: "server-frontend", capabilities },
             }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 }));
         }),
+        adopt: Effect.fn("FrontendProjects.adopt")(function* () {
+            const entries = yield* Effect.orElseSucceed(integration(() => readdir(root, { withFileTypes: true })), () => []);
+            for (const entry of entries) {
+                if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+                // Only a frontend was prepared with this file; every other Project belongs to another driver.
+                if (!(yield* readPrepared(entry.name).pipe(Effect.as(true), Effect.orElseSucceed(() => false)))) continue;
+                yield* adoptFrontend(entry.name);
+            }
+        }),
         start: Effect.fn("FrontendProjects.start")(function* (project: Parameters<NonNullable<ZelavisProjectRuntimeDriver["start"]>>[0], placement: Parameters<NonNullable<ZelavisProjectRuntimeDriver["start"]>>[1]) {
             const plan = yield* readPrepared(project.id);
+            yield* adoptFrontend(project.id);
+            const running = processes.get(project.id);
+            if (running?.process?.running && running.snapshot.status === "running") return running.snapshot;
             const port = yield* allocatePort();
             const state: FrontendProcess = {
                 logs: processes.get(project.id)?.logs ?? [],
@@ -214,7 +302,7 @@ export function createServerFrontendProjectRuntime(options: ServerFrontendProjec
                 args,
                 cwd: plan.directory,
                 env: {
-                    ...projectProcessEnvironment(),
+                    ...frontendProcessEnvironment(),
                     [plan.portEnv]: String(port),
                 },
             }, {
@@ -222,11 +310,9 @@ export function createServerFrontendProjectRuntime(options: ServerFrontendProjec
                     stream: "stdout" | "stderr";
                     line: string;
                 }) => appendLog(state, stream, line),
-                onExit: (exit: {
-                    code: number | null;
-                    signal: string | null;
-                }) => {
+                onExit: (exit: ZelavisAgentProcessExit) => {
                     exited = exit;
+                    if (state.snapshot.status === "running") recordExit(state, exit);
                 },
             }));
             state.process = child;
@@ -248,11 +334,14 @@ export function createServerFrontendProjectRuntime(options: ServerFrontendProjec
                     };
                     return yield* Effect.fail(new ZelavisProjectRuntimeError(state.snapshot.error!));
                 }
-                if ((yield* portAccepts(port))) {
+                if ((yield* portAccepts(port)) && !exited) {
+                    const startedAt = new Date().toISOString();
+                    if (child.id) yield* writeServed(project.id, { processId: child.id, port, startedAt });
+                    if (exited) continue;
                     state.snapshot = {
                         status: "running",
                         url: `http://127.0.0.1:${port}`,
-                        startedAt: new Date().toISOString(),
+                        startedAt,
                     };
                     appendLog(state, "system", `Frontend ready at ${state.snapshot.url}.`);
                     return state.snapshot;

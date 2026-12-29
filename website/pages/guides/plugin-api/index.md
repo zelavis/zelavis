@@ -193,7 +193,8 @@ Server frontend fields:
 
 - `runtime`: required and must be `"server"`.
 - `start`: required non-empty argv array. It is deliberately not a shell
-  string.
+  string. `node`, `npm` and `npx` run the host's version when it has one, and
+  otherwise the one Zelavis itself runs on.
 - `portEnv`: optional environment-variable name through which Zelavis supplies
   the listening port; defaults to `PORT`.
 
