@@ -338,8 +338,9 @@ An Agent hosts an App shard's storage with its pinned SQLite or RocksDB engine u
 
 The Platform pins the engine at reservation. The first new primary placed off
 the writer's Node sets the Project's RocksDB policy for later new primaries.
-Replicas inherit the primary's engine. The ledger reads pre-existing entries
-without an engine as SQLite and keeps that choice on retry, release and reuse.
+Replicas inherit the primary's engine. The System Store upgrader fills in SQLite
+on pre-`2.0.0-alpha.48` ledger entries without an engine, and the runtime ledger
+requires an explicit engine and keeps that choice on retry, release and reuse.
 Only Agents advertising a supported prebuild can host new RocksDB placements.
 If suitable Nodes lack the capability, reservation returns `rocksdb-unavailable`.
 
@@ -357,9 +358,10 @@ separate column families. A bounded read consults the size column family first
 and fetches admitted payloads through that same snapshot. Scans probe one size
 entry at a time, with keys capped at 64 KiB. Format 1 directories remain
 readable through the ordinary RocksDB adapter. The bounded opener requires
-format 2 and a 2.x binding at least as recent as 2.13.0. The Agent currently
-pins 2.13.0. The npm acquisition and restart drill can be exercised with
-`ZELAVIS_QUALIFY_ROCKSDB_NPM=1` in the Agent installer and remote shard tests.
+format 2 and a 2.x binding at least as recent as 2.13.0. The Agent pins the
+lockfile's 2.x release (`2.15.0`). The npm acquisition and restart drill can be
+exercised with `ZELAVIS_QUALIFY_ROCKSDB_NPM=1` in the Agent installer and remote
+shard tests.
 
 Cursors and snapshots are memory-only: an idle one is closed after 30 s and an Agent restart drops them. Health
 reports the Node's `capacity` (cores, memory, free disk).

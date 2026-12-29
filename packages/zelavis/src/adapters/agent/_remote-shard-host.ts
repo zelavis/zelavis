@@ -43,7 +43,6 @@ const TOKEN_CACHE = 256;
 
 export interface RemoteShardHost {
   readonly storageEngines: ReadonlyArray<EngineName>;
-  readonly rocksdb: boolean;
   applyGrant(token: string, cache?: unknown): Promise<{ readonly state: AppShardGrantState; readonly epoch: number }>;
   /** One KV request body (already parsed JSON, unknown shape). Never throws: answers a status and a JSON body. */
   kv(body: unknown): Promise<{ readonly status: number; readonly body: Readonly<Record<string, unknown>> }>;
@@ -309,7 +308,7 @@ export function createRemoteShardHost(options: {
         if (engines[requestedEngine].requiresPrepareBeforeCommit && grant.state === "committed") {
           const previous = yield* integrationValue(highWater.read(key));
           if (previous?.engine !== requestedEngine || previous.state === "released" ||
-              (previous.state === "preparing" && previous.epoch !== grant.epoch)) {
+              (previous.state === "preparing" && grant.epoch < previous.epoch)) {
             return yield* new IntegrationFailure(new Error(`Storage engine "${requestedEngine}" shard requires a prepared grant before commit.`));
           }
           if (previous.state === "preparing") yield* openUnderPermit(key, previous);
@@ -588,7 +587,6 @@ export function createRemoteShardHost(options: {
 
   return {
     storageEngines,
-    rocksdb: storageEngines.includes("rocksdb"),
     applyGrant,
     kv,
     reads,

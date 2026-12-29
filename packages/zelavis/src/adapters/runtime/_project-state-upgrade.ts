@@ -23,6 +23,7 @@ import { publishedDataFormat } from "../storage/_published-data-format.js";
  * Once it is committed, one transaction stores the current shape and keeps each native Project's original.
  */
 const PROJECTS = "projects";
+const SHARD_PLACEMENTS = "fabric.app-data-placement.v1";
 /** The original record of each converted native Project. It is what lets the Platform return to the release that wrote it. */
 const ORIGINALS = "project-state-upgrade";
 const MAX_PROJECTS = 4096;
@@ -123,6 +124,35 @@ const legacyIsolationPolicy = (value: ZelavisSystemStoreValue | undefined): Zela
   return { minimum: "auto", docker: value.enabledBackends.includes("docker") };
 };
 
+const shardPlacementNeedsUpgrade = (value: ZelavisSystemStoreValue): boolean =>
+  isRecord(value) && Array.isArray(value.placements) &&
+  value.placements.some(entry => isRecord(entry) && entry.engine === undefined);
+
+const convertShardPlacement = (value: ZelavisSystemStoreValue): ZelavisSystemStoreValue => {
+  if (!isRecord(value) || !Array.isArray(value.placements)) return value;
+  return {
+    ...value,
+    placements: value.placements.map(entry =>
+      isRecord(entry) && entry.engine === undefined ? { ...entry, engine: "sqlite" } : entry),
+  };
+};
+
+const restoreShardPlacement = (value: ZelavisSystemStoreValue): ZelavisSystemStoreValue => {
+  if (!isRecord(value) || !Array.isArray(value.placements)) return value;
+  if (value.scaledOut === true || value.placements.some(entry => isRecord(entry) && entry.engine !== undefined && entry.engine !== "sqlite")) {
+    throw new Error("A Project's RocksDB shard placement cannot be written or returned to an earlier release until the Platform's update finishes.");
+  }
+  const { scaledOut: _scaledOut, ...earlier } = value;
+  return {
+    ...earlier,
+    placements: value.placements.map(entry => {
+      if (!isRecord(entry)) return entry;
+      const { engine: _engine, ...withoutEngine } = entry;
+      return withoutEngine;
+    }),
+  };
+};
+
 const planState = Effect.fn("ProjectStateUpgrade.plan")(function* (store: LocalSqliteSystemStore, projectsDirectory: string, engineLocks: boolean) {
   const records = yield* evaluate(() => store.list(PROJECTS));
   if (records.length > MAX_PROJECTS) return yield* evaluate((): never => { throw new Error(`Cannot upgrade more than ${MAX_PROJECTS} Projects at once.`); });
@@ -140,8 +170,12 @@ const planState = Effect.fn("ProjectStateUpgrade.plan")(function* (store: LocalS
   if (problems.length > 0) return yield* evaluate((): never => {
     throw new ProjectStateRefusal(`Zelavis ${ZELAVIS_VERSION} cannot take over this installation's Projects; nothing was changed.`, problems);
   });
+  const shardPlacements = new Set<string>();
+  for (const record of yield* evaluate(() => store.list(SHARD_PLACEMENTS))) {
+    if (shardPlacementNeedsUpgrade(record.value)) shardPlacements.add(record.key);
+  }
   const policy = yield* evaluate(() => store.get("isolation", "policy") ? undefined : legacyIsolationPolicy(store.get("deployment-backends", "policy")?.value));
-  return { conversions, policy };
+  return { conversions, shardPlacements, policy };
 });
 
 const writeValue = "UPDATE zelavis_system_records SET value_json = ? WHERE namespace = ? AND record_key = ?";
@@ -164,8 +198,8 @@ export const openCurrentProjectState = Effect.fn("ProjectStateUpgrade.open")(fun
   readonly selected: Effect.Effect<boolean, TaggedFailure>;
 }): Effect.fn.Return<LocalSqliteSystemStore, TaggedFailure> {
   const { store } = options;
-  const { conversions, policy } = yield* planState(store, options.projectsDirectory, options.engineLocks);
-  if (conversions.size === 0 && policy === undefined) return store;
+  const { conversions, shardPlacements, policy } = yield* planState(store, options.projectsDirectory, options.engineLocks);
+  if (conversions.size === 0 && shardPlacements.size === 0 && policy === undefined) return store;
   let pending = true;
   const persist = evaluate(() => {
     store.exportSnapshot(options.backupFile);
@@ -179,6 +213,11 @@ export const openCurrentProjectState = Effect.fn("ProjectStateUpgrade.open")(fun
         if (conversion.engineVersion !== undefined && conversion.original.recipe !== undefined) {
           database.prepare(insertRecord).run(ORIGINALS, key, JSON.stringify({ engineVersion: conversion.engineVersion, original: conversion.original }), at);
         }
+      }
+      for (const key of shardPlacements) {
+        const record = store.get(SHARD_PLACEMENTS, key);
+        if (!record) continue;
+        database.prepare(writeValue).run(JSON.stringify(convertShardPlacement(record.value)), SHARD_PLACEMENTS, key);
       }
       if (policy !== undefined && !store.get("isolation", "policy")) database.prepare(insertRecord).run("isolation", "policy", JSON.stringify(policy), at);
     });
@@ -200,9 +239,12 @@ export const openCurrentProjectState = Effect.fn("ProjectStateUpgrade.open")(fun
   });
   const settling = Effect.runFork(settle);
   const staged = (namespace: string, key: string) => pending && namespace === PROJECTS ? conversions.get(key) : undefined;
+  const stagedPlacement = (namespace: string, key: string) => pending && namespace === SHARD_PLACEMENTS && shardPlacements.has(key);
   const read = (record: ZelavisSystemStoreRecord): ZelavisSystemStoreRecord => {
     const conversion = staged(record.namespace, record.key);
-    return conversion ? { ...record, value: convert(record.value, conversion) } : record;
+    if (conversion) return { ...record, value: convert(record.value, conversion) };
+    if (stagedPlacement(record.namespace, record.key)) return { ...record, value: convertShardPlacement(record.value) };
+    return record;
   };
   /** The stored value `expected` stands for, or `undefined` when the record no longer reads as it. */
   const storedAs = (namespace: string, key: string, expected: ZelavisSystemStoreValue) => {
@@ -220,7 +262,9 @@ export const openCurrentProjectState = Effect.fn("ProjectStateUpgrade.open")(fun
     },
     set: (namespace, key, value) => {
       const conversion = staged(namespace, key);
-      return conversion ? { ...store.set(namespace, key, restore(value, conversion)), value } : store.set(namespace, key, value);
+      if (conversion) return { ...store.set(namespace, key, restore(value, conversion)), value };
+      if (stagedPlacement(namespace, key)) return { ...store.set(namespace, key, restoreShardPlacement(value)), value };
+      return store.set(namespace, key, value);
     },
     setIfAbsent: (namespace, key, value) => {
       const result = store.setIfAbsent(namespace, key, value);
@@ -228,22 +272,29 @@ export const openCurrentProjectState = Effect.fn("ProjectStateUpgrade.open")(fun
     },
     compareAndSet: (namespace, key, expectedUpdatedAt, value, expectedValue) => {
       const conversion = staged(namespace, key);
-      if (!conversion) return store.compareAndSet(namespace, key, expectedUpdatedAt, value, expectedValue);
+      const placement = stagedPlacement(namespace, key);
+      if (!conversion && !placement) return store.compareAndSet(namespace, key, expectedUpdatedAt, value, expectedValue);
       const stored = expectedValue === undefined ? undefined : storedAs(namespace, key, expectedValue);
       if (expectedValue !== undefined && stored === undefined) return undefined;
-      const written = store.compareAndSet(namespace, key, expectedUpdatedAt, restore(value, conversion), stored);
+      const written = store.compareAndSet(namespace, key, expectedUpdatedAt,
+        conversion ? restore(value, conversion) : restoreShardPlacement(value), stored);
       return written && { ...written, value };
     },
     // A Project deleted before the commit and created again is a new one: its record has the current shape from the start.
     delete: (namespace, key) => {
       if (staged(namespace, key)) conversions.delete(key);
+      if (stagedPlacement(namespace, key)) shardPlacements.delete(key);
       return store.delete(namespace, key);
     },
     compareAndDelete: (namespace, key, expectedUpdatedAt, expectedValue) => {
-      const stored = staged(namespace, key) && expectedValue !== undefined ? storedAs(namespace, key, expectedValue) : expectedValue;
+      const isStaged = staged(namespace, key) !== undefined || stagedPlacement(namespace, key);
+      const stored = isStaged && expectedValue !== undefined ? storedAs(namespace, key, expectedValue) : expectedValue;
       if (expectedValue !== undefined && stored === undefined) return false;
       const deleted = store.compareAndDelete(namespace, key, expectedUpdatedAt, stored);
-      if (deleted && staged(namespace, key)) conversions.delete(key);
+      if (deleted) {
+        if (staged(namespace, key)) conversions.delete(key);
+        if (stagedPlacement(namespace, key)) shardPlacements.delete(key);
+      }
       return deleted;
     },
     close: () => {
@@ -255,8 +306,11 @@ export const openCurrentProjectState = Effect.fn("ProjectStateUpgrade.open")(fun
 });
 
 /** Each Project's record as the earlier release wrote it, or a refusal naming the Projects that release cannot run. */
-function planReturn(store: LocalSqliteSystemStore, version: string): ReadonlyMap<string, ZelavisSystemStoreValue> {
-  const returned = new Map<string, ZelavisSystemStoreValue>(), problems: string[] = [];
+function planReturn(store: LocalSqliteSystemStore, version: string): {
+  readonly projects: ReadonlyMap<string, ZelavisSystemStoreValue>;
+  readonly placements: ReadonlyMap<string, ZelavisSystemStoreValue>;
+} {
+  const returned = new Map<string, ZelavisSystemStoreValue>(), placements = new Map<string, ZelavisSystemStoreValue>(), problems: string[] = [];
   for (const { key, value } of store.list(PROJECTS)) {
     if (!isStoredProject(value)) { problems.push(`Project "${key}" has a malformed record.`); continue; }
     // Not converted yet: it still is what that release stored.
@@ -275,8 +329,18 @@ function planReturn(store: LocalSqliteSystemStore, version: string): ReadonlyMap
       problems.push(`Project "${key}" has an unfinished engine update.`);
     } else returned.set(key, restore(value, { engineVersion: kept.engineVersion, original: kept.original }));
   }
+  for (const { key, value } of store.list(SHARD_PLACEMENTS)) {
+    if (!isRecord(value) || !Array.isArray(value.placements)) continue;
+    if (value.scaledOut === true || value.placements.some(entry => isRecord(entry) && entry.engine !== undefined && entry.engine !== "sqlite")) {
+      problems.push(`Project "${key}" has RocksDB shard placements, which that release cannot run.`);
+      continue;
+    }
+    if (value.placements.some(entry => isRecord(entry) && entry.engine !== undefined)) {
+      placements.set(key, restoreShardPlacement(value));
+    }
+  }
   if (problems.length > 0) throw new ProjectStateRefusal(`The Platform cannot return to Zelavis ${version}; it stays on ${ZELAVIS_VERSION} and nothing was changed.`, problems);
-  return returned;
+  return { projects: returned, placements };
 }
 
 const withStoreFile = <A>(storeFile: string, use: (store: LocalSqliteSystemStore) => A) => Effect.acquireUseRelease(
@@ -296,7 +360,8 @@ export const returnProjectState = Effect.fn("ProjectStateUpgrade.return")(functi
     const returned = planReturn(store, options.version);
     store.exportSnapshot(options.backupFile);
     store.transaction(database => {
-      for (const [key, value] of returned) database.prepare(writeValue).run(JSON.stringify(value), PROJECTS, key);
+      for (const [key, value] of returned.projects) database.prepare(writeValue).run(JSON.stringify(value), PROJECTS, key);
+      for (const [key, value] of returned.placements) database.prepare(writeValue).run(JSON.stringify(value), SHARD_PLACEMENTS, key);
       database.prepare("DELETE FROM zelavis_system_records WHERE namespace = ?").run(ORIGINALS);
     });
   });

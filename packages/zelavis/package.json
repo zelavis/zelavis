@@ -263,7 +263,7 @@
     "node": ">=24"
   },
   "peerDependencies": {
-    "@harperfast/rocksdb-js": "^2.9.1",
+    "@harperfast/rocksdb-js": "^2.13.0",
     "@redis/client": "^6.3.0",
     "h3-js": "^4.5.0",
     "usearch": "^2.15.0"

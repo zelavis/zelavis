@@ -63,7 +63,7 @@ export interface ShardPlacementView {
     readonly state: string;
     readonly nodeId: string;
     readonly epoch: number;
-    readonly engine?: AppShardEngine;
+    readonly engine: AppShardEngine;
     readonly virtualRanges: ReadonlyArray<number>;
   }>;
 }
@@ -627,7 +627,7 @@ export const shardPlacementOver = (options: {
         const replicaEntry = replicaIn(ledger, shardId);
         const replica = copy === undefined && replicaEntry === undefined ? undefined : {
           ...(copy ?? { shardId: replicaEntry!.shardId, status: "unavailable" as const }),
-          ...(replicaEntry === undefined ? {} : { nodeId: replicaEntry.nodeId, epoch: replicaEntry.epoch, state: replicaEntry.state, engine: replicaEntry.engine ?? "sqlite" }),
+          ...(replicaEntry === undefined ? {} : { nodeId: replicaEntry.nodeId, epoch: replicaEntry.epoch, state: replicaEntry.state, engine: replicaEntry.engine }),
           ...(replicaEntry !== undefined && replicaEntry.nodeId === ledger?.callerNodeId ? { colocated: true as const } : {}),
         };
         if (!remote.has(shardId)) {
@@ -638,7 +638,7 @@ export const shardPlacementOver = (options: {
         out.push({
           shardId, location: "remote", virtualRanges: count, available: open.has(shardId),
           ...(replica === undefined ? {} : { replica }),
-          ...(entry === undefined ? {} : { nodeId: entry.nodeId, epoch: entry.epoch, state: entry.state, engine: entry.engine ?? "sqlite" }),
+          ...(entry === undefined ? {} : { nodeId: entry.nodeId, epoch: entry.epoch, state: entry.state, engine: entry.engine }),
         });
       }
       return out;

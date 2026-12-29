@@ -301,3 +301,37 @@ test("the stored Docker choice carries over, and a policy no release wrote is re
   await assert.rejects((await installation(t, latest, policy({ isolationModes: { native: "microvm" } }))).open(), /isolation modes, which no published release wrote/);
   await assert.rejects((await installation(t, latest, policy({ enabledBackends: "native" }))).open(), /policy is malformed/);
 });
+
+test("pre-alpha.48 shard placements without an engine upgrade to sqlite and return cleanly, while RocksDB placements block return", async t => {
+  const legacyPlacement = {
+    protocolVersion: 1, state: "committed", operationId: "op-1", projectId: "nexus", incarnation: "inc-1",
+    shardId: "shard-2", role: "primary", nodeId: "node-b", allocationGeneration: 1, mapVersion: 1,
+    virtualRanges: [0, 1], resources: { cpuCores: 1, memoryBytes: 100, diskBytes: 100 }, durability: "crash",
+    revision: 1, requestFingerprint: "fp", epoch: 1, projectEpoch: 1,
+  };
+  const legacyLedger = { protocolVersion: 1, incarnation: "inc-1", revision: 1, placements: [legacyPlacement], usedOperationIds: ["op-1"] };
+  const withLedger = state => {
+    state.records.push({ namespace: "fabric.app-data-placement.v1", key: "nexus", updatedAt: "2026-12-01T00:00:00.000Z", value: legacyLedger });
+    return state;
+  };
+  const installed = await installation(t, latest, withLedger);
+  // Before release commit: reads see engine: "sqlite", disk keeps pre-alpha.48 shape.
+  const staged = await installed.open(Effect.succeed(false));
+  assert.equal(staged.get("fabric.app-data-placement.v1", "nexus").value.placements[0].engine, "sqlite");
+  assert.equal(installed.stored()["fabric.app-data-placement.v1/nexus"].value.placements[0].engine, undefined);
+  assert.throws(() => staged.set("fabric.app-data-placement.v1", "nexus", {
+    ...legacyLedger, scaledOut: true, placements: [{ ...legacyPlacement, engine: "rocksdb" }],
+  }), /RocksDB shard placement/);
+  staged.close();
+  // Once committed: persisted with engine: "sqlite", and return strips it back.
+  (await installed.open()).close();
+  assert.equal(installed.stored()["fabric.app-data-placement.v1/nexus"].value.placements[0].engine, "sqlite");
+  await run(returnProjectState({ storeFile: installed.storeFile, backupFile: `${installed.storeFile}.return`, version: latest }));
+  assert.equal(installed.stored()["fabric.app-data-placement.v1/nexus"].value.placements[0].engine, undefined);
+  // A RocksDB shard placement blocks returning to an earlier release.
+  (await installed.open()).close();
+  const raw = createLocalSqliteSystemStore({ filename: installed.storeFile });
+  raw.set("fabric.app-data-placement.v1", "nexus", { ...legacyLedger, scaledOut: true, placements: [{ ...legacyPlacement, engine: "rocksdb" }] });
+  raw.close();
+  await assert.rejects(run(assertProjectStateCanReturn(installed.storeFile, latest)), /RocksDB shard placements/);
+});

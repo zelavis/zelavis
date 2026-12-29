@@ -16,8 +16,8 @@ const allocation = {
   diskBytes: 200,
 };
 const nodes = [
-  { id: "node-a", ready: true, rocksdb: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 },
-  { id: "node-b", ready: true, rocksdb: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 },
+  { id: "node-a", ready: true, storageEngines: ["sqlite", "rocksdb"], cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 },
+  { id: "node-b", ready: true, storageEngines: ["sqlite", "rocksdb"], cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 },
 ];
 const request = (overrides = {}) => ({
   protocolVersion: 1,
@@ -163,7 +163,7 @@ test("Project deletion cleanup removes reservations and is idempotent", async ()
 
 test("shards of one Project spread over the eligible Nodes within the load cap, and a repeated request keeps its Node", async () => {
   const wide = { ...allocation, allowedNodeIds: ["node-a", "node-b", "node-c"], cpuCores: 30, memoryBytes: 3000, diskBytes: 3000 };
-  const three = ["node-a", "node-b", "node-c"].map((id) => ({ id, ready: true, rocksdb: true, cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 }));
+  const three = ["node-a", "node-b", "node-c"].map((id) => ({ id, ready: true, storageEngines: ["sqlite", "rocksdb"], cpuCores: 8, memoryBytes: 1000, diskBytes: 1000 }));
   const service = authority(createMemorySystemStore(), { allocation: () => wide, nodes: () => three });
   const placed = new Map();
   let revision = 0;
@@ -279,7 +279,7 @@ const replicaRequest = (of, expectedRevision, overrides = {}) => request({
 test("engine choice persists across restarts, released shards and replica placement", async () => {
   const store = createMemorySystemStore();
   let allowedNodeIds = ["node-b"];
-  let available = [nodes[0], { ...nodes[1], rocksdb: undefined }];
+  let available = [nodes[0], { ...nodes[1], storageEngines: ["sqlite"] }];
   const setup = () => authority(store, {
     allocation: () => ({ ...allocation, allowedNodeIds, diskBytes: 500 }),
     nodes: () => available,
@@ -304,7 +304,7 @@ test("engine choice persists across restarts, released shards and replica placem
   assert.equal((await propose(replicaRequest("later", 4))).placement.engine, "rocksdb");
 });
 
-test("published SQLite placement records without an engine retain SQLite", async () => {
+test("placement records without an engine are refused by the runtime ledger", async () => {
   const store = createMemorySystemStore();
   const fixture = authority(store);
   await requestFrom(fixture, "project-a", request());
@@ -313,7 +313,7 @@ test("published SQLite placement records without an engine retain SQLite", async
   const { engine, ...legacy } = record.value.placements[0];
   assert.equal(engine, "sqlite");
   await store.set(namespace, "project-a", { ...record.value, placements: [legacy] });
-  assert.equal((await authority(store).current("project-a", legacy.shardId)).engine, "sqlite");
+  await assert.rejects(authority(store).current("project-a", legacy.shardId), /Invalid App shard placement ledger/);
 });
 
 test("replica admission: anti-affinity, one per shard, no ranges, envelope", async () => {

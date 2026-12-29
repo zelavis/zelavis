@@ -35,7 +35,7 @@ import { Cause, Effect, Exit, Option, Scope } from "effect";
 import { integration, IntegrationFailure, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
 import { isRecord, isString } from "../core/json-validation.js";
 import type { AppShardPlacementNode } from "../platform/app-data-placement.js";
-import { SCALE_OUT_STORAGE_ENGINE, storageEnginesFromLabels } from "../db/storage-engine.js";
+import { storageEnginesFromLabels } from "../db/storage-engine.js";
 import { createNodeEnrollmentAuthority } from "../platform/node-enrollment.js";
 import { publishAgentTrust, publishEnrollmentEndpoint } from "../platform/node-routes.js";
 import { availableRequirements } from "./recipes/_recipe-requirements.js";
@@ -639,7 +639,6 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
               id: node.id, ready: true,
               cpuCores: node.capacity.cpuCores, memoryBytes: node.capacity.memoryBytes, diskBytes: node.capacity.diskBytes,
               storageEngines,
-              ...(storageEngines.includes(SCALE_OUT_STORAGE_ENGINE) ? { rocksdb: true } : {}),
             }];
           }))));
           const localNode = {

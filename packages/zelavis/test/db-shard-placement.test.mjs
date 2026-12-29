@@ -298,7 +298,7 @@ test("a shard that fails to open a few times is retried until it opens", async (
 });
 
 const entry = (over = {}) => ({
-  shardId: "shard-2", role: "primary", operationId: "op-1", state: "committed", nodeId: "node-b", epoch: 1, virtualRanges: [1, 2], ...over,
+  shardId: "shard-2", role: "primary", operationId: "op-1", state: "committed", nodeId: "node-b", epoch: 1, engine: "sqlite", virtualRanges: [1, 2], ...over,
 });
 
 const channelWith = (respond) => {
@@ -360,13 +360,14 @@ test("the channel client maps refusals and unreachable answers", async () => {
   assert.equal((await run(Effect.flip(malformed.access("s"))))._tag, "StoreError");
 });
 
-test("the channel carries replica intent and rejects a ledger entry without a role", async () => {
+test("the channel carries replica intent and rejects a ledger entry without a role or engine", async () => {
   const replica = entry({ shardId: "shard-2.replica", role: "replica", of: "shard-2", virtualRanges: [] });
   const { channel, seen } = channelWith((n) => ({
     status: 200,
     body: [{ placement: replica }, { revision: 1, callerNodeId: "node-a", placements: [replica] },
       { revision: 1, callerNodeId: "node-a", placements: [{ ...replica, engine: "rocksdb" }] },
-      { revision: 2, callerNodeId: "node-a", placements: [entry({ role: undefined })] }][n - 1],
+      { revision: 2, callerNodeId: "node-a", placements: [entry({ role: undefined })] },
+      { revision: 3, callerNodeId: "node-a", placements: [entry({ engine: undefined })] }][n - 1],
   }));
   const proposal = {
     intent: "replica", of: replica.of, shardId: replica.shardId, virtualRanges: [], operationId: "op-1",
@@ -376,6 +377,7 @@ test("the channel carries replica intent and rejects a ledger entry without a ro
   assert.deepEqual(seen[0].body, { ...proposal, protocolVersion: 1, projectId: "p 1" });
   assert.deepEqual((await run(channel.list)).placements, [replica]);
   assert.deepEqual((await run(channel.list)).placements, [{ ...replica, engine: "rocksdb" }]);
+  assert.match((await run(Effect.flip(channel.list))).reason, /malformed ledger/);
   assert.match((await run(Effect.flip(channel.list))).reason, /malformed ledger/);
 });
 

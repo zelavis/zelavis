@@ -30,8 +30,8 @@ placement/writer authority.
 The original App shards and their replicas use SQLite. Fabric reserves the
 first off-writer new primary on a RocksDB-capable Agent, pins its engine, and
 records the Project's switch for future new primaries. A replica inherits
-its primary's engine. Existing ledger entries without an engine denote
-SQLite, and release and reuse preserve a shard identity's engine. Only a
+its primary's engine. The System Store upgrader populates SQLite on pre-`2.0.0-alpha.48`
+ledger entries without an engine, and release and reuse preserve a shard identity's engine. Only a
 verified RocksDB grant triggers the Agent's post-install acquisition of the
 pinned prebuild from npm. SQLite-only deployments use the base package.
 

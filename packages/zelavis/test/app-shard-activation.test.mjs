@@ -31,7 +31,7 @@ const failing = (n) => {
   } };
 };
 const allocation = { projectId: "p", generation: 1, allowedNodeIds: ["node-b"], cpuCores: 4, memoryBytes: 1e9, diskBytes: 1e10 };
-const nodes = [{ id: "node-b", ready: true, rocksdb: true, cpuCores: 8, memoryBytes: 1e10, diskBytes: 1e11 }];
+const nodes = [{ id: "node-b", ready: true, storageEngines: ["sqlite", "rocksdb"], cpuCores: 8, memoryBytes: 1e10, diskBytes: 1e11 }];
 const setup = (dispatcher = plain(), leaseGuarded = false) => {
   const authority = createAppShardPlacementAuthority({ store: createMemorySystemStore(), allocation: () => allocation, nodes: () => nodes });
   return { authority, make: (use = dispatcher, guarded = leaseGuarded) => createAppShardActivation({ authority, dispatcher: () => use, leaseGuarded: guarded }) };
@@ -108,6 +108,29 @@ for (const n of [1, 2]) {
     assert.equal(again.placement.epoch, 1);
   });
 }
+
+test("a Project restart after losing the committed RocksDB grant recovers at the reissued epoch", async () => {
+  const { authority, make } = setup();
+  const { shardId, operationId } = await reserve(authority);
+  const lost = await make(failing(2)).activate({ projectId: "p", shardId, operationId, projectEpoch: 1 });
+  assert.equal(lost.granted, false);
+  assert.equal(lost.reason, "agent-unavailable");
+  const mid = await authority.current("p", shardId);
+  assert.deepEqual([mid.state, mid.epoch, mid.engine], ["committed", 1, "rocksdb"]);
+  const recovered = await make().activate({ projectId: "p", shardId, operationId, projectEpoch: 2 });
+  assert.equal(recovered.granted, true, JSON.stringify(recovered));
+  assert.deepEqual([recovered.placement.state, recovered.placement.epoch, recovered.placement.engine], ["committed", 2, "rocksdb"]);
+  assert.equal(await read(recovered.access, new Uint8Array([1])), undefined);
+  const staleToken = await plain().authorizeAppShardAccess({
+    nodeId: "node-b", projectId: "p", incarnation: mid.incarnation, shardId, epoch: 1,
+  });
+  assert.match(await readFailure(staleToken, new Uint8Array([1])), /stale-epoch/);
+  const released = await make().release({ projectId: "p", shardId, operationId });
+  assert.equal(released.granted, true, JSON.stringify(released));
+  await assert.rejects(plain().deliverAppShardGrant({
+    nodeId: "node-b", projectId: "p", incarnation: mid.incarnation, shardId, epoch: 3, state: "committed", durability: "crash", engine: "rocksdb",
+  }));
+});
 
 test("a new Project epoch reissues the grant and fences the older token", async () => {
   const { authority, make } = setup();

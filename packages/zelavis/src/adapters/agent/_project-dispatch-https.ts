@@ -28,7 +28,8 @@ import { createArtifactDigest, type ZelavisArtifactDigest } from "../../core/art
 import { packRemoteProjectSnapshot } from "./_remote-project-snapshot.js";
 import { signAppShardAccess, signAppShardGrant, APP_SHARD_ACCESS_MAX_MS, APP_SHARD_GRANT_MAX_MS } from "../../core/agent/app-shard-grant.js";
 import type { RemoteShardHost } from "./_remote-shard-host.js";
-import { isStorageEngine, type EngineName } from "../../db/storage-engine.js";
+import { ROCKSDB_INSTALL_TIMEOUT_MS } from "./_rocksdb-install.js";
+import { DEFAULT_STORAGE_ENGINE, isStorageEngine, type EngineName } from "../../db/storage-engine.js";
 import {
   signRemotePlacementGrant,
   type RemotePlacementRecord,
@@ -174,7 +175,6 @@ export function createProjectDispatchHttpsServer(options: {
       reply(response, 200, JSON.stringify({ agentId: options.agentId, nodeId: options.nodeId, ready: options.isReady?.() ?? true,
         ...(options.httpReplicas ? { replicaArtifacts: options.httpReplicas.artifacts } : {}),
         ...(advertisedEngines ? { storageEngines: advertisedEngines } : {}),
-        ...(options.shards?.rocksdb ? { rocksdb: true } : {}),
         ...(measured && Result.isSuccess(measured) ? { capacity: measured.success } : {}) }));
       return;
     }
@@ -422,9 +422,9 @@ export function probeProjectAgent(destination: NodeDestination,
         try {
           const body = parseJson(Buffer.concat(chunks).toString("utf8"), objectFields<{
             agentId?: unknown; nodeId?: unknown; ready?: unknown; capacity?: unknown; replicaArtifacts?: unknown;
-            rocksdb?: unknown; storageEngines?: unknown;
+            storageEngines?: unknown;
           }>({agentId: optional(isUnknown), nodeId: optional(isUnknown), ready: optional(isUnknown), replicaArtifacts: optional(isUnknown),
-            capacity: optional(isUnknown), rocksdb: optional(isUnknown), storageEngines: optional(isUnknown)}));
+            capacity: optional(isUnknown), storageEngines: optional(isUnknown)}));
           const ready = response.statusCode === 200 && body.agentId === destination.agentId &&
             body.nodeId === nodeId && body.ready === true;
           const capacity = ready ? capacityOf(body.capacity) : undefined;
@@ -434,10 +434,8 @@ export function probeProjectAgent(destination: NodeDestination,
               if (isStorageEngine(entry) && !engines.includes(entry)) engines.push(entry);
             }
           }
-          if (ready && body.rocksdb === true && !engines.includes("rocksdb")) engines.push("rocksdb");
           resolve({ ready, ...(capacity ? { capacity } : {}),
             ...(engines.length > 0 ? { storageEngines: engines } : {}),
-            ...(engines.includes("rocksdb") ? { rocksdb: true } : {}),
             ...(ready && validArtifacts(body.replicaArtifacts) ?
             { replicaArtifacts: body.replicaArtifacts } : {}) });
         } catch { resolve({ ready: false }); }
@@ -696,7 +694,10 @@ export function createHttpsProjectDispatcher(options: {
       const cache = request.state === "committed" ? yield* issuer.forShard(
         JSON.stringify(["shard", request.projectId, request.incarnation, request.shardId, request.epoch]),
         grant, { agentId: target.agentId, nodeId: request.nodeId }) : undefined;
-      const answered = yield* postJson(target, "/v1/shards/grants", { grant, cache });
+      // First-use non-default engine preparation can download the pinned binding (up to ROCKSDB_INSTALL_TIMEOUT_MS).
+      const deadline = request.state === "preparing" && request.engine !== undefined && request.engine !== DEFAULT_STORAGE_ENGINE
+        ? ROCKSDB_INSTALL_TIMEOUT_MS + 10_000 : undefined;
+      const answered = yield* postJson(target, "/v1/shards/grants", { grant, cache }, deadline);
       if (answered.state !== request.state || answered.epoch !== request.epoch) {
         return yield* new IntegrationFailure(new Error("The Agent answered a shard grant with something that is not an acknowledgement."));
       }

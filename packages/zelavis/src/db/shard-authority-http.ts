@@ -51,7 +51,7 @@ const isAccess = objectFields<ShardAccessAnswer>({ token: isString, expiresAt: i
 const isEntry = objectFields<ShardPlacementView["placements"][number]>({
   shardId: isString, operationId: isString, state: isString, nodeId: isString, epoch: isFiniteNumber,
   virtualRanges: arrayOf(isFiniteNumber), role: literal("primary", "replica"), of: optional(isString),
-  engine: optional(isStorageEngine),
+  engine: isStorageEngine,
 });
 
 export const httpShardChannel = (options: ShardChannelOptions): ShardChannel => {
@@ -117,7 +117,7 @@ export const httpShardChannel = (options: ShardChannelOptions): ShardChannel => 
           shardId: entry.shardId, operationId: entry.operationId, state: entry.state, nodeId: entry.nodeId,
           epoch: entry.epoch, virtualRanges: entry.virtualRanges,
           role: entry.role, ...(entry.of === undefined ? {} : { of: entry.of }),
-          ...(entry.engine === undefined ? {} : { engine: entry.engine }),
+          engine: entry.engine,
         })),
       } satisfies ShardPlacementView;
     }),

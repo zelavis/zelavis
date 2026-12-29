@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import type { FabricNode, FabricNodeCapacity } from "../core/fabric/index.js";
 import { IntegrationFailure } from "../core/runtime/effect-boundary.js";
 import type { NodeDestination, NodeEnrollmentAuthority } from "./node-enrollment.js";
-import { DEFAULT_STORAGE_ENGINE, SCALE_OUT_STORAGE_ENGINE, storageEngineLabel, type EngineName } from "../db/storage-engine.js";
+import { DEFAULT_STORAGE_ENGINE, storageEngineLabel, type EngineName } from "../db/storage-engine.js";
 
 /** Limit concurrent pin reads and probes across the fleet. */
 const PROBE_CONCURRENCY = 8;
@@ -13,7 +13,6 @@ export interface ProjectAgentProbe {
   readonly replicaArtifacts?: readonly string[];
   readonly capacity?: Required<FabricNodeCapacity>;
   readonly storageEngines?: ReadonlyArray<EngineName>;
-  readonly rocksdb?: true;
 }
 
 interface RemoteNodeSources {
@@ -62,10 +61,7 @@ export const loadRemoteNodeSources = Effect.fn("RemoteNodeSources.load")(functio
     return yield* Effect.forEach(
       targets,
       ([nodeId, target]) => options.probe(target, nodeId).pipe(Effect.map((probe): FabricNode => {
-        const extraEngines: EngineName[] = [
-          ...(probe.storageEngines ?? []).filter((engine) => engine !== DEFAULT_STORAGE_ENGINE),
-          ...(probe.rocksdb && !(probe.storageEngines ?? []).includes(SCALE_OUT_STORAGE_ENGINE) ? [SCALE_OUT_STORAGE_ENGINE] : []),
-        ];
+        const extraEngines: EngineName[] = (probe.storageEngines ?? []).filter((engine) => engine !== DEFAULT_STORAGE_ENGINE);
         return {
           id: nodeId,
           status: probe.ready ? "ready" : "unavailable",

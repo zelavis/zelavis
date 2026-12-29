@@ -11,7 +11,7 @@ import { ROCKSDB_PACKAGE, ROCKSDB_PACKAGES, ROCKSDB_PREBUILDS, ROCKSDB_VERSION }
 
 const REGISTRY = "https://registry.npmjs.org";
 const MAX_TARBALL_BYTES = 32 * 1024 * 1024;
-const DOWNLOAD_MILLIS = 60_000;
+export const ROCKSDB_INSTALL_TIMEOUT_MS = 60_000;
 
 export function rocksdbTarget(
   platform: string = process.platform,
@@ -71,7 +71,7 @@ export function createAgentRocksdbInstaller(directory: string, fetchArchive: typ
     yield* Effect.acquireUseRelease(
       integration(() => mkdtemp(join(directory, ".install-"))),
       (staging) => Effect.gen(function* () {
-        const deadline = AbortSignal.timeout(DOWNLOAD_MILLIS);
+        const deadline = AbortSignal.timeout(ROCKSDB_INSTALL_TIMEOUT_MS);
         for (const pin of pins) {
           const label = `${pin.name}@${pin.version}`;
           const response = yield* integration((signal) => fetchArchive(packageArchive(pin), {

@@ -60,13 +60,10 @@ export interface AppShardPlacementNode {
   readonly memoryBytes: number;
   readonly diskBytes: number;
   readonly storageEngines?: ReadonlyArray<AppShardEngine>;
-  readonly rocksdb?: true;
 }
 
 const nodeSupportsEngine = (node: AppShardPlacementNode, engine: AppShardEngine): boolean =>
-  engine === DEFAULT_STORAGE_ENGINE ||
-  node.storageEngines?.includes(engine) === true ||
-  (engine === SCALE_OUT_STORAGE_ENGINE && node.rocksdb === true);
+  engine === DEFAULT_STORAGE_ENGINE || node.storageEngines?.includes(engine) === true;
 
 /**
  * One shard's record in its Project's ledger. A `reserved` entry has no writer authority and is never a routable
@@ -198,9 +195,7 @@ function validRequest(value: unknown): value is AppShardPlacementRequest {
     validShardShape(request.intent === "allocate" ? "primary" : "replica", request.shardId, request.of, request.virtualRanges, resources);
 }
 
-type StoredPlacement = Omit<AppShardPlacement, "engine"> & { readonly engine?: AppShardEngine };
-
-function validPlacement(value: unknown): value is StoredPlacement {
+function validPlacement(value: unknown): value is AppShardPlacement {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const placement = value as Partial<AppShardPlacement>;
   const resources = placement.resources;
@@ -212,7 +207,7 @@ function validPlacement(value: unknown): value is StoredPlacement {
     !!resources && typeof resources === "object" && !Array.isArray(resources) &&
     validShardShape(placement.role, placement.shardId, placement.of, placement.virtualRanges, resources) &&
     (placement.durability === "crash" || placement.durability === "power") &&
-    (placement.engine === undefined || isAppShardEngine(placement.engine)) &&
+    isAppShardEngine(placement.engine) &&
     positiveInteger(placement.revision) && typeof placement.requestFingerprint === "string" &&
     nonnegativeInteger(placement.epoch) && nonnegativeInteger(placement.projectEpoch) &&
     (placement.state !== "reserved" || placement.projectEpoch === 0);
@@ -231,7 +226,7 @@ function decodeLedger(value: ZelavisSystemStoreValue, projectId: string): Placem
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Invalid App shard placement ledger");
   }
-  const ledger = value as unknown as Omit<PlacementLedger, "placements"> & { readonly placements: readonly StoredPlacement[] };
+  const ledger = value as unknown as PlacementLedger;
   if (ledger.protocolVersion !== 1 || !positiveInteger(ledger.revision) || !validId(ledger.incarnation) ||
       (ledger.scaledOut !== undefined && ledger.scaledOut !== true) ||
       !Array.isArray(ledger.placements) || ledger.placements.length > MAX_PLACEMENTS ||
@@ -245,7 +240,7 @@ function decodeLedger(value: ZelavisSystemStoreValue, projectId: string): Placem
       new Set(ledger.placements.map((entry) => entry.operationId)).size !== ledger.placements.length) {
     throw new Error("Invalid App shard placement ledger");
   }
-  return { ...ledger, placements: ledger.placements.map(entry => ({ ...entry, engine: entry.engine ?? DEFAULT_STORAGE_ENGINE })) };
+  return ledger;
 }
 
 function fingerprint(request: AppShardPlacementRequest): string {

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Effect, Stream } from "effect";
 
-import { createAgentRocksdbInstaller, rocksdbTarget } from "../dist/adapters/agent/_rocksdb-install.js";
+import { createAgentRocksdbInstaller, ROCKSDB_INSTALL_TIMEOUT_MS, rocksdbTarget } from "../dist/adapters/agent/_rocksdb-install.js";
+import { ROCKSDB_PACKAGE, ROCKSDB_PACKAGES, ROCKSDB_PREBUILDS, ROCKSDB_VERSION } from "../dist/adapters/agent/_rocksdb-pins.js";
 import { makeBoundedRocksdbJsEngine } from "../dist/db/engines/rocksdb-js.js";
 import { makeReadBudget } from "../dist/db/read-budget.js";
 
@@ -14,6 +15,25 @@ const directoryFor = async (t) => {
   t.after(() => rm(directory, { force: true, recursive: true }));
   return directory;
 };
+
+test("the pinned RocksDB package versions and integrity hashes match pnpm-lock.yaml", async () => {
+  const lockfile = await readFile(new URL("../../../pnpm-lock.yaml", import.meta.url), "utf8");
+  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(ROCKSDB_VERSION, pkg.devDependencies[ROCKSDB_PACKAGE]);
+  assert.ok(ROCKSDB_INSTALL_TIMEOUT_MS >= 60_000);
+  const integrityInLockfile = (name, version) => {
+    const escaped = `${name}@${version}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`^  '?${escaped}'?:\\r?\\n    resolution: \\{integrity: (sha512-[A-Za-z0-9+/=]+)\\}`, "m").exec(lockfile);
+    assert.ok(match, `missing ${name}@${version} integrity in pnpm-lock.yaml`);
+    return match[1];
+  };
+  for (const pin of ROCKSDB_PACKAGES) {
+    assert.equal(pin.integrity, integrityInLockfile(pin.name, pin.version), `${pin.name}@${pin.version}`);
+  }
+  for (const [target, integrity] of Object.entries(ROCKSDB_PREBUILDS)) {
+    assert.equal(integrity, integrityInLockfile(`${ROCKSDB_PACKAGE}-${target}`, ROCKSDB_VERSION), target);
+  }
+});
 
 test("the RocksDB installer selects only supported platform and architecture combinations", () => {
   for (const arch of ["x64", "arm64"]) {
