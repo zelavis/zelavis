@@ -25,7 +25,10 @@ export class InvalidRegistration extends Schema.TaggedError<InvalidRegistration>
 export class SourceRefused extends Schema.TaggedError<SourceRefused>()("SourceRefused", {
   reference: Schema.String,
   reason: Schema.String,
-}) {}
+}) {
+  /** The route answers with an error's message, so the reason has to be one. */
+  override get message() { return this.reason; }
+}
 
 /** The bytes were fetched and did not match the digest that was promised. */
 export class IntegrityMismatch extends Schema.TaggedError<IntegrityMismatch>()(
@@ -37,19 +40,26 @@ export class IntegrityMismatch extends Schema.TaggedError<IntegrityMismatch>()(
 export class AcquisitionFailed extends Schema.TaggedError<AcquisitionFailed>()(
   "AcquisitionFailed",
   { reference: Schema.String, cause: Schema.Defect() },
-) {}
+) {
+  override get message() { return `${this.reference} could not be fetched.`; }
+}
 
 /** The package arrived but is not a service this Platform can mount. */
 export class UnusablePackage extends Schema.TaggedError<UnusablePackage>()("UnusablePackage", {
   reference: Schema.String,
   reason: Schema.String,
-}) {}
+}) {
+  /** The route answers with an error's message, so the reason has to be one. */
+  override get message() { return this.reason; }
+}
 
 /** Writing the package to disk failed. */
 export class MaterializationFailed extends Schema.TaggedError<MaterializationFailed>()(
   "MaterializationFailed",
   { reference: Schema.String, cause: Schema.Defect() },
-) {}
+) {
+  override get message() { return `${this.reference} could not be written to disk.`; }
+}
 
 /**
  * The registry changed under every attempt.
