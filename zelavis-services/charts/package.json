@@ -52,10 +52,10 @@
   },
   "peerDependencies": {
     "zelavis": ">=2.0.0-alpha.48",
-    "effect": "4.2.1"
+    "effect": "4.2.2"
   },
   "devDependencies": {
-    "effect": "4.2.1",
+    "effect": "4.2.2",
     "typescript": "^7.0.2",
     "zelavis": "workspace:*"
   },

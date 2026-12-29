@@ -326,12 +326,12 @@
     "url": "https://github.com/zelavis/zelavis/issues"
   },
   "peerDependencies": {
-    "effect": "4.2.1",
+    "effect": "4.2.2",
     "zelavis": ">=2.0.0-alpha.48"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
-    "effect": "4.2.1",
+    "effect": "4.2.2",
     "typescript": "^7.0.2",
     "zelavis": "workspace:*"
   },
