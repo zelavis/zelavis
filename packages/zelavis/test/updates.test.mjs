@@ -28,6 +28,8 @@ test("versions order by semver, with numeric prerelease parts", () => {
 
 test("a version follows the channel it was published on", () => {
   assert.equal(updateChannel("2.0.0-alpha.8"), "alpha");
+  assert.equal(updateChannel("2.0.0-alpha.48.1"), "alpha", "a patched alpha moves on to the next published one");
+  assert.ok(compareVersions("2.0.0-alpha.48", "2.0.0-alpha.48.1") < 0 && compareVersions("2.0.0-alpha.48.1", "2.0.0-alpha.49") < 0);
   assert.equal(updateChannel("2.0.0"), "latest");
   assert.equal(updateChannel("2.0.0-beta.1"), undefined, "an unpublished channel is never moved by itself");
   assert.equal(updateChannel("not a version"), undefined);

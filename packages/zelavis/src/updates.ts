@@ -115,13 +115,14 @@ export function compareVersions(left: string, right: string): number {
 /**
  * The channel an installation follows, from the version it runs: a stable
  * version follows `latest`, an alpha follows `alpha`, and any other prerelease
- * has no channel, so it is never moved by itself.
+ * has no channel, so it is never moved by itself. `alpha.48.1`, a patched build
+ * between two published alphas, follows `alpha` too: the next one replaces it.
  */
 export function updateChannel(version: string): "alpha" | "latest" | undefined {
   const match = VERSION.exec(version);
   if (!match) return undefined;
   if (!match[4]) return "latest";
-  return /^alpha\.\d+$/u.test(match[4]) ? "alpha" : undefined;
+  return /^alpha\.\d+(?:\.\d+)?$/u.test(match[4]) ? "alpha" : undefined;
 }
 
 const RUN_STATES = new Set(["running", "succeeded", "failed", "rolled-back"]);
