@@ -14,6 +14,7 @@ import { selectNodeInstallationRuntime } from "../dist/adapters/runtime/_node-ru
 import { requestNodeRuntimeControl } from "../dist/adapters/runtime/_node-runtime-control.js";
 import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
 import { ZELAVIS_VERSION } from "../dist/version.js";
+import { buildZip } from "./fixtures/build-zip.mjs";
 
 const old = { version: "1.0.0", digest: `sha256:${"a".repeat(64)}` };
 const next = { version: "2.0.0", digest: `sha256:${"b".repeat(64)}` };
@@ -194,6 +195,75 @@ for (const [failedActivation, lostReply] of [[false, false], [true, false], [fal
     assert.equal((await fetch(`${url}/`, { headers: { "x-zelavis-runtime-preview": "one", "x-zelavis-runtime-preview-key": "forged" }, redirect: "manual" })).status, 307);
   } catch (error) { console.error(JSON.stringify(logs.filter(entry => entry.stream === "stderr"), null, 2)); throw error; } finally {
     await relay?.close();
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a hosted frontend carries WebSockets on its preview and keeps its process through a Platform handover", { timeout: 60_000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "zv-platform-frontend-"));
+  const scope = Scope.makeUnsafe(), logs = [];
+  try {
+    const prefix = join(directory, "installation");
+    for (const release of [old, next]) await mkdir(join(prefix, "releases", release.version), { recursive: true });
+    await symlink(join(prefix, "releases", old.version), join(prefix, "current"));
+    await writeFile(join(prefix, "installation.json"), JSON.stringify({ schemaVersion: 3, role: "platform", port: 3000, edge: false, mode: "user", source: "release", instance: "default", installedBy: "cli", version: old.version, prefix, configDirectory: join(prefix, "config"), dataDirectory: directory, commandPath: join(prefix, "bin", "zelavis"), ownsUser: false, ownsGroup: false }));
+    await writeFile(join(prefix, "runtime.json"), JSON.stringify({ schemaVersion: 1, instance: "default", prefix, dataDirectory: directory, version: old.version }));
+    const manifest = JSON.stringify({ name: "@test/live-site", version: "1.0.0", type: "module", exports: "./server.js",
+      zelavis: { kind: "frontend", frontend: { runtime: "server", start: ["node", "server.js"] } } });
+    // Pages answer the process id; a WebSocket handshake gets it in one text frame.
+    const server = `import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+const pid = Buffer.from(String(process.pid));
+createServer((_, response) => response.end(pid)).on("upgrade", (request, socket) => {
+  const accept = createHash("sha1").update(request.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  // The visitor only ever sends its close frame; an unanswered one would hold the handover until its drain deadline.
+  socket.on("error", () => {}).on("data", () => socket.end(Buffer.from([0x88, 0])));
+  socket.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: " + accept + "\\r\\n\\r\\n");
+  socket.write(Buffer.concat([Buffer.from([0x81, pid.length]), pid]));
+}).listen(Number(process.env.PORT), "127.0.0.1");
+`;
+    const host = await Effect.runPromise(createNodePlatformHost({ dataDirectory: directory, host: "127.0.0.1", initial: old,
+      select: version => Effect.succeed(version === old.version ? old : next),
+      environment: { ZELAVIS_BOOTSTRAP_TOKEN: bootstrapToken }, startupTimeoutMs: 15_000,
+      resolve: (_release, configuration, environment) => Effect.succeed({ executable: process.execPath, worker, module, cwd: directory, configuration, environment }),
+      output: (stream, line) => logs.push({ stream, line }),
+    }).pipe(Effect.provideService(Scope.Scope, scope)));
+    const port = await Effect.runPromise(host.listen({ host: "127.0.0.1", port: 0 }));
+    const url = `http://127.0.0.1:${port}`, anonymous = createZelavisClient({ baseUrl: url });
+    await anonymous.json("/auth/bootstrap", { method: "POST", body: { bootstrapToken, username: "owner", password: "correct horse battery staple" } });
+    const { tokens: session } = await anonymous.auth.usernamePassword.signIn({ username: "owner", password: "correct horse battery staple" });
+    const authorization = `Bearer ${session.accessToken}`;
+    const owner = createZelavisClient({ baseUrl: url, headers: { authorization } });
+    const upload = (name, bytes) => {
+      const body = new FormData();
+      body.set("file", new Blob([bytes]), name);
+      body.set("status", "installed");
+      return fetch(`${url}/zelavis/api/v1/runtime/services`, { method: "POST", body, headers: { authorization } });
+    };
+    const refused = await upload("site.tgz", Buffer.from("not a zip"));
+    assert.deepEqual([refused.status, await refused.json()], [400, { error: "Service package uploads must be ZIP archives." }]);
+    const uploaded = await upload("site.zip", await buildZip({ "package.json": manifest, "server.js": server }));
+    assert.equal(uploaded.status, 201, await uploaded.text());
+    const project = await owner.projects.create({ id: "live", name: "Live", recipeName: "@test/live-site", start: true });
+    const served = await owner.projects.get("live");
+    assert.equal(served.preview?.status, "ready", JSON.stringify(project));
+    const address = `127.0.0.1:${served.preview.port}`;
+    const greeting = () => new Promise((resolve, reject) => {
+      const socket = new WebSocket(`ws://${address}/party`);
+      socket.addEventListener("message", ({ data }) => { resolve(String(data)); socket.close(); });
+      socket.addEventListener("error", () => reject(new Error("the preview refused the WebSocket")));
+    });
+    const pid = await (await fetch(`http://${address}/`)).text();
+    assert.equal(await greeting(), pid);
+
+    await Effect.runPromise(selectNodeInstallationRuntime({ prefix, instance: "default", dataDirectory: directory, version: next.version }));
+    const after = await owner.projects.get("live");
+    assert.equal(after.runtime.status, "running", JSON.stringify(after.runtime));
+    assert.equal(after.runtime.url, served.runtime.url);
+    assert.equal(await (await fetch(`http://${address}/`)).text(), pid, "the same process still serves");
+    assert.equal(await greeting(), pid);
+  } catch (error) { console.error(JSON.stringify(logs.filter(entry => entry.stream === "stderr").slice(-20), null, 2)); throw error; } finally {
     await Effect.runPromise(Scope.close(scope, Exit.void));
     await rm(directory, { recursive: true, force: true });
   }

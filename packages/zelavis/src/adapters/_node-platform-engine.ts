@@ -1,4 +1,5 @@
 import { isUnknown, optional, objectFields, recordOf, parseJson } from "../core/json-validation.js";
+import { requestConnectionUpgrade, setRequestConnectionUpgrade } from "../core/runtime/connection-upgrade.js";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Effect, Exit, Scope } from "effect";
@@ -209,7 +210,9 @@ export const prepare = Effect.fn("PlatformEngine.prepare")(function* (configurat
           return Promise.resolve(new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } }));
         }
         const headers = new Headers(request.headers); headers.delete(NODE_RUNTIME_PREVIEW_ID); headers.delete(NODE_RUNTIME_PREVIEW_KEY);
-        return previewFetch.get(projectId)?.(new Request(request, { headers })) ?? Promise.resolve(new Response("Preview unavailable.", { status: 503 }));
+        const visit = new Request(request, { headers });
+        setRequestConnectionUpgrade(visit, requestConnectionUpgrade(request));
+        return previewFetch.get(projectId)?.(visit) ?? Promise.resolve(new Response("Preview unavailable.", { status: 503 }));
       };
       return { runtime: { fetch: (request, context) => {
         // Conversion coordinates Project traffic and lifecycle changes, never
