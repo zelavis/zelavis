@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import { IntegrationFailure, integration, present, integrationValue, unwrapFailure } from "../core/runtime/effect-boundary.js";
 import type { Server } from "node:http";
 import { createNodeHttpServer } from "../adapters/network/node-http.js";
+import { closeUpgradedConnections } from "../adapters/network/_node-connection-upgrade.js";
 import type { Zelavis } from "../index.js";
 
 export const node = true;
@@ -40,6 +41,8 @@ export function closeNodeServer(
       }
     });
     server.closeIdleConnections();
+    // The grace period is for requests that will finish. An open WebSocket will not, and its client reconnects.
+    closeUpgradedConnections(server);
   }));
 }
 

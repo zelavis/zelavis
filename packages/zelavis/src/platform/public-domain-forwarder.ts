@@ -4,6 +4,7 @@ import { normalizeProjectDomainHostname, PROJECT_DOMAIN_PROBE_PATH } from "../ed
 import type { ZelavisEdgeRouteStore } from "../edge/routes.js";
 import { integrationValue, unwrapIntegrationResult, presentProtocol, present, integration, IntegrationFailure } from "../core/runtime/effect-boundary.js";
 import { Effect, Option, Schema } from "effect";
+import { requestConnectionUpgrade } from "../core/runtime/connection-upgrade.js";
 /**
  * Forwards public traffic on a verified domain to the Project that owns it.
  *
@@ -330,9 +331,11 @@ export function forwardProjectSiteRequest(
     ? AbortSignal.any([request.signal, timeout])
     : timeout;
 
-  let response: Response;
+  // A WebSocket handshake passed the same admission and header policy as a page; only the way to the application differs.
+  const upgrade = auth ? undefined : requestConnectionUpgrade(request);
+  let response: Response | undefined;
   try {
-    response = unwrapIntegrationResult(yield* Effect.result(integrationValue((options.fetchSite ?? fetch)(target, {
+    response = unwrapIntegrationResult(yield* Effect.result(integrationValue(upgrade ? upgrade.connect(target, headers, signal) : (options.fetchSite ?? fetch)(target, {
       method: auth ? "POST" : request.method,
       headers,
       redirect: "manual",
@@ -353,6 +356,8 @@ export function forwardProjectSiteRequest(
     if (auth) return siteUnavailable;
     throw cause;
   }
+  // The visitor and the application are joined. The listener that joined them sends no response, whatever this says.
+  if (!response) return { status: 204, body: null };
 
   if (auth === "app" && path === `${PROJECT_AUTH_API}/app/mcp` &&
       request.headers.get("mcp-method") === "subscriptions/listen" &&

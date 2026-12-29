@@ -40,6 +40,9 @@ function getRequestProtocol(request: IncomingMessage): string {
     ?.trim();
 
   if (forwardedProtocol) {
+    // A proxy may name a WebSocket handshake by its own scheme (Traefik does). It is an HTTP request to the same origin.
+    if (forwardedProtocol === "wss") return "https";
+    if (forwardedProtocol === "ws") return "http";
     return forwardedProtocol;
   }
 

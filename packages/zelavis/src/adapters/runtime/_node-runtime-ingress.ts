@@ -130,6 +130,8 @@ export function createNodeRuntimeIngress(options: {
       const target = new URL(options.target());
       if (target.protocol !== "http:" || target.username || target.password || target.pathname !== "/" || target.search || target.hash) throw new Error("Ingress requires a private HTTP engine origin.");
       const upstream = connect(Number(target.port || 80), target.hostname);
+      // Small frequent messages must not wait to fill a packet, nor an idle tunnel outlive a peer that vanished.
+      for (const socket of [client as Socket, upstream]) { socket.setNoDelay(true); socket.setKeepAlive(true, 30_000); }
       let released = false;
       const done = () => { if (!released) { released = true; release(); } };
       // Upgrade tunnels drain only when both ends close. An update timeout

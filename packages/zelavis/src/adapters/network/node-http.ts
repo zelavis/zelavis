@@ -1,10 +1,13 @@
-import { createServer } from "node:http";
+import { createServer, ServerResponse } from "node:http";
 import * as Effect from "effect/Effect";
 import { integration } from "../../core/runtime/effect-boundary.js";
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
+import type { Duplex } from "node:stream";
 import type { ZelavisServerRuntime } from "../../core/runtime/contracts.js";
 import { sendNodeLikeResponse, toNodeLikeWebRequest } from "./node-http-shared.js";
 import { normalizeClientAddress, setRequestClientAddress } from "../../core/runtime/client-address.js";
+import { setRequestConnectionUpgrade } from "../../core/runtime/connection-upgrade.js";
+import { createNodeConnectionUpgrade, isWebSocketHandshake } from "./_node-connection-upgrade.js";
 
 /**
  * Connection budgets for a directly exposed Node HTTP server.
@@ -102,56 +105,76 @@ export function createNodeHttpServer<TService = unknown>(
   runtime: Pick<ZelavisServerRuntime<TService>, "fetch">,
   addressing: NodeHttpClientAddressOptions = {},
 ): Server {
-  const server = createServer(
-    (request: IncomingMessage, response: ServerResponse) => {
-      // Let handlers observe the client going away instead of finishing work
-      // for a socket that is already closed.
-      //
-      // The signal is driven from the *response*, not the request:
-      // `IncomingMessage` emits `close` as soon as its stream is fully read and
-      // destroyed, which for any request carrying a body happens the moment the
-      // dispatcher parses it — long before the handler is done. Aborting there
-      // cancelled every POST/PUT/PATCH handler that awaited outbound work.
-      // `ServerResponse` emits `close` when the response finishes or the
-      // connection drops, so a premature close is the real disconnect signal.
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      const abortIfUnfinished = () => {
-        if (!response.writableFinished) abort();
-      };
-      request.once("aborted", abort);
-      response.once("close", abortIfUnfinished);
+  const handle = (request: IncomingMessage, response: ServerResponse, handshake?: { readonly client: Duplex; readonly head: Buffer }) => {
+    // Let handlers observe the client going away instead of finishing work
+    // for a socket that is already closed.
+    //
+    // The signal is driven from the *response*, not the request:
+    // `IncomingMessage` emits `close` as soon as its stream is fully read and
+    // destroyed, which for any request carrying a body happens the moment the
+    // dispatcher parses it — long before the handler is done. Aborting there
+    // cancelled every POST/PUT/PATCH handler that awaited outbound work.
+    // `ServerResponse` emits `close` when the response finishes or the
+    // connection drops, so a premature close is the real disconnect signal.
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const abortIfUnfinished = () => {
+      if (!response.writableFinished) abort();
+    };
+    request.once("aborted", abort);
+    response.once("close", abortIfUnfinished);
 
-      Effect.runFork(Effect.gen(function* () {
-        const webRequest = yield* integration(() => toNodeLikeWebRequest(request, {
-          signal: controller.signal,
-        })).pipe(
-          Effect.map((value) => ({ value })),
-          // Malformed request line, path, or headers: the request could not even
-          // be represented, so this is a client error.
-          Effect.catchCause(() => Effect.sync(() => { failClosed(response, 400); return undefined; })),
-        );
-        if (!webRequest) return;
-        setRequestClientAddress(webRequest.value, nodeClientAddress(request, addressing));
-
-        yield* Effect.gen(function* () {
-          const webResponse = yield* integration(() => runtime.fetch(webRequest.value, {
-            platform: { node: { request, response } },
-          }));
-          yield* integration(() => sendNodeLikeResponse(response, webResponse, request.method ?? "GET"));
-        }).pipe(
-          // Lifecycle hooks, principal resolution, and response streaming can all
-          // throw outside the dispatcher's own error mapping. Without this the
-          // client receives nothing and the process takes an unhandled rejection.
-          Effect.catchCause(() => Effect.sync(() => failClosed(response, 500))),
-          Effect.ensuring(Effect.sync(() => {
-            request.off("aborted", abort);
-            response.off("close", abortIfUnfinished);
-          })),
-        );
+    Effect.runFork(Effect.gen(function* () {
+      const webRequest = yield* integration(() => toNodeLikeWebRequest(request, {
+        signal: controller.signal,
+      })).pipe(
+        Effect.map((value) => ({ value })),
+        // Malformed request line, path, or headers: the request could not even
+        // be represented, so this is a client error.
+        Effect.catchCause(() => Effect.sync(() => { failClosed(response, 400); return undefined; })),
+      );
+      if (!webRequest) return;
+      setRequestClientAddress(webRequest.value, nodeClientAddress(request, addressing));
+      // Once joined, the connection belongs to the application: nothing here may write to it, or end the request for it.
+      let joined = false;
+      if (handshake) setRequestConnectionUpgrade(webRequest.value, createNodeConnectionUpgrade(server, handshake.client, handshake.head, () => {
+        joined = true;
+        response.off("close", abortIfUnfinished);
+        response.detachSocket(request.socket);
       }));
-    },
-  );
+
+      yield* Effect.gen(function* () {
+        const webResponse = yield* integration(() => runtime.fetch(webRequest.value, {
+          platform: { node: { request, response } },
+        }));
+        if (joined) return;
+        yield* integration(() => sendNodeLikeResponse(response, webResponse, request.method ?? "GET"));
+      }).pipe(
+        // Lifecycle hooks, principal resolution, and response streaming can all
+        // throw outside the dispatcher's own error mapping. Without this the
+        // client receives nothing and the process takes an unhandled rejection.
+        Effect.catchCause(() => Effect.sync(() => { if (!joined) failClosed(response, 500); })),
+        Effect.ensuring(Effect.sync(() => {
+          request.off("aborted", abort);
+          response.off("close", abortIfUnfinished);
+        })),
+      );
+    }));
+  };
+  // Without this every `Upgrade` offer would arrive as an upgrade, including ones a server is free to ignore.
+  const server = createServer({ shouldUpgradeCallback: isWebSocketHandshake }, (request, response) => handle(request, response));
+  server.on("upgrade", (request, client, head) => {
+    // Node leaves an upgraded socket without an error handler, and a visitor may vanish at any moment.
+    client.on("error", () => client.destroy());
+    // Node 24.0 to 24.8 has no `shouldUpgradeCallback`. The body of such a request can no longer be read here.
+    if (!isWebSocketHandshake(request)) { client.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
+    // Until an application takes the connection over, the handshake is a request like any other and gets a normal response.
+    const response = new ServerResponse(request);
+    response.shouldKeepAlive = false;
+    response.assignSocket(request.socket);
+    response.once("finish", () => client.end());
+    handle(request, response, { client, head });
+  });
 
   server.headersTimeout = ZELAVIS_NODE_HTTP_TIMEOUTS.headersTimeout;
   server.requestTimeout = ZELAVIS_NODE_HTTP_TIMEOUTS.requestTimeout;

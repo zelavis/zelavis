@@ -197,6 +197,26 @@ Server frontend fields:
 - `portEnv`: optional environment-variable name through which Zelavis supplies
   the listening port; defaults to `PORT`.
 
+A server frontend, and the web process of a recipe Project, may accept
+WebSockets on the same port. Zelavis forwards the handshake from the Project's
+verified domain or preview, then passes messages through unchanged in both
+directions. In the application, check the `Origin` header before accepting a
+connection. As for pages, Zelavis removes the Platform's cookies and any
+`Authorization` header, so authenticate a visitor with your site's own cookies
+or in the first message.
+
+- An application that declines the handshake answers with an ordinary HTTP
+  response, which the visitor receives. It has 30 seconds to answer.
+- Of the application's handshake headers, the visitor receives only those that
+  start with `Sec-WebSocket-`. Set cookies on a page instead.
+- Zelavis sets no idle limit on an open connection. Stopping or updating the
+  Project or the Platform ends it, so clients must reconnect. An open
+  connection can hold back [a Platform update](/architecture/updates/).
+- One Platform listener carries at most 10,000 open connections. Further
+  handshakes are answered with `503`.
+- WebSockets are not available through the dashboard's Project proxy, for
+  Projects served by an HTTP pool, or when Zelavis runs on Bun.
+
 A frontend may contain only files, so `frontend` is the one kind exempt from
 the general requirement for `"type": "module"` and `"exports"`. A frontend
 listed in the Marketplace has additional integration requirements, including

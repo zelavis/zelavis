@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { ZelavisEdgePreviewHost } from "../../edge/previews.js";
 import { requestClientAddress, setRequestClientAddress } from "../../core/runtime/client-address.js";
+import { requestConnectionUpgrade, setRequestConnectionUpgrade } from "../../core/runtime/connection-upgrade.js";
 import { createNodeHttpServer } from "./node-http.js";
 import { evaluate, integration, IntegrationFailure, present, presentOperations } from "../../core/runtime/effect-boundary.js";
 import { closeNodeServer } from "../../runtimes/node.js";
@@ -18,6 +19,7 @@ export function createNodeEdgePreviewHost(host: string): ZelavisEdgePreviewHost 
           const url = new URL(request.url); url.protocol = "http:";
           const rebuilt = new Request(url, request);
           setRequestClientAddress(rebuilt, requestClientAddress(request));
+          setRequestConnectionUpgrade(rebuilt, requestConnectionUpgrade(request));
           return rebuilt;
         });
         return yield* integration(() => fetch(rewritten));

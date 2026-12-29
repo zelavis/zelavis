@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import type { Server } from "node:http";
 import { Deferred, Effect } from "effect";
 import { createNodeHttpServer } from "./network/node-http.js";
+import { closeUpgradedConnections } from "./network/_node-connection-upgrade.js";
 import type { ZelavisServerRuntime } from "../core/runtime/contracts.js";
 import { createRuntimeAdmission } from "../core/runtime/admission.js";
 import { evaluate, integration, IntegrationFailure, present, describeFailure, type TaggedFailure } from "../core/runtime/effect-boundary.js";
@@ -59,6 +60,8 @@ const run = Effect.gen(function* () {
     if (server?.listening) yield* Effect.callback<void, IntegrationFailure>(resume => {
       server!.close(error => resume(error ? Effect.fail(new IntegrationFailure(error)) : Effect.void));
       server!.closeIdleConnections();
+      // The ingress holds a permit for every joined connection, so a handover only gets here once they have all ended.
+      if (reason !== "handover") closeUpgradedConnections(server!);
     });
     yield* active.close(reason);
     if (releaseOwnership) yield* releaseOwnership;
