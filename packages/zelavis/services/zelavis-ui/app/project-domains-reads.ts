@@ -64,7 +64,8 @@ export const readProjectDomainsWorkspace = (context: Pick<ServerRequestContext, 
     } }), catch: error => error });
     if (!response.ok) {
       requiresLogin ||= response.status === 401;
-      throw new Error(response.status === 401 ? "Sign in to manage domains for this Project." : `Domains request failed (${response.status}).`);
+      // A failure rather than a throw, so that optional reads can go on without their answer.
+      return yield* Effect.fail(new Error(response.status === 401 ? "Sign in to manage domains for this Project." : `Domains request failed (${response.status}).`));
     }
     if (!response.body) return yield* Effect.fail(new Error("Domains response has no body"));
     return yield* Effect.acquireUseRelease(
