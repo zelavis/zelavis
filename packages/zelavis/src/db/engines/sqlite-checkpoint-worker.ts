@@ -15,8 +15,14 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { parentPort } from "node:worker_threads";
 
-/** How often every open file is checkpointed. */
+/** How often the checkpointer wakes to fold one staggered slot of open files. */
 const TICK_MILLIS = 100;
+
+/**
+ * Stagger buckets across ticks so multiple shards/replicas receiving identical
+ * writes do not flush their WALs on the exact same tick.
+ */
+const STAGGER_SLOTS = 4;
 
 /** At most this many files are checkpointed by one process; more are reported and left to their backstop. */
 const MAX_FILES = 4096;
@@ -102,8 +108,15 @@ if (port) {
     }
   };
 
+  let tick = 0;
   const timer = setInterval(() => {
+    const slot = tick % STAGGER_SLOTS;
+    tick += 1;
+    // When only one file is open, checkpoint on every tick; with multiple shards/replicas,
+    // stagger across `STAGGER_SLOTS` so WAL syncs spread evenly rather than bursting together.
+    const stagger = files.size > 1;
     for (const [id, held] of files) {
+      if (stagger && (id % STAGGER_SLOTS) !== slot) continue;
       // A checkpoint with no log would have SQLite create one (and its index) just to find it empty.
       if (!existsSync(held.wal)) continue;
       try {

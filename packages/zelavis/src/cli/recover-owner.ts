@@ -1,9 +1,8 @@
-import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
 import { acquireLocalDataOwnership } from "../adapters/runtime/_local-ownership.js";
 import { createNodeMasterSecretProvider, installedLegacyMasterSecretReader } from "../adapters/storage/_node-master-secret.js";
-import { createLocalSqliteSystemStore } from "../adapters/storage/_sqlite-system-store.js";
+import { openPlatformSystemStore } from "../adapters/storage/_platform-system-store.js";
 import {
   recoverPlatformOwner,
   type RecoverPlatformOwnerResult,
@@ -137,17 +136,14 @@ export function runRecoverOwnerCommand(
     const dataDirectory = resolveCliDataDirectory(parsed.dataDirectory);
     const configDirectory = parsed.configDirectory ? resolve(parsed.configDirectory) : undefined;
     const identityShardsDir = join(dataDirectory, "identity-database", "shards");
-    const storeFile = join(dataDirectory, "system", "zelavis.sqlite");
-
-    const hasStore = yield* integration(() => stat(storeFile).then((s) => s.isFile())).pipe(
-      Effect.orElseSucceed(() => false),
-    );
-    if (!hasStore) {
-      return yield* new IntegrationFailure(new Error(`No Platform System Store found at ${storeFile}.`));
-    }
 
     const lease = yield* integration(() => acquireLocalDataOwnership(dataDirectory, "maintenance"));
-    const store = createLocalSqliteSystemStore({ filename: storeFile });
+    const openedStore = yield* integration(() => openPlatformSystemStore(dataDirectory, { create: false }));
+    if (!openedStore) {
+      yield* Effect.orDie(integration(() => lease.release()));
+      return yield* new IntegrationFailure(new Error(`No Platform System Store found in ${dataDirectory}.`));
+    }
+    const store = openedStore.store;
     const provider = createNodeMasterSecretProvider({
       dataDirectory,
       ...(configDirectory ? { configDirectory } : {}),
@@ -206,7 +202,7 @@ export function runRecoverOwnerCommand(
       Effect.ensuring(
         integration(() => Promise.resolve(identityDb?.close())).pipe(
           Effect.orElseSucceed(() => undefined),
-          Effect.ensuring(integration(() => Promise.resolve(store.close?.())).pipe(Effect.orElseSucceed(() => undefined))),
+          Effect.ensuring(integration(() => openedStore.close()).pipe(Effect.orElseSucceed(() => undefined))),
           Effect.ensuring(integration(() => lease.release()).pipe(Effect.orElseSucceed(() => undefined))),
         ),
       ),

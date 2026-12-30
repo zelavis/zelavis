@@ -8,11 +8,13 @@ import {
   type ZelavisServerErrorStatusRule,
   type ZelavisEndpointGroup,
   type ZelavisRuntimeService,
+  type ZelavisServerRoute,
 } from "../core/index.js";
 import { STORAGE_ENGINES } from "./storage-engine.js";
 import { RESTORE_MODES } from "./backup.js";
 import { followerFailureBody } from "./leader.js";
-import { APP_TENANT_ID, AUTH_TENANT_ID, LEGACY_AUTH_SETTINGS_TENANT_ID, SERVICE_TENANT_PREFIX } from "./naming.js";
+import { APP_TENANT_ID, AUTH_TENANT_ID, LEGACY_AUTH_SETTINGS_TENANT_ID, SERVICE_TENANT_PREFIX, SYSTEM_TENANT_ID } from "./naming.js";
+import { collectionToSystemNamespace } from "./system-store.js";
 import type { AggregateDefinition } from "./aggregates.js";
 import type { ImportSource } from "./imports.js";
 import type { MergeResolution } from "./branch-merge.js";
@@ -106,9 +108,182 @@ function mayChooseTenant(principal: ZelavisPrincipal | undefined): boolean {
   if (!principal) return false;
   // A wildcard holds every permission, exactly as the dispatcher reads one.
   const holds = (permission: string) =>
-    permission === "database.inspect" || permission === "*";
+    permission === "database.inspect" || permission === "server.database.inspect" || permission === "*";
   if (principal.permissions?.some(holds)) return true;
   return Boolean(principal.grants?.some((grant) => holds(grant.permission)));
+}
+
+const SYSTEM_SENSITIVE_KEY =
+  /secret|password|credential|token|private[-_]?key|master[-_]?key|api[-_]?key|encrypted|authorization[-_]?flow|authority|signing|bearer/u;
+
+function redactJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactJsonValue);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, child]) => [
+        key,
+        SYSTEM_SENSITIVE_KEY.test(key.toLowerCase()) ? "[redacted]" : redactJsonValue(child),
+      ]),
+    );
+  }
+  return value;
+}
+
+function redactSystemDocument<D extends { readonly id: string; readonly data: JsonObject }>(doc: D): D {
+  const data = doc.data as Record<string, unknown>;
+  const ns = typeof data.namespace === "string" ? data.namespace : "";
+  const key = typeof data.key === "string" ? data.key : doc.id;
+  const wholeRedacted =
+    SYSTEM_SENSITIVE_KEY.test(`${ns}:${key}`.toLowerCase()) ||
+    (ns === "zelavis.platform.auth" && key.startsWith("session:"));
+  const redactedData: JsonObject = wholeRedacted
+    ? ({ ...data, value: "[redacted]" } as JsonObject)
+    : (redactJsonValue(data) as JsonObject);
+  return { ...doc, data: redactedData };
+}
+
+function readOnlySystemTenantError(): never {
+  throw new TenantNotPermitted("The Platform System Store tenant is read-only through the Database API.");
+}
+
+const guardedDatabaseCache = new WeakMap<DatabaseRuntimeApi, DatabaseRuntimeApi>();
+
+function guardDatabaseForHttp(database: DatabaseRuntimeApi): DatabaseRuntimeApi {
+  if (!database || typeof database.forTenant !== "function") return database;
+  const cached = guardedDatabaseCache.get(database);
+  if (cached) return cached;
+  const deny = (): never => readOnlySystemTenantError();
+  const isSystem = (tenantId: string) => tenantOfPartition(tenantId) === SYSTEM_TENANT_ID;
+
+  const wrapped: DatabaseRuntimeApi = {
+    ...database,
+    branchTenant: (sourceTenant, targetTenant, options) => {
+      if (isSystem(sourceTenant) || isSystem(targetTenant)) readOnlySystemTenantError();
+      return database.branchTenant(sourceTenant, targetTenant, options);
+    },
+    mergeBranch: (branchTenant, options) => {
+      if (isSystem(branchTenant)) readOnlySystemTenantError();
+      return database.mergeBranch(branchTenant, options);
+    },
+    dropTenant: (tenantId) => {
+      if (isSystem(tenantId)) readOnlySystemTenantError();
+      return database.dropTenant(tenantId);
+    },
+    restoreTenantBackup: (tenantId, backup, options) => {
+      if (isSystem(tenantId)) readOnlySystemTenantError();
+      return database.restoreTenantBackup(tenantId, backup, options);
+    },
+    forTenant: (tenantId) => {
+      const tenant = database.forTenant(tenantId);
+      if (!isSystem(tenantId)) return tenant;
+      return {
+        ...tenant,
+        documents: {
+          ...tenant.documents,
+          createCollection: deny,
+          dropCollection: deny,
+          insert: deny,
+          update: deny,
+          delete: deny,
+          write: deny,
+          transaction: deny,
+          rewrite: deny,
+          createIndex: deny,
+          dropIndex: deny,
+          setColumns: deny,
+          analyze: deny,
+          locate: deny,
+          embed: deny,
+          findById: (input) =>
+            present(Effect.map(integration(() => tenant.documents.findById(input)), (doc) => (doc ? redactSystemDocument(doc) : undefined))),
+          findByIds: (input) =>
+            present(Effect.map(integration(() => tenant.documents.findByIds(input)), (docs) => docs.map(redactSystemDocument))),
+          findMany: (input) =>
+            present(Effect.map(integration(() => tenant.documents.findMany(input)), (docs) => docs.map(redactSystemDocument))),
+          findPage: (input) =>
+            present(Effect.map(integration(() => tenant.documents.findPage(input)), (page) => ({
+              ...page,
+              documents: page.documents.map(redactSystemDocument),
+            }))),
+          traverse: (input) =>
+            present(Effect.map(integration(() => tenant.documents.traverse(input)), (result) => ({
+              ...result,
+              documents: result.documents.map(redactSystemDocument),
+            }))),
+        },
+        kv: {
+          ...tenant.kv,
+          set: deny,
+          remove: deny,
+          clear: deny,
+          write: deny,
+          get: (namespace, key) =>
+            present(Effect.map(integration(() => tenant.kv.get(namespace, key)), (entry) =>
+              entry
+                ? {
+                    ...entry,
+                    value: SYSTEM_SENSITIVE_KEY.test(`${namespace}:${key}`.toLowerCase())
+                      ? ({ redacted: "[redacted]" } as JsonObject)
+                      : (redactJsonValue(entry.value) as JsonObject),
+                  }
+                : undefined,
+            )),
+          scan: (namespace, options) =>
+            present(Effect.map(integration(() => tenant.kv.scan(namespace, options)), (page) => ({
+              ...page,
+              entries: page.entries.map((entry) => ({
+                ...entry,
+                value: SYSTEM_SENSITIVE_KEY.test(`${namespace}:${entry.key}`.toLowerCase())
+                  ? ({ redacted: "[redacted]" } as JsonObject)
+                  : (redactJsonValue(entry.value) as JsonObject),
+              })),
+            }))),
+        },
+        events: {
+          ...tenant.events,
+          read: (input) =>
+            present(Effect.map(integration(() => tenant.events.read(input)), (page) => ({
+              ...page,
+              events: page.events.map((event) => ({
+                ...event,
+                payload: redactJsonValue(event.payload) as JsonObject,
+              })),
+            }))),
+        },
+        schemas: {
+          ...tenant.schemas,
+          save: deny,
+          activate: deny,
+          import: deny,
+        },
+        aggregates: {
+          ...tenant.aggregates,
+          define: deny,
+          drop: deny,
+        },
+        imports: {
+          ...tenant.imports,
+          run: deny,
+        },
+        projections: {
+          ...tenant.projections,
+          run: deny,
+          rebuild: deny,
+        },
+        entities: {
+          ...tenant.entities,
+          send: deny,
+          cancel: deny,
+        },
+        outbox: {
+          ...tenant.outbox,
+          emit: deny,
+        },
+      };
+    },
+  };
+  guardedDatabaseCache.set(database, wrapped);
+  return wrapped;
 }
 
 function databaseTenantIsVisible(tenantId: string): boolean {
@@ -175,6 +350,9 @@ function readTenantId(value: unknown, principal?: ZelavisPrincipal): string {
   }
   const tenantId = requested ?? own;
   if (!tenantId) throw new TypeError("A Tenant ID is required.");
+  if (tenantOfPartition(tenantId) === SYSTEM_TENANT_ID && !mayChooseTenant(principal)) {
+    throw new TenantNotPermitted("Inspecting the Platform System Store tenant requires database inspect authority.");
+  }
   return requireVisibleDatabaseTenant(tenantId);
 }
 
@@ -1987,11 +2165,14 @@ function defineDatabaseRootService(
               const collections = yield* integration(() => service.forTenant(tenantId).documents.listCollections());
               for (const collection of [...collections].sort((left, right) =>
                 left.name.localeCompare(right.name))) {
+                const displayName = tenantId === SYSTEM_TENANT_ID
+                  ? collectionToSystemNamespace(collection.name)
+                  : collection.name;
                 items.push({
                   // The Tenant travels in the route state, so opening a table
                   // opens the one that was listed rather than a same-named
                   // table belonging to somebody else.
-                  title: several ? `${tenantId} · ${collection.name}` : collection.name,
+                  title: several ? `${tenantId} · ${displayName}` : displayName,
                   path: "/database",
                   pageLabel: "Database",
                   search: { databaseTenant: tenantId, databaseTable: collection.name },
@@ -2084,6 +2265,15 @@ function defineDatabaseRootService(
  * the low-level runtime convenient without reintroducing a nested service
  * graph.
  */
+function wrapRoutesWithGuard(
+  routes: readonly ZelavisServerRoute<DatabaseRuntimeApi>[] | undefined,
+): readonly ZelavisServerRoute<DatabaseRuntimeApi>[] {
+  return (routes ?? []).map((route) => ({
+    ...route,
+    handler: (ctx) => route.handler({ ...ctx, service: guardDatabaseForHttp(ctx.service) }),
+  }));
+}
+
 export function defineDatabaseService(
   database: DatabaseRuntimeApi,
 ): DatabaseServiceDefinition {
@@ -2100,18 +2290,20 @@ export function defineDatabaseService(
   return {
     ...root,
     api: {
-      v1: [
-        ...(root.api?.v1 ?? []),
-        ...children.flatMap((child) =>
-          (child.api?.v1 ?? []).map((route) => ({
-            ...route,
-            path: `/${[child.basePath ?? child.name, route.path]
-              .map((part) => trimEnds(part, "/"))
-              .filter(Boolean)
-              .join("/")}`,
-          })),
-        ),
-      ],
+      v1: wrapRoutesWithGuard(
+        [
+          ...(root.api?.v1 ?? []),
+          ...children.flatMap((child) =>
+            (child.api?.v1 ?? []).map((route) => ({
+              ...route,
+              path: `/${[child.basePath ?? child.name, route.path]
+                .map((part) => trimEnds(part, "/"))
+                .filter(Boolean)
+                .join("/")}`,
+            })),
+          ),
+        ],
+      ),
     },
   };
 }
@@ -2136,7 +2328,7 @@ export function defineDatabaseEndpointGroups(
     {
       id: "database",
       basePath: root.basePath,
-      api: root.api,
+      api: { v1: wrapRoutesWithGuard(root.api?.v1) },
       context: database,
       authenticators: root.authenticators,
       origin,
@@ -2146,7 +2338,7 @@ export function defineDatabaseEndpointGroups(
       basePath: [root.basePath, child.basePath ?? child.name]
         .filter(Boolean)
         .join("/"),
-      api: child.api,
+      api: { v1: wrapRoutesWithGuard(child.api?.v1) },
       context: database,
       authenticators: child.authenticators,
       origin,

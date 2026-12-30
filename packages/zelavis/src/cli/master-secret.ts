@@ -3,8 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { Effect } from "effect";
 import { acquireLocalDataOwnership } from "../adapters/runtime/_local-ownership.js";
 import { createNodeMasterSecretProvider, installedLegacyMasterSecretReader } from "../adapters/storage/_node-master-secret.js";
-import { createLocalSqliteSystemStore } from "../adapters/storage/_sqlite-system-store.js";
-import { evaluate, integration, IntegrationFailure, present } from "../core/runtime/effect-boundary.js";
+import { openPlatformSystemStore } from "../adapters/storage/_platform-system-store.js";
+import { evaluate, integration, integrationValue, IntegrationFailure, present } from "../core/runtime/effect-boundary.js";
 import { AUTH_TENANT_ID } from "../db/naming.js";
 import { openNodeDatabase, type OpenNodeDatabase } from "../db/node-host.js";
 import {
@@ -95,20 +95,13 @@ export function runMasterSecretCommand(args: readonly string[]): Promise<void> {
       dataDirectory,
       ...(configDirectory ? { configDirectory } : {}),
     });
-    const storeFile = join(dataDirectory, "system", "zelavis.sqlite");
-
-    const openStoreIfPresent = Effect.gen(function* () {
-      const exists = yield* integration(() => readFile(storeFile).then(() => true)).pipe(
-        Effect.orElseSucceed(() => false),
-      );
-      return exists ? createLocalSqliteSystemStore({ filename: storeFile }) : undefined;
-    });
+    const openStoreIfPresent = integration(() => openPlatformSystemStore(dataDirectory, { create: false }));
 
     if (parsed.subcommand === "status") {
-      const store = yield* openStoreIfPresent;
+      const opened = yield* openStoreIfPresent;
       const status = yield* Effect.gen(function* () {
-        return yield* integration(() => inspectPlatformMasterSecret(store, provider));
-      }).pipe(Effect.ensuring(integration(() => Promise.resolve(store?.close?.())).pipe(Effect.orElseSucceed(() => undefined))));
+        return yield* integration(() => inspectPlatformMasterSecret(opened?.store, provider));
+      }).pipe(Effect.ensuring(integration(() => opened?.close()).pipe(Effect.orElseSucceed(() => undefined))));
 
       if (parsed.json) {
         console.log(JSON.stringify(status, null, 2));
@@ -164,10 +157,11 @@ export function runMasterSecretCommand(args: readonly string[]): Promise<void> {
       const sourcePath = resolve(parsed.from);
       const raw = yield* integration(() => readFile(sourcePath, "utf8"));
       const payload = yield* integration(() => parseMasterSecretRecoveryPayload(raw));
-      const store = yield* openStoreIfPresent;
+      const opened = yield* openStoreIfPresent;
+      const store = opened?.store;
       yield* Effect.gen(function* () {
         if (store) {
-          const expected = yield* integration(() => store.get("platform", "master-secret-fingerprint"));
+          const expected = yield* integrationValue(store.get("platform", "master-secret-fingerprint"));
           if (typeof expected?.value === "string" && expected.value !== payload.fingerprint) {
             return yield* new IntegrationFailure(new MasterSecretCustodyError(
               "MISMATCH",
@@ -181,16 +175,17 @@ export function runMasterSecretCommand(args: readonly string[]): Promise<void> {
         if (!verify || (yield* integration(() => masterSecretFingerprint(verify))) !== payload.fingerprint) {
           return yield* new IntegrationFailure(new Error(`Master secret could not be verified after writing to ${provider.location}.`));
         }
-      }).pipe(Effect.ensuring(integration(() => Promise.resolve(store?.close?.())).pipe(Effect.orElseSucceed(() => undefined))));
+      }).pipe(Effect.ensuring(integration(() => opened?.close()).pipe(Effect.orElseSucceed(() => undefined))));
       console.log(`Master secret restored into ${provider.kind} custody (${provider.location}, fingerprint ${payload.fingerprint.slice(0, 12)}…).`);
       return;
     }
 
     if (parsed.subcommand === "rotate") {
-      const store = yield* openStoreIfPresent;
-      if (!store) {
-        return yield* new IntegrationFailure(new Error(`No Platform System Store found at ${storeFile}.`));
+      const opened = yield* openStoreIfPresent;
+      if (!opened) {
+        return yield* new IntegrationFailure(new Error(`No Platform System Store found in ${dataDirectory}.`));
       }
+      const store = opened.store;
       const lease = yield* integration(() => acquireLocalDataOwnership(dataDirectory, "maintenance"));
       attachMasterSecretProvider(store, provider, yield* installedLegacyMasterSecretReader());
       let identityDb: OpenNodeDatabase | undefined;
@@ -244,7 +239,7 @@ export function runMasterSecretCommand(args: readonly string[]): Promise<void> {
         Effect.ensuring(
           integration(() => Promise.resolve(identityDb?.close())).pipe(
             Effect.orElseSucceed(() => undefined),
-            Effect.ensuring(integration(() => Promise.resolve(store.close?.())).pipe(Effect.orElseSucceed(() => undefined))),
+            Effect.ensuring(integration(() => opened.close()).pipe(Effect.orElseSucceed(() => undefined))),
             Effect.ensuring(integration(() => lease.release()).pipe(Effect.orElseSucceed(() => undefined))),
           ),
         ),

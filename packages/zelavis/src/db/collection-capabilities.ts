@@ -16,7 +16,8 @@ import {
   type ZelavisLensProjection,
   type ZelavisResourceDescriptor,
 } from "../core/capabilities/index.js";
-import type { ZelavisAccessRequirement } from "../core/runtime/contracts.js";
+import type { ZelavisAccessRequirement, ZelavisPrincipal } from "../core/runtime/contracts.js";
+import { principalHasPermission } from "../core/runtime/request-dispatcher.js";
 import { integration, present } from "../core/runtime/effect-boundary.js";
 import type {
   Collection,
@@ -305,9 +306,16 @@ function documentEnvelopeSchema(dataSchema: Record<string, unknown>): Record<str
 function resolveCollectionAccess(
   mode: "read" | "write",
   exposure?: ZelavisInterfaceExposurePolicy,
-): ZelavisAccessRequirement | undefined {
+): ZelavisAccessRequirement | readonly ZelavisAccessRequirement[] | undefined {
   if (mode === "read" && exposure?.publicRead === true) {
     return undefined;
+  }
+  const hasOwnerField = typeof exposure?.ownerField === "string" && exposure.ownerField.length > 0;
+  if (mode === "read" && (exposure?.authenticatedRead === true || (hasOwnerField && exposure?.authenticatedRead !== false))) {
+    return [{ permissions: ["database.read"] }, { authenticated: true }];
+  }
+  if (mode === "write" && exposure?.authenticatedWrite === true) {
+    return [{ permissions: ["database.write"] }, { authenticated: true }];
   }
   if (exposure?.permissions && exposure.permissions.length > 0) {
     return { permissions: [...exposure.permissions] };
@@ -1158,17 +1166,38 @@ export function executeCollectionCapability(input: {
   readonly body: unknown;
   /** Optional pushed-down Lens projection (`fields`, `include`, `includeCursors`, and `format: "document" | "row"`). */
   readonly projection?: ZelavisLensProjection;
+  /** Verified caller principal for row-level ownership (`interfaces.ownerField`) enforcement. */
+  readonly principal?: ZelavisPrincipal;
   /** Optional caller authorization check before pushing down cross-collection relation filters or includes. */
   readonly canReadCollection?: (targetCollection: string) => Promise<boolean> | boolean;
 }): Promise<{ readonly status: number; readonly body: unknown }> {
   return present(
     Effect.gen(function* () {
-      const { tenant, schema, action } = input;
+      const { tenant, schema, action, principal } = input;
       const collection = schema.collection;
       const bodyObj =
         input.body && typeof input.body === "object" && !Array.isArray(input.body)
           ? (input.body as Record<string, unknown>)
           : {};
+      const rawOwnerField = schema.interfaces?.ownerField;
+      const ownerField = typeof rawOwnerField === "string" && rawOwnerField.trim().length > 0 ? rawOwnerField.trim() : undefined;
+      const isWriteAction = action === "create" || action === "update" || action === "delete";
+      const hasBroadPermission = isWriteAction
+        ? principalHasPermission(principal, "database.write")
+        : principalHasPermission(principal, "database.read");
+      const enforceRowOwnership = ownerField !== undefined && !hasBroadPermission && !(action !== "create" && action !== "update" && action !== "delete" && schema.interfaces?.publicRead === true);
+      if (enforceRowOwnership && (!principal || principal.type === "anonymous")) {
+        throw new CollectionCapabilityExecutionError(401, "Authentication is required.");
+      }
+      const ownerId = enforceRowOwnership ? principal!.id : undefined;
+      const ownerWhere: readonly DocumentFilter[] =
+        enforceRowOwnership && ownerField !== undefined && ownerId !== undefined
+          ? [{ path: ownerField, op: "eq", value: ownerId } as DocumentFilter]
+          : [];
+      const isOwnedDoc = (doc: { readonly data?: unknown }): boolean => {
+        if (!enforceRowOwnership || ownerField === undefined || ownerId === undefined) return true;
+        return isRecord(doc.data) && doc.data[ownerField] === ownerId;
+      };
       const declarations = deriveDeclarations(schema.version, schema.fields);
       const bodySelect = Array.isArray(bodyObj.select)
         ? bodyObj.select.filter((item): item is string => typeof item === "string")
@@ -1358,6 +1387,7 @@ export function executeCollectionCapability(input: {
           const page = yield* integration(() =>
             tenant.documents.findPage({
               collection,
+              ...(ownerWhere.length > 0 ? { where: [...ownerWhere] } : {}),
               limit,
               ...(afterCursor ? { after: afterCursor as DocumentCursor } : {}),
               ...(orderByField ? { orderBy: [{ path: orderByField, direction }] } : {}),
@@ -1379,6 +1409,7 @@ export function executeCollectionCapability(input: {
         const rawDocs = yield* integration(() =>
           tenant.documents.findMany({
             collection,
+            ...(ownerWhere.length > 0 ? { where: [...ownerWhere] } : {}),
             limit,
             ...(offset !== undefined ? { offset } : {}),
             ...(orderByField ? { orderBy: [{ path: orderByField, direction }] } : {}),
@@ -1402,7 +1433,7 @@ export function executeCollectionCapability(input: {
               : { documents: [] },
           );
         }
-        const where = [...eqFilters, ...rawWhere, ...rel.filters];
+        const where = [...eqFilters, ...rawWhere, ...rel.filters, ...ownerWhere];
         const rawLimit = typeof bodyObj.limit === "number"
           ? bodyObj.limit
           : typeof bodyObj.first === "number"
@@ -1459,22 +1490,33 @@ export function executeCollectionCapability(input: {
           tenant.documents.findById({
             collection,
             id: input.id!,
-            ...(selectFields ? { select: selectFields } : {}),
+            ...(selectFields && !enforceRowOwnership ? { select: selectFields } : {}),
           }),
         );
-        if (!doc) {
+        if (!doc || !isOwnedDoc(doc)) {
           throw new CollectionCapabilityExecutionError(404, `Document "${input.id}" not found in "${collection}".`);
         }
-        const expanded = yield* attachIncludedRelations([doc as unknown as Record<string, unknown>]);
+        const projected = selectFields && enforceRowOwnership
+          ? (yield* integration(() => tenant.documents.findById({ collection, id: input.id!, select: selectFields }))) ?? doc
+          : doc;
+        const expanded = yield* attachIncludedRelations([projected as unknown as Record<string, unknown>]);
         return finish(200, expanded[0]!);
       }
 
       if (action === "create") {
-        const data = bodyObj.data;
-        if (!data || typeof data !== "object" || Array.isArray(data)) {
+        const rawData = bodyObj.data;
+        if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) {
           throw new CollectionCapabilityExecutionError(400, "Request body must contain a `data` object.");
         }
-        const validation = yield* integration(() => tenant.schemas.validate(collection, data as JsonObject));
+        const dataRecord: Record<string, unknown> = { ...(rawData as Record<string, unknown>) };
+        if (enforceRowOwnership && ownerField !== undefined && ownerId !== undefined) {
+          if (dataRecord[ownerField] !== undefined && dataRecord[ownerField] !== ownerId) {
+            throw new CollectionCapabilityExecutionError(403, "Cannot create a document owned by another account.");
+          }
+          dataRecord[ownerField] = ownerId;
+        }
+        const data = dataRecord as JsonObject;
+        const validation = yield* integration(() => tenant.schemas.validate(collection, data));
         if (!validation.valid) {
           throw new CollectionCapabilityExecutionError(
             400,
@@ -1501,7 +1543,7 @@ export function executeCollectionCapability(input: {
             ...(typeof bodyObj.idempotencyKey === "string" && bodyObj.idempotencyKey.length > 0
               ? { idempotencyKey: bodyObj.idempotencyKey }
               : {}),
-            data: data as JsonObject,
+            data,
           }),
         );
         return { status: 201, body: created };
@@ -1511,8 +1553,8 @@ export function executeCollectionCapability(input: {
         if (!input.id) {
           throw new CollectionCapabilityExecutionError(400, "Document ID is required.");
         }
-        const patchData = bodyObj.data;
-        if (!patchData || typeof patchData !== "object" || Array.isArray(patchData)) {
+        const rawPatchData = bodyObj.data;
+        if (!rawPatchData || typeof rawPatchData !== "object" || Array.isArray(rawPatchData)) {
           throw new CollectionCapabilityExecutionError(400, "Request body must contain a `data` object.");
         }
         const mode: "merge" | "replace" = bodyObj.mode === "replace" ? "replace" : "merge";
@@ -1520,10 +1562,21 @@ export function executeCollectionCapability(input: {
         if (!current) {
           throw new CollectionCapabilityExecutionError(404, `Document "${input.id}" not found in "${collection}".`);
         }
+        if (!isOwnedDoc(current)) {
+          throw new CollectionCapabilityExecutionError(403, "Cannot modify a document owned by another account.");
+        }
+        const patchRecord: Record<string, unknown> = { ...(rawPatchData as Record<string, unknown>) };
+        if (enforceRowOwnership && ownerField !== undefined && ownerId !== undefined) {
+          if (patchRecord[ownerField] !== undefined && patchRecord[ownerField] !== ownerId) {
+            throw new CollectionCapabilityExecutionError(403, "Cannot transfer document ownership to another account.");
+          }
+          if (mode === "replace") patchRecord[ownerField] = ownerId;
+        }
+        const patchData = patchRecord as JsonObject;
         const candidateData: JsonObject =
           mode === "replace"
-            ? (patchData as JsonObject)
-            : ({ ...current.data, ...(patchData as JsonObject) } as JsonObject);
+            ? patchData
+            : ({ ...current.data, ...patchData } as JsonObject);
         const validation = yield* integration(() => tenant.schemas.validate(collection, candidateData));
         if (!validation.valid) {
           throw new CollectionCapabilityExecutionError(
@@ -1535,7 +1588,7 @@ export function executeCollectionCapability(input: {
           tenant.documents.update({
             collection,
             id: input.id!,
-            data: patchData as JsonObject,
+            data: patchData,
             mode,
             ...(typeof bodyObj.expectedVersion === "number" ? { expectedVersion: bodyObj.expectedVersion } : {}),
             ...(typeof bodyObj.idempotencyKey === "string" ? { idempotencyKey: bodyObj.idempotencyKey } : {}),
@@ -1547,6 +1600,15 @@ export function executeCollectionCapability(input: {
       if (action === "delete") {
         if (!input.id) {
           throw new CollectionCapabilityExecutionError(400, "Document ID is required.");
+        }
+        if (enforceRowOwnership) {
+          const current = yield* integration(() => tenant.documents.findById({ collection, id: input.id! }));
+          if (!current) {
+            throw new CollectionCapabilityExecutionError(404, `Document "${input.id}" not found in "${collection}".`);
+          }
+          if (!isOwnedDoc(current)) {
+            throw new CollectionCapabilityExecutionError(403, "Cannot delete a document owned by another account.");
+          }
         }
         const rawExpected = input.query.get("expectedVersion");
         const expectedVersion = rawExpected !== null ? Number(rawExpected) : undefined;
@@ -1573,6 +1635,7 @@ export function executeCollectionCapability(input: {
           tenant.documents.findMany({
             collection,
             search,
+            ...(ownerWhere.length > 0 ? { where: [...ownerWhere] } : {}),
             ...(typeof bodyObj.fuzzy === "boolean" ? { fuzzy: bodyObj.fuzzy } : {}),
             ...(typeof bodyObj.prefix === "boolean" ? { prefix: bodyObj.prefix } : {}),
             ...(typeof bodyObj.highlight === "boolean" ? { highlight: bodyObj.highlight } : {}),
@@ -1598,7 +1661,7 @@ export function executeCollectionCapability(input: {
           }
           return { status: 200, body: { value: 0, documents: 0 } };
         }
-        const where = [...eqFilters, ...rawWhere, ...rel.filters];
+        const where = [...eqFilters, ...rawWhere, ...rel.filters, ...ownerWhere];
         if (typeof bodyObj.groupBy === "string" && bodyObj.groupBy.length > 0) {
           const groups = yield* integration(() =>
             tenant.documents.summarizeBy({
@@ -1629,6 +1692,12 @@ export function executeCollectionCapability(input: {
         const edgeDecl = declarations.edges.find((e) => e.name === edgeName);
         if (!startId || !edgeDecl) {
           throw new CollectionCapabilityExecutionError(400, `Valid \`id\` and declared \`edge\` are required on "${collection}".`);
+        }
+        if (enforceRowOwnership) {
+          const startDoc = yield* integration(() => tenant.documents.findById({ collection, id: startId }));
+          if (!startDoc || !isOwnedDoc(startDoc)) {
+            throw new CollectionCapabilityExecutionError(404, `Document "${startId}" not found in "${collection}".`);
+          }
         }
         const direction: "outbound" | "inbound" = bodyObj.direction === "inbound" ? "inbound" : "outbound";
         const maxDepth = typeof bodyObj.maxDepth === "number" ? Math.min(8, Math.max(1, bodyObj.maxDepth)) : 1;
@@ -1694,6 +1763,7 @@ export function executeCollectionCapability(input: {
           tenant.documents.findMany({
             collection,
             geometry: geometryFilter,
+            ...(ownerWhere.length > 0 ? { where: [...ownerWhere] } : {}),
             limit,
             ...(selectFields ? { select: selectFields } : {}),
           }),
@@ -1727,6 +1797,7 @@ export function executeCollectionCapability(input: {
             vector,
             k,
           },
+          ...(ownerWhere.length > 0 ? { where: [...ownerWhere] } : {}),
           ...(search ? { search } : {}),
           limit: k,
           ...(selectFields ? { select: selectFields } : {}),

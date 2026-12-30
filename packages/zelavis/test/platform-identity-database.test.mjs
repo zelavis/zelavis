@@ -32,14 +32,17 @@ test("a Platform opens its identity database privately and closes it on shutdown
   const runtime = await zv.runtime();
   assert.ok(existsSync(join(data, "identity-database", "shards")), "the database lives beside the System Store");
   assert.ok(identityDatabaseOf(runtime), "the runtime keeps it for Auth");
-  assert.equal(runtime.database, undefined, "it is not the runtime's database");
+  assert.notEqual(runtime.database, identityDatabaseOf(runtime), "identity-database stays strictly separate from the Platform database");
 
   const config = await (await zv.fetch(new Request("http://localhost/zelavis/api/v1/runtime/config"), { principal: owner })).json();
-  assert.equal(config.capabilities.database.available, false, "runtime/config does not report it");
-  assert.equal((await zv.fetch(new Request("http://localhost/zelavis/api/v1/database/tenants"), { principal: owner })).status, 404, "no /database routes on the Platform");
+  assert.equal(config.capabilities.database.available, true, "Platform exposes its own zelavis/db");
+  const tenantsRes = await zv.fetch(new Request("http://localhost/zelavis/api/v1/database/tenants"), { principal: owner });
+  assert.equal(tenantsRes.status, 200);
 
   const api = identityDatabaseOf(runtime);
   await api.forTenant("t1").documents.createCollection({ name: "markers" });
+  const visibleTenants = (await (await zv.fetch(new Request("http://localhost/zelavis/api/v1/database/tenants"), { principal: owner })).json()).tenants;
+  assert.ok(!visibleTenants.includes("t1"), "identity-database tenants never leak onto /database/*");
   await zv.close();
   // Closed: a second open of the same directory succeeds only when the first released it.
   const again = startPlatform(t, data);

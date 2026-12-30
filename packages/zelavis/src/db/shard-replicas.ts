@@ -6,9 +6,16 @@ import type { ShardStoreApi } from "./store.js";
 import { isReservedTenantId } from "./naming.js";
 import type { ShardId } from "./topology.js";
 
-const RETRY_INTERVAL = Duration.seconds(5);
+const RETRY_BASE_MILLIS = 5_000;
+const RETRY_MAX_MILLIS = 30_000;
 const FOLLOW_TIMEOUT_MILLIS = 5000;
 const BEHIND_MILLIS = 60_000;
+
+/** Bounded exponential backoff so a full-disk or partitioned replica is never hammered in a tight loop. */
+export const replicaRetryDelayMillis = (consecutiveFailures: number): number => {
+  const clamped = Math.max(0, Math.min(10, Math.floor(consecutiveFailures)));
+  return Math.min(RETRY_MAX_MILLIS, RETRY_BASE_MILLIS * (2 ** clamped));
+};
 
 export const replicaSide = (store: ShardStoreApi): Effect.Effect<FollowerSide> => Effect.gen(function* () {
   const writes = yield* SubscriptionRef.make(0);
@@ -51,10 +58,12 @@ export const shardReplicasOver = (input: {
     replicas.set(of, replica);
     const opening = input.openReplica?.(shard) ??
       Effect.fail(new StoreError({ op: "shard.replica", cause: `No opener for replica ${shard}` }));
+    let consecutiveFailures = 0;
     const follow = Effect.scoped(Effect.gen(function* () {
       const store = yield* opening.pipe(Effect.tapError((error) => Deferred.fail(firstOpen, error)));
       const side = yield* replicaSide(store);
       replica.opened = true;
+      consecutiveFailures = 0;
       delete replica.heldAsOf;
       yield* Deferred.succeed(firstOpen, undefined);
       return yield* followPartitions(input.leaderFor(of), side, {
@@ -63,17 +72,26 @@ export const shardReplicasOver = (input: {
         timeoutMillis: FOLLOW_TIMEOUT_MILLIS,
         turns: ({ asked, level }) => Effect.sync(() => {
           // An initial resync can still leave work in the retry set.
-          if (level) replica.heldAsOf = asked;
+          if (level) {
+            consecutiveFailures = 0;
+            replica.heldAsOf = asked;
+          }
         }),
       });
     })).pipe(Effect.catchCause((cause) => {
       replica.opened = false;
+      consecutiveFailures += 1;
       return Effect.andThen(
         Deferred.fail(firstOpen, new StoreError({ op: "shard.replica", cause: `Replica ${shard} could not open` })),
-        Effect.logWarning(`Replica ${shard} is unavailable; retrying`, cause),
+        Effect.logWarning(`Replica ${shard} is unavailable; retrying with backoff`, cause),
       );
     }));
-    yield* Effect.forkIn(Effect.forever(follow.pipe(Effect.andThen(Effect.sleep(RETRY_INTERVAL)))).pipe(Effect.interruptible), scope);
+    const loop = Effect.forever(
+      follow.pipe(
+        Effect.andThen(Effect.suspend(() => Effect.sleep(Duration.millis(replicaRetryDelayMillis(consecutiveFailures))))),
+      ),
+    ).pipe(Effect.interruptible);
+    yield* Effect.forkIn(loop, scope);
     return replica;
   }).pipe(Effect.uninterruptible);
 

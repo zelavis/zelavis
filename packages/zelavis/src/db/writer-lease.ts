@@ -182,6 +182,49 @@ export const releaseWriter = (leases: LeaseStore, held: WriterLease): Effect.Eff
     return yield* leases.replace(observed, { ...observed.lease, expiresAt: 0 });
   });
 
+/**
+ * Cooperatively transfer a still-live lease directly to a caught-up standby in one compare-and-set, raising the epoch
+ * without waiting for lease expiry (planned handover for rolling upgrades, drains, and rebalances).
+ *
+ * Refuses with `WriterFenced` if the current writer was already superseded, `NotDesignatedStandby` if the lease names a
+ * different standby, and `FollowerBehind` if `followerHead` is behind the lease's highest acknowledged position.
+ */
+export const handoverWriter = (leases: LeaseStore, held: WriterLease, input: {
+  readonly to: string;
+  readonly ttlMillis: number;
+  readonly followerHead: number;
+  readonly endpoint?: string;
+  readonly successor?: string;
+}): Effect.Effect<WriterLease, StoreError | WriterFenced | FollowerBehind | NotDesignatedStandby> =>
+  Effect.gen(function* () {
+    const ttl = yield* checkedTtl(input.ttlMillis);
+    const now = yield* Clock.currentTimeMillis;
+    const observed = yield* leases.read(held.partition);
+    const fenced = (current: number) => new WriterFenced({ partition: held.partition, claimed: held.epoch, current, reason: "superseded" });
+    if (observed === undefined) return yield* fenced(0);
+    if (observed.lease.owner !== held.owner || observed.lease.epoch !== held.epoch) return yield* fenced(observed.lease.epoch);
+    const designated = observed.lease.standby;
+    if (designated !== undefined && designated !== input.to) {
+      return yield* new NotDesignatedStandby({ partition: held.partition, standby: designated, owner: input.to });
+    }
+    const required = Math.max(held.acknowledgedHead, observed.lease.acknowledgedHead);
+    if (input.followerHead < required) {
+      return yield* new FollowerBehind({ partition: held.partition, head: input.followerHead, required });
+    }
+    const next: WriterLease = {
+      partition: held.partition,
+      owner: input.to,
+      epoch: observed.lease.epoch + 1,
+      expiresAt: now + ttl,
+      acknowledgedHead: input.followerHead,
+      ...(input.endpoint === undefined ? {} : { endpoint: input.endpoint }),
+      ...(input.successor === undefined ? {} : { standby: input.successor }),
+    };
+    if (yield* leases.replace(observed, next)) return next;
+    const raced = yield* leases.read(held.partition);
+    return yield* fenced(raced?.lease.epoch ?? 0);
+  });
+
 /** What a promotion came to: the new lease and the positions the old writer may have committed past its followers. */
 export interface Promotion {
   readonly lease: WriterLease;
@@ -238,6 +281,17 @@ export interface WriterHandle {
   readonly lease: Effect.Effect<WriterLease>;
   /** Whether this writer is still entitled to write: false once superseded or when its lease cannot be proved. */
   readonly writable: Effect.Effect<boolean>;
+  /**
+   * Fence this writer immediately and transfer the lease directly to a caught-up standby at `epoch + 1` in one CAS,
+   * eliminating the TTL wait on planned switchovers.
+   */
+  readonly handover: (input: {
+    readonly to: string;
+    readonly followerHead: number;
+    readonly ttlMillis?: number;
+    readonly endpoint?: string;
+    readonly successor?: string;
+  }) => Effect.Effect<WriterLease, StoreError | WriterFenced | FollowerBehind | NotDesignatedStandby>;
 }
 
 export interface HoldWriterInput {
@@ -310,6 +364,21 @@ export const holdWriter = (input: HoldWriterInput): Effect.Effect<WriterHandle, 
     return {
       lease: Effect.sync(() => held),
       writable: Effect.map(Effect.exit(gate), (exit) => exit._tag === "Success"),
+      handover: (handoff) => Effect.gen(function* () {
+        if (superseded) return yield* new WriterFenced({ partition, claimed: held.epoch, current: held.epoch + 1, reason: "superseded" });
+        // Fence new local writes immediately so the log tail cannot advance past `followerHead` during transfer.
+        superseded = true;
+        yield* Fiber.interrupt(renewing);
+        const transferred = yield* handoverWriter(input.leases, held, {
+          to: handoff.to,
+          ttlMillis: handoff.ttlMillis ?? ttl,
+          followerHead: handoff.followerHead,
+          ...(handoff.endpoint === undefined ? {} : { endpoint: handoff.endpoint }),
+          ...(handoff.successor === undefined ? {} : { successor: handoff.successor }),
+        });
+        held = transferred;
+        return transferred;
+      }),
     };
   });
 

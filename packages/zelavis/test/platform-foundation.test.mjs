@@ -443,7 +443,7 @@ test("Node adapter registers shipped Project recipes and persists Platform Store
     );
 
     assert.ok(systemStore);
-    assert.equal(first.subsystems.database, false);
+    assert.ok(first.subsystems.database, "Platform mounts its unified zelavis/db");
     // The public root stays on for the Platform: with a frontend running it
     // makes `/` lead there rather than returning a 404.
     assert.equal(first.subsystems.site, undefined);

@@ -1,10 +1,9 @@
 import { Data, Effect } from "effect";
-import { integration, present } from "../core/runtime/effect-boundary.js";
+import { integration, integrationValue, present } from "../core/runtime/effect-boundary.js";
 import { createZelavisClient } from "../sdk/fetch.js";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { acquireLocalDataOwnership } from "../adapters/runtime/_local-ownership.js";
-import { createLocalSqliteSystemStore } from "../adapters/storage/_sqlite-system-store.js";
+import { openPlatformSystemStore } from "../adapters/storage/_platform-system-store.js";
 import { isString, objectFields, parseJson } from "../core/json-validation.js";
 import { resolveCliDataDirectory } from "./data-directory.js";
 
@@ -66,19 +65,20 @@ const importRecords = Effect.fn("cli.systemStore.import")(function* (args: reado
   });
   const lease = yield* integration(() => acquireLocalDataOwnership(directory, "maintenance"));
   yield* Effect.acquireUseRelease(
-    Effect.sync(() => createLocalSqliteSystemStore({ filename: join(directory, "system", "zelavis.sqlite") })),
-    (store) => Effect.gen(function* () {
-      const held = yield* integration(() => Promise.resolve(store.namespaces()));
+    integration(() => openPlatformSystemStore(directory, { create: true })),
+    (opened) => Effect.gen(function* () {
+      const store = opened!.store;
+      const held = yield* integrationValue(store.namespaces());
       if (held.length > 0 && !replace) {
         return yield* new SystemStoreImportRefused({ message: `The System Store at ${directory} holds ${held.length} namespaces; repeat with --replace to replace them with the backup's.` });
       }
       for (const namespace of held) {
-        for (const record of yield* integration(() => Promise.resolve(store.list(namespace.namespace)))) yield* integration(() => Promise.resolve(store.delete(record.namespace, record.key)));
+        for (const record of yield* integrationValue(store.list(namespace.namespace))) yield* integrationValue(store.delete(record.namespace, record.key));
       }
-      for (const record of records) yield* integration(() => Promise.resolve(store.set(record.namespace, record.key, record.value as never)));
+      for (const record of records) yield* integrationValue(store.set(record.namespace, record.key, record.value as never));
       console.log(`Imported ${records.length} System Store records into ${directory}.`);
     }),
-    (store) => Effect.sync(() => { store.close?.(); }),
+    (opened) => integration(() => opened?.close()).pipe(Effect.orDie),
   ).pipe(Effect.ensuring(Effect.orDie(integration(() => lease.release()))));
 });
 

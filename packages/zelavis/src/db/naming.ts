@@ -32,6 +32,9 @@ export const TENANT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The Tenant an App Project keeps its own data in, which the App and the dashboard stand on. */
 export const APP_TENANT_ID = "zelavis-app";
 
+/** The Tenant a Zelavis Platform keeps its System Store records in inside `zelavis/db`. */
+export const SYSTEM_TENANT_ID = "zelavis-system";
+
 /** A plugin keeps its private data in a Tenant named `service:<name>`; the characters `:` and `/` are not in what an operator may name one. */
 export const SERVICE_TENANT_PREFIX = "service:";
 

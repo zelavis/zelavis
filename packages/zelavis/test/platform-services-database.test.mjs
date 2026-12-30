@@ -50,19 +50,23 @@ test("a Platform opens the services shards without a second backups host and rel
 const databaseService = (setup) => ({ name: "@test/records", kind: "plugin", namespace: "records", setup });
 const request = (zv, path, init) => zv.fetch(new Request(`http://localhost/zelavis/api/v1${path}`, init), { principal: owner });
 
-test("only services receive the private database; Platform routes and environment persistence remain unavailable", async (t) => {
+test("Platform unifies services and System Store on zelavis/db while keeping zelavis-system read-only and redacted", async (t) => {
   let database;
   const data = scratch(t);
   const zv = startPlatform(t, data, databaseService((context) => { database = context.core.database; }));
   const runtime = await zv.runtime();
   assert.equal(typeof database?.forTenant, "function");
-  assert.equal(runtime.database, undefined);
+  assert.ok(runtime.database, "Platform exposes its unified zelavis/db");
   const config = await (await request(zv, "/runtime/config")).json();
-  assert.equal(config.capabilities.database.available, false);
-  assert.equal((await request(zv, "/database/tenants")).status, 404);
-  const response = await request(zv, "/runtime/environment/sessions/session-1", { method: "PATCH", headers: { "content-type": "application/json" }, body: "{}" });
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "Environment session persistence is unavailable." });
+  assert.equal(config.capabilities.database.available, true);
+  const tenantsRes = await request(zv, "/database/tenants");
+  assert.equal(tenantsRes.status, 200);
+  const writeSystem = await request(zv, "/database/documents/collections", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId: "zelavis-system", name: "forbidden_write" }),
+  });
+  assert.equal(writeSystem.status, 403, "zelavis-system is read-only through /database/*");
   const documents = database.forTenant("service:@test/records").documents;
   await documents.createCollection({ name: "images" });
   await database.images.create("services-proof");

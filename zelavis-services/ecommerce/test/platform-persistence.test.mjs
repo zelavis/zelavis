@@ -42,7 +42,7 @@ test("Ecommerce on the Node Platform retains a product across a Platform restart
     assert.equal(persisted.title, "Durable hosting plan");
     assert.deepEqual(persisted.price, { amount: 1900, currency: "EUR" });
     const config = await (await second.fetch(new Request("http://localhost/zelavis/api/v1/runtime/config"), owner)).json();
-    assert.equal(config.capabilities.database.available, false);
+    assert.equal(config.capabilities.database.available, true);
   } finally {
     for (const zv of platforms.reverse()) await zv.close();
     rmSync(directory, { recursive: true, force: true });

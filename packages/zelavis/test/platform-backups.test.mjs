@@ -11,6 +11,7 @@ import { backupsHost } from "../dist/db/node-backups.js";
 import { InvalidBackup } from "../dist/db/errors.js";
 import { platformBackupRoutes, systemStoreComponent } from "../dist/platform/platform-backups.js";
 import { createLocalSqliteSystemStore } from "../dist/adapters/storage/_sqlite-system-store.js";
+import { openPlatformSystemStore } from "../dist/adapters/storage/_platform-system-store.js";
 import { runSystemStoreCommand } from "../dist/cli/system-store.js";
 import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { runBackupsCommand } from "../dist/cli/backups.js";
@@ -41,11 +42,12 @@ test("the System Store is backed up encrypted, restored to records, and imported
   const fresh = scratch(t, "zv-platform-fresh-");
   await assert.rejects(() => runSystemStoreCommand(["import", file, "--data-dir", fresh]), /--confirm import/);
   await runSystemStoreCommand(["import", file, "--data-dir", fresh, "--confirm", "import"]);
-  const imported = createLocalSqliteSystemStore({ filename: join(fresh, "system", "zelavis.sqlite") });
+  const imported = await openPlatformSystemStore(fresh, { create: false });
+  assert.equal(imported.kind, "zelavis-db");
   try {
-    assert.equal((await imported.get("platform", "master-secret")).value, "s3cr3t", "the master secret comes back with the store");
-    assert.deepEqual((await imported.get("zelavis.platform.projects", "p1")).value, { id: "p1", name: "Shop" });
-  } finally { imported.close?.(); }
+    assert.equal((await imported.store.get("platform", "master-secret")).value, "s3cr3t", "the master secret comes back with the store");
+    assert.deepEqual((await imported.store.get("zelavis.platform.projects", "p1")).value, { id: "p1", name: "Shop" });
+  } finally { await imported.close(); }
   await assert.rejects(() => runSystemStoreCommand(["import", file, "--data-dir", fresh, "--confirm", "import"]), /--replace/);
   await runSystemStoreCommand(["import", file, "--data-dir", fresh, "--confirm", "import", "--replace"]);
 });

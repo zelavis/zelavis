@@ -11,6 +11,7 @@
  */
 export * from "./json.js";
 export * from "./naming.js";
+export * from "./system-store.js";
 export * from "./model.js";
 export * as Schema from "./schema/index.js";
 export * from "./errors.js";
@@ -50,6 +51,8 @@ export * from "./movement.js";
 export * from "./followers.js";
 export * from "./writer-lease.js";
 export * from "./writer-lease-http.js";
+export * from "./session-token.js";
+export { replicaRetryDelayMillis } from "./shard-replicas.js";
 export * from "./leader.js";
 export * from "./entities.js";
 export * from "./replication.js";

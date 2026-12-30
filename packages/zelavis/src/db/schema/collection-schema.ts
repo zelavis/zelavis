@@ -36,6 +36,10 @@ const InterfaceExposurePolicySchema = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   publicRead: Schema.optionalKey(Schema.Boolean),
   publicInvoke: Schema.optionalKey(Schema.Boolean),
+  authenticatedRead: Schema.optionalKey(Schema.Boolean),
+  authenticatedWrite: Schema.optionalKey(Schema.Boolean),
+  authenticatedInvoke: Schema.optionalKey(Schema.Boolean),
+  ownerField: Schema.optionalKey(Schema.String),
   permissions: Schema.optionalKey(Schema.Array(Schema.String)),
   lenses: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
 });

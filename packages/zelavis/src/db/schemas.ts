@@ -71,6 +71,10 @@ const exposureRecord = objectFields<ZelavisInterfaceExposurePolicy>({
   enabled: optional(isBoolean),
   publicRead: optional(isBoolean),
   publicInvoke: optional(isBoolean),
+  authenticatedRead: optional(isBoolean),
+  authenticatedWrite: optional(isBoolean),
+  authenticatedInvoke: optional(isBoolean),
+  ownerField: optional(isString),
   permissions: optional(arrayOf(isString)),
   lenses: optional(recordOf(isBoolean)),
 });
