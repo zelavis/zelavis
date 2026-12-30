@@ -1,5 +1,5 @@
 import { Data, Effect, Schema, Semaphore } from "effect";
-import { describeFailure, evaluate, integration, present, type TaggedFailure } from "../core/runtime/effect-boundary.js";
+import { describeFailure, evaluate, integration, present, unwrapFailure, type TaggedFailure } from "../core/runtime/effect-boundary.js";
 import { generateVerificationToken } from "../domain-binding.js";
 import { checkDomainBindingDnsProof, domainBindingDnsChallengeName, DnsTxtProofMissing, type DnsTxtResolver } from "../domain-verifier.js";
 import { isCanonicalProjectId, ZelavisProjectConflictError, ZelavisProjectNotFoundError, type ZelavisProjectManager } from "../project.js";
@@ -78,6 +78,8 @@ const storedEntry = Schema.Struct({
   /** Absent is manual: the customer proves the hostname with a TXT record. Automatic is a hosted subdomain. */
   dns: Schema.optionalKey(dnsMode),
   dnsRecords: Schema.optionalKey(Schema.Array(storedRecord).check(Schema.isMaxLength(MAX_DNS_RECORDS))),
+  /** True when Zelavis automatically assigned this subdomain from the Platform's default Project zone. */
+  defaultSubdomain: Schema.optionalKey(Schema.Literal(true)),
 }).check(Schema.makeFilter(entry => {
   if (entry.dns === "automatic" && (entry.tlsMode !== "managed" || entry.state === "pending_dns" || entry.challengeToken)) return false;
   if (entry.dns !== "automatic" && entry.dnsRecords) return false;
@@ -120,13 +122,17 @@ export interface ProjectDomain {
   readonly dns: ProjectDomainDnsMode;
   readonly state: ProjectDomainState;
   readonly revision: number;
+  readonly defaultSubdomain?: boolean;
   readonly verifiedAt?: string;
   readonly publicUrl?: string;
   readonly challenge?: { readonly name: string; readonly value: string; readonly expiresAt: string };
   readonly issue?: typeof issue.Type;
 }
 export interface ProjectDomainList { readonly domains: readonly ProjectDomain[] }
-export interface ProjectHostedZones { readonly zones: readonly { readonly apex: string }[] }
+export interface ProjectHostedZones {
+  readonly zones: readonly { readonly apex: string; readonly defaultForProjects?: boolean }[];
+  readonly defaultZoneApex?: string;
+}
 export interface RemoveProjectDomainResult { readonly removed: boolean; readonly pending: boolean }
 
 /** Configured by the Platform host. The public request cannot set an ingress target. */
@@ -156,9 +162,10 @@ const conflict = () => failure("domain_revision_conflict", "The domain changed. 
 const unavailable = () => failure("hostname_unavailable", "This hostname is unavailable.");
 
 function presentDomain(projectId: string, entry: StoredDomain): ProjectDomain {
-  const { id, hostname, tlsMode, state, revision, verifiedAt, issue, challengeToken, challengeExpiresAt } = entry;
+  const { id, hostname, tlsMode, state, revision, verifiedAt, issue, challengeToken, challengeExpiresAt, defaultSubdomain } = entry;
   return {
     id, projectId, hostname, tlsMode, dns: entry.dns ?? "manual", state, revision,
+    ...(defaultSubdomain ? { defaultSubdomain: true } : {}),
     ...(verifiedAt ? { verifiedAt } : {}),
     ...(state === "active" ? { publicUrl: `https://${hostname}/` } : {}),
     ...(state === "pending_dns" && challengeToken && challengeExpiresAt ? {
@@ -173,6 +180,8 @@ export interface ProjectDomainController {
   add(projectId: string, input: AddProjectDomainInput): Promise<{ domain: ProjectDomain; created: boolean }>;
   verify(projectId: string, hostname: string, input: VerifyProjectDomainInput): Promise<ProjectDomain>;
   remove(projectId: string, hostname: string, expectedRevision: number): Promise<RemoveProjectDomainResult>;
+  /** Assigns an automatic Vercel-style `<projectId>.<defaultApex>` subdomain if a default hosted zone is configured. */
+  assignDefaultSubdomain(projectId: string): Promise<ProjectDomain | undefined>;
   /** The operator zones a customer may take a hosted subdomain under. */
   hostedZones(projectId: string): Promise<ProjectHostedZones>;
   /** Called by the deletion participant that already holds the Project lifecycle permit. */
@@ -565,9 +574,19 @@ export function createProjectDomainController(options: {
   });
 
   /** A hosted subdomain: claimed at once (the operator's zone owns it), addressed, and activated under the zone's wildcard. */
-  const addHosted = (projectId: string, input: AddProjectDomainInput) => present(Effect.gen(function* () {
+  const addHosted = (
+    projectId: string,
+    input: AddProjectDomainInput,
+    extra: { readonly defaultSubdomain?: true } = {},
+  ) => present(Effect.gen(function* () {
     const hostname = yield* normalize(input.hostname);
     if (input.tlsMode !== "managed") return yield* failure("hosted_zone_unavailable", "A hosted subdomain uses managed TLS.");
+    if (dns) {
+      const policy = yield* dns.policy().pipe(Effect.mapError(fromDns));
+      if (!policy.allowHostedSubdomains) {
+        return yield* failure("hosted_zone_unavailable", "Hosted subdomains are disabled by Platform domain policy.");
+      }
+    }
     yield* hostedZone(hostname);
     const added = yield* live(projectId, Effect.gen(function* () {
       const observed = yield* read(projectId);
@@ -584,6 +603,7 @@ export function createProjectDomainController(options: {
       const verifiedAt = time();
       const entry: StoredDomain = {
         id: crypto.randomUUID(), hostname, tlsMode: "managed", dns: "automatic", state: "verified", verifiedAt,
+        ...(extra.defaultSubdomain ? { defaultSubdomain: true as const } : {}),
         revision: observed.revision + 1, createdAt: verifiedAt, updatedAt: verifiedAt, issue: "publication_pending",
       };
       yield* save(projectId, observed, [...entries, entry]);
@@ -603,6 +623,31 @@ export function createProjectDomainController(options: {
     return { domain: presentDomain(projectId, latest), created: added.created };
   }));
 
+  const assignDefaultSubdomain = (projectId: string) => present(Effect.gen(function* () {
+    if (!dns || !isCanonicalProjectId(projectId)) return undefined;
+    const policy = yield* dns.policy().pipe(Effect.mapError(fromDns));
+    if (!policy.allowHostedSubdomains || !policy.autoAssignDefaultSubdomain) return undefined;
+    const defaultZone = yield* dns.defaultHostedZone().pipe(Effect.mapError(fromDns));
+    if (!defaultZone) return undefined;
+    const existing = yield* read(projectId);
+    const already = existing.entries.find(row => row.state !== "removing" && (row.defaultSubdomain || row.hostname.endsWith(`.${defaultZone.apex}`)));
+    if (already) return presentDomain(projectId, already);
+    const baseLabel = projectId.toLowerCase().replace(/[^a-z0-9-]/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 50) || "project";
+    const candidates = [
+      `${baseLabel}.${defaultZone.apex}`,
+      `${baseLabel}-${crypto.randomUUID().slice(0, 4)}.${defaultZone.apex}`,
+      `${baseLabel}-${crypto.randomUUID().slice(0, 6)}.${defaultZone.apex}`,
+    ];
+    for (const candidate of candidates) {
+      const result = yield* Effect.result(integration(() => addHosted(projectId, { hostname: candidate, tlsMode: "managed", dns: "automatic" }, { defaultSubdomain: true })));
+      if (result._tag === "Success") return result.success.domain;
+      const err = unwrapFailure(result.failure);
+      if (err instanceof ProjectDomainError && err.code === "hostname_unavailable") continue;
+      return yield* Effect.fail(result.failure);
+    }
+    return undefined;
+  }));
+
   return {
     list: projectId => present(Effect.gen(function* () {
       if (!isCanonicalProjectId(projectId)) return yield* missing();
@@ -618,6 +663,12 @@ export function createProjectDomainController(options: {
       return { domains };
     })),
     add: (projectId, input) => input.dns === "automatic" ? addHosted(projectId, input) : present(live(projectId, Effect.gen(function* () {
+      if (dns) {
+        const policy = yield* dns.policy().pipe(Effect.mapError(fromDns));
+        if (!policy.allowCustomDomains) {
+          return yield* failure("invalid_domain_request", "Custom external domains are disabled by Platform domain policy.");
+        }
+      }
       const hostname = yield* normalize(input.hostname);
       const observed = yield* read(projectId);
       const previous = observed.entries.find(entry => entry.hostname === hostname);
@@ -643,10 +694,18 @@ export function createProjectDomainController(options: {
       const { entry } = yield* live(projectId, current(projectId, hostname, expectedRevision));
       return presentDomain(projectId, yield* settle(projectId, entry));
     })),
+    assignDefaultSubdomain,
     hostedZones: projectId => present(Effect.gen(function* () {
       if (!isCanonicalProjectId(projectId) || !(yield* integration(() => options.projects()?.view(projectId)))) return yield* missing();
-      const apexes = dns ? yield* dns.hostedApexes().pipe(Effect.mapError(fromDns)) : [];
-      return { zones: apexes.map(apex => ({ apex })) };
+      if (!dns) return { zones: [] };
+      const policy = yield* dns.policy().pipe(Effect.mapError(fromDns));
+      if (!policy.allowHostedSubdomains) return { zones: [] };
+      const apexes = yield* dns.hostedApexes().pipe(Effect.mapError(fromDns));
+      const defaultZone = yield* dns.defaultHostedZone().pipe(Effect.mapError(fromDns));
+      return {
+        zones: apexes.map(apex => ({ apex, ...(defaultZone?.apex === apex ? { defaultForProjects: true } : {}) })),
+        ...(defaultZone ? { defaultZoneApex: defaultZone.apex } : {}),
+      };
     })),
     remove: (projectId, raw, expectedRevision) => present(Effect.gen(function* () {
       const hostname = yield* normalize(raw);

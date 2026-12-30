@@ -4,6 +4,7 @@ import { button, message, node } from "./dom.ts";
 import { badge, card, dataRow, facts, flashNotice, rowsCard, setFlash } from "./page-kit.ts";
 import { canAccess } from "./navigation-menu.ts";
 import { dropdown } from "./dropdown.ts";
+import { renderProviderGuide } from "./provider-guide.ts";
 import type { ScreenContext } from "./screens.ts";
 
 /** Registrar account, private contacts and explicit purchases. The URL keeps the purchase key across reloads. */
@@ -44,6 +45,7 @@ export const registrarCards = Effect.fn("ui.registrarCards")(function* (context:
     const credentials = array(selected.credentials).map(object).map(row => ({ name: label(row.name), ...field(label(row.name), label(row.label), "", row.secret === true ? "password" : "text", true, 1024) }));
     const form = node("form", { class: "form", "data-registrar-connect": "" }, provider,
       node("p", {}, label(selected.tokenGuidance)),
+      renderProviderGuide(selected),
       node("label", {}, sandbox, node("span", {}, "Use sandbox (test account; no real registration)")),
       ...credentials.map(row => row.element),
       node("p", { class: "muted" }, "Credentials are encrypted and never displayed again. Live mode spends the registrar account balance."),

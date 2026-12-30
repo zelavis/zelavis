@@ -80,8 +80,16 @@ export interface ZelavisRegistrarClient extends Pick<RegistrarController, "provi
 }
 import { createBrowserAuthSession, isAuthTokenBundle, type BrowserAuthSessionOptions } from "./auth-session.js";
 import type { AddProjectDomainInput, ProjectDomain, ProjectDomainList, ProjectHostedZones, RemoveProjectDomainResult, VerifyProjectDomainInput } from "../edge/project-domains.js";
-import type { AdoptDnsZoneInput, ConnectDnsProviderInput, EdgeDnsProviderSummary, EdgeDnsZoneSummary } from "../edge/dns-connections.js";
-import type { DnsProviderZone } from "../edge/dns-provider.js";
+import type {
+  AdoptDnsZoneInput,
+  ConnectDnsProviderInput,
+  EdgeDnsProviderSummary,
+  EdgeDnsZoneSummary,
+  EdgeDomainPolicy,
+  SetDomainPolicyInput,
+  ZoneRecordInput,
+} from "../edge/dns-connections.js";
+import type { DnsProviderRecord, DnsProviderRecordPage, DnsProviderRecordQuery, DnsProviderZone } from "../edge/dns-provider.js";
 import type { RegistrationSettings, SetRegistrationSettingsInput } from "../auth/registration/policy.js";
 export type { RegistrationSettings, RegistrationStatus, SetRegistrationSettingsInput } from "../auth/registration/policy.js";
 import type { AccountAccessResult, SetAccountAccessInput } from "../auth/access/access.js";
@@ -2199,6 +2207,12 @@ export interface ZelavisEdgeDnsClient {
   adoptZone(apex: string, input: AdoptDnsZoneInput): Promise<EdgeDnsZoneSummary>;
   releaseZone(apex: string): Promise<void>;
   orderWildcard(apex: string): Promise<{ readonly certificate: ZelavisEdgeCertificateSummary }>;
+  zoneRecords(apex: string, query?: DnsProviderRecordQuery): Promise<DnsProviderRecordPage>;
+  createZoneRecord(apex: string, input: ZoneRecordInput): Promise<{ readonly record: DnsProviderRecord }>;
+  updateZoneRecord(apex: string, recordId: string, input: ZoneRecordInput): Promise<{ readonly record: DnsProviderRecord }>;
+  deleteZoneRecord(apex: string, recordId: string): Promise<void>;
+  policy(): Promise<EdgeDomainPolicy>;
+  setPolicy(input: SetDomainPolicyInput): Promise<EdgeDomainPolicy>;
 }
 
 export const fetchSdkSurface: ZelavisSdkSurfaceManifest = {
@@ -2741,6 +2755,20 @@ export function createZelavisClient(
         releaseZone: (apex) => present(integration(() => json(`/runtime/edge/dns/zones/${encodeURIComponent(apex)}`, { method: "DELETE" }))
           .pipe(Effect.asVoid)),
         orderWildcard: (apex) => json(`/runtime/edge/dns/zones/${encodeURIComponent(apex)}/wildcard-certificate`, { method: "POST" }),
+        zoneRecords: (apex, query = {}) => {
+          const qs = new URLSearchParams();
+          if (query.name) qs.set("name", query.name);
+          if (query.type) qs.set("type", query.type);
+          if (query.cursor) qs.set("cursor", query.cursor);
+          const suffix = qs.toString() ? `?${qs}` : "";
+          return json(`/runtime/edge/dns/zones/${encodeURIComponent(apex)}/records${suffix}`);
+        },
+        createZoneRecord: (apex, input) => json(`/runtime/edge/dns/zones/${encodeURIComponent(apex)}/records`, { method: "POST", body: input }),
+        updateZoneRecord: (apex, recordId, input) => json(`/runtime/edge/dns/zones/${encodeURIComponent(apex)}/records/${encodeURIComponent(recordId)}`, { method: "PUT", body: input }),
+        deleteZoneRecord: (apex, recordId) => present(integration(() => json(`/runtime/edge/dns/zones/${encodeURIComponent(apex)}/records/${encodeURIComponent(recordId)}`, { method: "DELETE" }))
+          .pipe(Effect.asVoid)),
+        policy: () => json("/runtime/edge/dns/policy"),
+        setPolicy: (input) => json("/runtime/edge/dns/policy", { method: "PUT", body: input }),
       },
     },
     hostOperations: {

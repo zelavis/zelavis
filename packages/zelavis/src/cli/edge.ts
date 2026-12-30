@@ -11,7 +11,7 @@ import type {
 import { createZelavisClient } from "../sdk/fetch.js";
 
 const usage =
-  "zelavis edge <status|plan|switch|publish|routes|preflight|onboard|certificates|renew|dns-providers|dns-connect|dns-disconnect|dns-provider-zones|dns-zones|dns-adopt-zone|dns-release-zone|dns-wildcard> [args] [--url URL] [--token TOKEN] [--json]\n" +
+  "zelavis edge <status|plan|switch|publish|routes|preflight|onboard|certificates|renew|dns-providers|dns-connect|dns-disconnect|dns-provider-zones|dns-zones|dns-adopt-zone|dns-release-zone|dns-wildcard|dns-records|dns-create-record|dns-update-record|dns-delete-record|dns-policy|dns-set-policy> [args] [--url URL] [--token TOKEN] [--json]\n" +
   "  zelavis edge status\n" +
   "  zelavis edge plan <adapter> --publication ID@REVISION [--routes N] [--require CAP] [--certificate-ref REF]\n" +
   "  zelavis edge switch <adapter> --publication ID@REVISION [--routes N] [--require CAP] [--certificate-ref REF]\n" +
@@ -28,9 +28,15 @@ const usage =
   "  zelavis edge dns-disconnect <provider>\n" +
   "  zelavis edge dns-provider-zones <provider> [--cursor C]\n" +
   "  zelavis edge dns-zones\n" +
-  "  zelavis edge dns-adopt-zone <apex> --data '{\"provider\":\"cloudflare\",\"zoneId\":\"...\",\"hostedSubdomains\":true,\"targets\":{\"a\":[\"203.0.113.7\"],\"aaaa\":[]}}'\n" +
+  "  zelavis edge dns-adopt-zone <apex> --data '{\"provider\":\"cloudflare\",\"zoneId\":\"...\",\"hostedSubdomains\":true,\"defaultForProjects\":true,\"targets\":{\"a\":[\"203.0.113.7\"],\"aaaa\":[]}}'\n" +
   "  zelavis edge dns-release-zone <apex>\n" +
-  "  zelavis edge dns-wildcard <apex>";
+  "  zelavis edge dns-wildcard <apex>\n" +
+  "  zelavis edge dns-records <apex> [--cursor C]\n" +
+  "  zelavis edge dns-create-record <apex> --data '{\"name\":\"@\",\"type\":\"A\",\"content\":\"203.0.113.7\",\"ttl\":300}'\n" +
+  "  zelavis edge dns-update-record <apex> <recordId> --data '{\"name\":\"@\",\"type\":\"A\",\"content\":\"203.0.113.8\",\"ttl\":300}'\n" +
+  "  zelavis edge dns-delete-record <apex> <recordId>\n" +
+  "  zelavis edge dns-policy\n" +
+  "  zelavis edge dns-set-policy --data '{\"autoAssignDefaultSubdomain\":true,\"allowProjectDnsProviders\":true}'";
 
 const capabilities = new Set<ZelavisEdgeCapability>([
   "http",
@@ -248,12 +254,21 @@ export function runEdgeCommand(args: readonly string[]): Promise<void> {
   }
 
   if (action.startsWith("dns-")) {
-    const [name, ...extra] = subArgs;
-    const named = ["dns-connect", "dns-disconnect", "dns-provider-zones", "dns-adopt-zone", "dns-release-zone", "dns-wildcard"].includes(action);
-    if ((named && !name) || (!named && name !== undefined) || extra.length > 0) throw new Error(`edge ${action} takes ${named ? "one argument" : "no arguments"}. ${usage}`);
-    if (cursorFlag !== undefined && action !== "dns-provider-zones") throw new Error("--cursor is only supported by edge dns-provider-zones.");
-    const needsData = action === "dns-connect" || action === "dns-adopt-zone";
-    if (needsData !== (dataFlag !== undefined)) throw new Error(needsData ? `edge ${action} requires --data JSON.` : "--data is only supported by edge dns-connect and dns-adopt-zone.");
+    const [name, second, ...extra] = subArgs;
+    const twoArgs = action === "dns-update-record" || action === "dns-delete-record";
+    const oneArg = ["dns-connect", "dns-disconnect", "dns-provider-zones", "dns-adopt-zone", "dns-release-zone", "dns-wildcard", "dns-records", "dns-create-record"].includes(action);
+    const noArgs = ["dns-providers", "dns-zones", "dns-policy", "dns-set-policy"].includes(action);
+    if (!twoArgs && !oneArg && !noArgs) throw new Error(`Unknown edge command "${action}". ${usage}`);
+    if ((twoArgs && (!name || !second || extra.length > 0)) ||
+        (oneArg && (!name || second !== undefined)) ||
+        (noArgs && name !== undefined)) {
+      throw new Error(`edge ${action} takes ${twoArgs ? "two arguments" : oneArg ? "one argument" : "no arguments"}. ${usage}`);
+    }
+    if (cursorFlag !== undefined && action !== "dns-provider-zones" && action !== "dns-records") {
+      throw new Error("--cursor is only supported by edge dns-provider-zones and dns-records.");
+    }
+    const needsData = ["dns-connect", "dns-adopt-zone", "dns-create-record", "dns-update-record", "dns-set-policy"].includes(action);
+    if (needsData !== (dataFlag !== undefined)) throw new Error(needsData ? `edge ${action} requires --data JSON.` : `--data is not supported by edge ${action}.`);
     const data: unknown = dataFlag === undefined ? undefined : JSON.parse(dataFlag);
     // The server validates `--data` against the same schema as every other caller.
     const result: unknown = action === "dns-providers" ? yield* integrationValue(client.edge.dns.providers())
@@ -264,6 +279,12 @@ export function runEdgeCommand(args: readonly string[]): Promise<void> {
       : action === "dns-adopt-zone" ? yield* integrationValue(client.edge.dns.adoptZone(name!, data as Parameters<typeof client.edge.dns.adoptZone>[1]))
       : action === "dns-release-zone" ? (yield* integrationValue(client.edge.dns.releaseZone(name!)), { apex: name, released: true })
       : action === "dns-wildcard" ? yield* integrationValue(client.edge.dns.orderWildcard(name!))
+      : action === "dns-records" ? yield* integrationValue(client.edge.dns.zoneRecords(name!, cursorFlag ? { cursor: cursorFlag } : {}))
+      : action === "dns-create-record" ? yield* integrationValue(client.edge.dns.createZoneRecord(name!, data as Parameters<typeof client.edge.dns.createZoneRecord>[1]))
+      : action === "dns-update-record" ? yield* integrationValue(client.edge.dns.updateZoneRecord(name!, second!, data as Parameters<typeof client.edge.dns.updateZoneRecord>[2]))
+      : action === "dns-delete-record" ? (yield* integrationValue(client.edge.dns.deleteZoneRecord(name!, second!)), { apex: name, recordId: second, deleted: true })
+      : action === "dns-policy" ? yield* integrationValue(client.edge.dns.policy())
+      : action === "dns-set-policy" ? yield* integrationValue(client.edge.dns.setPolicy(data as Parameters<typeof client.edge.dns.setPolicy>[0]))
       : undefined;
     if (result === undefined) throw new Error(`Unknown edge command "${action}". ${usage}`);
     print(result, () => JSON.stringify(result, null, 2));

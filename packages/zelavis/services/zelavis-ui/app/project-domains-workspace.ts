@@ -4,6 +4,7 @@ import { request } from "./api.ts";
 import { message } from "./dom.ts";
 import { dropdown, setDropdownOptions, type DropdownElement } from "./dropdown.ts";
 import { DOMAIN_LABELS, DomainSchema } from "./project-domains-model.ts";
+import { mountProjectDnsPanel } from "./project-dns-panel.ts";
 import type { DomainCardRow } from "./project-domains-reads.ts";
 
 const decodeDomain = Schema.decodeUnknownEffect(DomainSchema);
@@ -18,6 +19,7 @@ interface WorkspaceState {
   readonly signin?: boolean;
   readonly error?: string;
   readonly hostedZones?: readonly string[];
+  readonly defaultZoneApex?: string;
   readonly domains?: readonly DomainCardRow[];
   readonly navigation?: unknown;
 }
@@ -58,7 +60,10 @@ function createController(host: HTMLElement): Controller {
   const hostname = host.querySelector<HTMLInputElement>("#domain-hostname")!;
   const suffix = host.querySelector<HTMLElement>("[data-hosted-suffix]")!;
   const add = host.querySelector<HTMLButtonElement>("[data-domains-add]")!;
+  const assignDefaultBtn = host.querySelector<HTMLButtonElement>("[data-domains-assign-default]");
+  const dnsPanelHost = host.querySelector<HTMLElement>("[data-project-dns-panel]");
   const feedback = host.querySelector<HTMLElement>("[data-domains-feedback]")!;
+  let mountedDnsKey = "";
 
   const mode = dropdown({ label: "Domain", value: "own" }, [{ value: "own", label: "My own domain" }], doc);
   const tls = dropdown({ label: "TLS mode", value: "external" }, [
@@ -82,6 +87,7 @@ function createController(host: HTMLElement): Controller {
   const setBusy = (next: boolean) => {
     busy = next;
     add.disabled = next;
+    if (assignDefaultBtn) assignDefaultBtn.disabled = next;
     for (const control of inventory.querySelectorAll<HTMLButtonElement>("button")) control.disabled = next;
   };
 
@@ -118,6 +124,15 @@ function createController(host: HTMLElement): Controller {
   };
   form.addEventListener("submit", onSubmit);
 
+  const onAssignDefault = () => {
+    if (!state.apiPath) return;
+    mutate(
+      request(`${state.apiPath}/default`, "POST"),
+      () => "Default subdomain assigned.",
+    );
+  };
+  assignDefaultBtn?.addEventListener("click", onAssignDefault);
+
   const onClick = (event: MouseEvent) => {
     const button = (event.target as Element | null)?.closest<HTMLButtonElement>("button[data-domain-action]");
     if (!button || !host.contains(button) || !state.apiPath) return;
@@ -145,6 +160,11 @@ function createController(host: HTMLElement): Controller {
         ? request(state.apiPath, "POST", { hostname: domain.hostname, tlsMode: domain.tlsMode, dns: domain.dns })
         : request(`${domainPath}/verify`, "POST", { expectedRevision: domain.revision });
       mutate(operation.pipe(Effect.flatMap(decodeDomain)), next => DOMAIN_LABELS[next.state]);
+    } else if (action === "auto-publish") {
+      mutate(
+        request(`${domainPath}/auto-publish-challenge`, "POST"),
+        () => "TXT challenge published via your Project DNS provider. Click Verify DNS once propagated.",
+      );
     } else if (action === "remove") {
       if (domain.state !== "removing" && !window.confirm(`Remove ${domain.hostname} from this Project?`)) return;
       mutate(request(`${domainPath}?revision=${domain.revision}`, "DELETE").pipe(Effect.flatMap(decodeRemoval)),
@@ -181,6 +201,25 @@ function createController(host: HTMLElement): Controller {
     hostedNote.hidden = !manage || zones.length === 0;
     form.hidden = !manage;
     modeField.hidden = !manage || zones.length === 0;
+    if (assignDefaultBtn) {
+      const defaultApex = next.defaultZoneApex;
+      const alreadyHasDefault = Boolean(defaultApex && (next.domains ?? []).some(d => d.hostname.endsWith(`.${defaultApex}`)));
+      assignDefaultBtn.hidden = !manage || !defaultApex || alreadyHasDefault;
+      if (defaultApex && next.projectId) {
+        assignDefaultBtn.textContent = `Assign ${next.projectId}.${defaultApex}`;
+      }
+    }
+    if (dnsPanelHost) {
+      const nextDnsKey = ready && next.apiPath ? `${next.apiPath}:${manage ? "1" : "0"}` : "";
+      if (nextDnsKey !== mountedDnsKey) {
+        mountedDnsKey = nextDnsKey;
+        if (nextDnsKey && next.apiPath) {
+          mountProjectDnsPanel(dnsPanelHost, { apiPath: next.apiPath, manage, signal: lifetime.signal });
+        } else {
+          dnsPanelHost.replaceChildren();
+        }
+      }
+    }
 
     const nextZonesKey = JSON.stringify(zones);
     if (nextZonesKey !== zonesKey) {
@@ -211,6 +250,7 @@ function createController(host: HTMLElement): Controller {
       lifetime.abort();
       mode.removeEventListener("change", syncMode);
       form.removeEventListener("submit", onSubmit);
+      assignDefaultBtn?.removeEventListener("click", onAssignDefault);
       host.removeEventListener("click", onClick);
       controllers.delete(host);
     },

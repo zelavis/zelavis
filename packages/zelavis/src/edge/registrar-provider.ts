@@ -1,6 +1,6 @@
 /** Runtime-neutral registrar capability. Built-in drivers come from the host adapter; plugins extend it. */
 import type { ZelavisServiceRegistryEntry } from "../service.js";
-import type { DnsProviderCredentialField } from "./dns-provider.js";
+import type { DnsProviderCredentialField, ProviderSetupGuide } from "./dns-provider.js";
 export const REGISTRAR_CAPABILITY = "zelavis/edge:registrar";
 export interface RegistrarContact {
   readonly firstName: string; readonly lastName: string; readonly organization?: string;
@@ -28,6 +28,7 @@ export interface RegistrarClient {
 export interface RegistrarDefinition {
   readonly name: string; readonly title: string; readonly credentials: readonly DnsProviderCredentialField[];
   readonly tokenGuidance: string;
+  readonly setupGuide?: ProviderSetupGuide;
   createClient(credentials: Readonly<Record<string, string>>, context: { readonly fetch: typeof fetch; readonly signal?: AbortSignal; readonly sandbox: boolean }): RegistrarClient;
 }
 export interface RegistrarListing { readonly definition: RegistrarDefinition; readonly source: "built-in" | "plugin"; readonly plugin?: string }

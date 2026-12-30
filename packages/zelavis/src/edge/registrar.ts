@@ -245,7 +245,7 @@ export function createRegistrarController(options: {
   const reconcilePass = exclusive(reconcile()).pipe(Effect.catch(() => Effect.logWarning("registrar.reconciliation-failed")));
 
   return {
-    providers: () => present(loadConnection().pipe(Effect.map(connection => ({ providers: options.providers.map(({ definition, source, plugin }) => ({ name: definition.name, title: definition.title, credentials: definition.credentials, tokenGuidance: definition.tokenGuidance, source, ...(plugin ? { plugin } : {}), connected: connection?.value.provider === definition.name, ...(connection?.value.provider === definition.name ? { sandbox: connection.value.sandbox } : {}) })) })))),
+    providers: () => present(loadConnection().pipe(Effect.map(connection => ({ providers: options.providers.map(({ definition, source, plugin }) => ({ name: definition.name, title: definition.title, credentials: definition.credentials, tokenGuidance: definition.tokenGuidance, ...(definition.setupGuide ? { setupGuide: definition.setupGuide } : {}), source, ...(plugin ? { plugin } : {}), connected: connection?.value.provider === definition.name, ...(connection?.value.provider === definition.name ? { sandbox: connection.value.sandbox } : {}) })) })))),
     connection: () => present(loadConnection().pipe(Effect.map(row => row ? { provider: row.value.provider, sandbox: row.value.sandbox, connected: true as const, revision: row.value.revision } : { connected: false as const, revision: 0 }))),
     connect: (raw: ConnectRegistrarInput) => present(exclusive(Effect.gen(function* () {
       const input = yield* validated(decodeConnectRegistrar, raw);

@@ -35,6 +35,17 @@ export function createNamecheapRegistrar(options: { readonly endpoint?: string }
     name: "namecheap", title: "Namecheap",
     credentials: [{ name: "apiUser", label: "API user", secret: false }, { name: "apiKey", label: "API key", secret: true }, { name: "userName", label: "Account username", secret: false }, { name: "clientIp", label: "Whitelisted client IPv4", secret: false }],
     tokenGuidance: "Enable API access and whitelist this server's outgoing IPv4 in your Namecheap account. The key can spend the account balance and manage its domains. Use a dedicated account. Sandbox credentials belong to a separate sandbox account.",
+    setupGuide: {
+      portalUrl: "https://ap.www.namecheap.com/settings/tools/apiaccess",
+      portalLabel: "Open Namecheap API Access",
+      steps: [
+        "Sign in to Namecheap (or sandbox.namecheap.com for sandbox mode) and open Profile → Tools → Namecheap API Access → Manage.",
+        "Switch API Access to ON and copy your API Key.",
+        "Under Whitelisted IPs, add this server's static outgoing IPv4 address.",
+        "Enter your Namecheap username in both API user and Account username, paste your API key, and enter the whitelisted IPv4.",
+      ],
+      note: "Production API access requires at least 20 domains, $50 balance, or $50 spent in the last 2 years. Sandbox uses a separate account at sandbox.namecheap.com.",
+    },
     createClient(credentials, context): RegistrarClient {
       const endpoint = options.endpoint ?? (context.sandbox ? "https://api.sandbox.namecheap.com/xml.response" : "https://api.namecheap.com/xml.response");
       const request = Effect.fn("Namecheap.request")(function* (command: string, parameters: Record<string, string>) {

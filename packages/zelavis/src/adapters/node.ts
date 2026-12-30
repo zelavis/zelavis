@@ -13,10 +13,22 @@ import { installedLegacyMasterSecretReader, selectNodeMasterSecretProvider } fro
 import { createZelavisEdgePreviews } from "../edge/previews.js";
 import { createAuthoritativeDnsTxtResolver } from "./network/_node-authoritative-dns.js";
 export { namecheapRegistrar, createNamecheapRegistrar } from "./providers/_registrar-namecheap.js";
+export { godaddyRegistrar, createGoDaddyRegistrar } from "./providers/_registrar-godaddy.js";
+export { openSrsRegistrar, createOpenSrsRegistrar } from "./providers/_registrar-opensrs.js";
 import { namecheapRegistrar } from "./providers/_registrar-namecheap.js";
+import { godaddyRegistrar } from "./providers/_registrar-godaddy.js";
+import { openSrsRegistrar } from "./providers/_registrar-opensrs.js";
 import { cloudflareDnsProvider } from "./providers/_dns-cloudflare.js";
-/** The built-in Cloudflare DNS driver; `createCloudflareDnsProvider({ apiBase })` points it elsewhere (tests, a proxy). */
+import { hetznerDnsProvider } from "./providers/_dns-hetzner.js";
+import { godaddyDnsProvider } from "./providers/_dns-godaddy.js";
+import { ionosDnsProvider } from "./providers/_dns-ionos.js";
+import { namecheapDnsProvider } from "./providers/_dns-namecheap.js";
+/** Built-in DNS drivers; factories accept custom endpoints for testing or proxies. */
 export { cloudflareDnsProvider, createCloudflareDnsProvider } from "./providers/_dns-cloudflare.js";
+export { hetznerDnsProvider, createHetznerDnsProvider } from "./providers/_dns-hetzner.js";
+export { godaddyDnsProvider, createGoDaddyDnsProvider } from "./providers/_dns-godaddy.js";
+export { ionosDnsProvider, createIonosDnsProvider } from "./providers/_dns-ionos.js";
+export { namecheapDnsProvider, createNamecheapDnsProvider } from "./providers/_dns-namecheap.js";
 import { smtpTransport } from "./network/_node-smtp.js";
 import { preflightHostname } from "../edge/onboarding.js";
 import { isProjectDomainLoopbackTarget, PROJECT_DOMAIN_PROBE_PATH, type ProjectDomainTlsMode } from "../edge/project-domains.js";
@@ -61,6 +73,8 @@ export { createHttpProjectRuntime } from "./projects/_http-project-runtime.js";
 export { createReplicaTransport } from "./agent/_project-dispatch-https.js";
 export { createRemoteProjectAgent } from "./agent/_remote-project-agent.js";
 import { createLocalSqliteSystemStore } from "./storage/_sqlite-system-store.js";
+import { createDatabaseSystemStore, createMirroredDatabaseSystemStore, migrateSystemStoreRecords } from "../db/system-store.js";
+import type { ZelavisSystemStore } from "../system-store.js";
 import { describeInstallation } from "../cli/installation.js";
 import { openCurrentProjectState } from "./runtime/_project-state-upgrade.js";
 import { platformReleaseCommitted } from "../auth/subsystem.js";
@@ -352,45 +366,20 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             isProjectRuntime ? "runtime" : "system",
             "zelavis.sqlite",
           );
-      const storedState =
-        options.systemStore === false
-          ? undefined
-          : createLocalSqliteSystemStore({ filename: systemStoreFilename });
-      if (storedState) stores.add(storedState);
-      const systemStore = storedState && !isProjectRuntime
-        ? yield* openCurrentProjectState({
-            store: storedState,
-            projectsDirectory: options.projects !== false && options.projects?.directory ? resolve(options.projects.directory) : join(dataDirectory, "projects"),
-            engineLocks: describeInstallation(fileURLToPath(new URL("../cli.js", import.meta.url))).kind === "packaged",
-            backupFile: `${systemStoreFilename}.before-project-upgrade`,
-            selected: integration(() => options.releaseCommitted?.() ?? true),
-          })
-        : storedState;
-      if (storedState) stores.delete(storedState);
-      if (systemStore) {
-        stores.add(systemStore);
-        attachMasterSecretProvider(
-          systemStore,
-          options.masterSecretProvider ?? (yield* selectNodeMasterSecretProvider(systemStore, {
-            dataDirectory,
-            ...(options.installation?.configDirectory ? { configDirectory: options.installation.configDirectory } : {}),
-          })),
-          yield* installedLegacyMasterSecretReader(options.installation?.prefix),
-        );
-      }
 
-      // One Platform backups host captures the System Store, private Auth data and services database.
-      // The identity database (Platform users' Auth data) is separate from the System Store and from every Project's
-      // database, opened for no route and no service; it brings the one backups host the schedules run on.
-      // Their loops live in a scope that closes with the runtime.
+      // For a Platform runtime, open the unified `zelavis/db` (`services-database/shards`) first so
+      // Platform System Store records (`zelavis-system`), Platform services (`service:*`), and
+      // `Server → Database` all run directly on `zelavis/db` with 100% parity with Native Projects.
       let platformBackups: DatabaseBackupsHost | undefined;
-      if (!isProjectRuntime && systemStore) {
-        const backupScope = yield* integration(() => Effect.runPromise(Scope.make()));
-        let identity: OpenNodeDatabase | undefined;
-        let services: OpenNodeDatabase | undefined;
-        stores.add({ close: () => present(Scope.close(backupScope, Exit.void).pipe(
-          Effect.ensuring(integration(() => identity?.close()).pipe(
-            Effect.ensuring(integration(() => services?.close()).pipe(Effect.orDie)),
+      let platformServicesDb: OpenNodeDatabase | undefined;
+      let platformBackupScope: Scope.Closeable | undefined;
+      let platformIdentityDb: OpenNodeDatabase | undefined;
+
+      if (!isProjectRuntime && options.systemStore !== false) {
+        platformBackupScope = yield* integration(() => Effect.runPromise(Scope.make()));
+        stores.add({ close: () => present(Scope.close(platformBackupScope!, Exit.void).pipe(
+          Effect.ensuring(integration(() => platformIdentityDb?.close()).pipe(
+            Effect.ensuring(integration(() => platformServicesDb?.close()).pipe(Effect.orDie)),
             Effect.orDie,
           )),
         )) });
@@ -406,26 +395,83 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
             return yield* new IntegrationFailure(new Error("An interrupted services-database restore needs finishing: run zelavis services-database restore again."));
           }
         }
-        services = yield* integration(() => openNodeDatabase({
+        platformServicesDb = yield* integration(() => openNodeDatabase({
           directory: join(dataDirectory, "services-database", "shards"),
           nodeId: "local",
           shards: ["services-0"],
           backups: false,
         }));
+      }
+
+      const useDatabaseSystemStore = !isProjectRuntime && options.systemStore !== false && systemStoreOptions?.filename === undefined && platformServicesDb !== undefined;
+      let systemStore: ZelavisSystemStore | undefined;
+
+      if (useDatabaseSystemStore) {
+        const dbStore = createDatabaseSystemStore(platformServicesDb!.api);
+        const sqliteRaw = createLocalSqliteSystemStore({ filename: systemStoreFilename });
+        stores.add(sqliteRaw);
+        const sqliteReady = yield* openCurrentProjectState({
+          store: sqliteRaw,
+          projectsDirectory: options.projects !== false && options.projects?.directory ? resolve(options.projects.directory) : join(dataDirectory, "projects"),
+          engineLocks: describeInstallation(fileURLToPath(new URL("../cli.js", import.meta.url))).kind === "packaged",
+          backupFile: `${systemStoreFilename}.before-project-upgrade`,
+          selected: integration(() => options.releaseCommitted?.() ?? true),
+        });
+        stores.delete(sqliteRaw);
+        // Hydrate `zelavis-system` in `zelavis/db` from the host SQLite mirror (covers legacy upgrades,
+        // `openCurrentProjectState` format upgrades, and restored `records.jsonl` imports) and keep both in sync.
+        yield* integration(() => migrateSystemStoreRecords(sqliteReady, dbStore));
+        systemStore = createMirroredDatabaseSystemStore(dbStore, sqliteReady);
+      } else {
+        const storedState =
+          options.systemStore === false
+            ? undefined
+            : createLocalSqliteSystemStore({ filename: systemStoreFilename });
+        if (storedState) stores.add(storedState);
+        systemStore = storedState && !isProjectRuntime
+          ? yield* openCurrentProjectState({
+              store: storedState,
+              projectsDirectory: options.projects !== false && options.projects?.directory ? resolve(options.projects.directory) : join(dataDirectory, "projects"),
+              engineLocks: describeInstallation(fileURLToPath(new URL("../cli.js", import.meta.url))).kind === "packaged",
+              backupFile: `${systemStoreFilename}.before-project-upgrade`,
+              selected: integration(() => options.releaseCommitted?.() ?? true),
+            })
+          : storedState;
+        if (storedState) stores.delete(storedState);
+      }
+
+      if (systemStore) {
+        stores.add(systemStore);
+        attachMasterSecretProvider(
+          systemStore,
+          options.masterSecretProvider ?? (yield* selectNodeMasterSecretProvider(systemStore, {
+            dataDirectory,
+            ...(options.installation?.configDirectory ? { configDirectory: options.installation.configDirectory } : {}),
+          })),
+          yield* installedLegacyMasterSecretReader(options.installation?.prefix),
+        );
+      }
+
+      // One Platform backups host captures the System Store, private Auth data and Platform database.
+      // The identity database (Platform users' Auth data) remains separate and private, mounted on no route.
+      if (!isProjectRuntime && systemStore && platformServicesDb && platformBackupScope) {
         const writeLines = (path: string, lines: ReadonlyArray<string>) => Effect.tryPromise({
           try: () => writeFile(path, lines.length === 0 ? "" : `${lines.join("\n")}\n`, { mode: 0o600 }),
           catch: (cause) => new InvalidBackup({ reason: `system-store.write: ${String(cause)}` }),
         });
-        identity = yield* integration(() => openNodeDatabase({
+        platformIdentityDb = yield* integration(() => openNodeDatabase({
           directory: join(dataDirectory, "identity-database", "shards"),
           nodeId: "local",
           shards: ["identity-0"],
-          backups: { directory: join(dataDirectory, "backups"), componentName: "identity", scope: backupScope },
-          backupComponents: [systemStoreComponent(systemStore, writeLines), databaseComponent(services.database, services.engine)],
+          backups: { directory: join(dataDirectory, "backups"), componentName: "identity", scope: platformBackupScope! },
+          backupComponents: [systemStoreComponent(systemStore, writeLines), databaseComponent(platformServicesDb.database, platformServicesDb.engine)],
         }));
-        platformBackups = identity.backups;
-        nextSubsystems.identityDatabase = identity.api;
-        nextSubsystems.servicesDatabase = services.api;
+        platformBackups = platformIdentityDb.backups;
+        nextSubsystems.identityDatabase = platformIdentityDb.api;
+        nextSubsystems.servicesDatabase = platformServicesDb.api;
+        if (databaseOptions === false) {
+          nextSubsystems.database = platformServicesDb.api;
+        }
       }
 
       if (databaseOptions !== false) {
@@ -887,7 +933,11 @@ export function nodeAdapter(options: NodeAdapterOptions = {}) {
           ...(!isProjectRuntime ? { projectInstallHost: () => present(availableRequirements(provisionableRequirements(hostOperations !== undefined)).pipe(
             Effect.map((requirements) => ({ drivers: http ? ["js" as const, "oci" as const] : ["js" as const], requirements, ...(runtimePlatform() ? { platform: runtimePlatform()! } : {}) })))) } : {}),
           ...(remoteEnvironment ? { remoteEnvironment } : {}),
-          ...(!isProjectRuntime && systemStore ? { edgeDnsProviders: [cloudflareDnsProvider], edgeRegistrars: [namecheapRegistrar], edgeAuthoritativeTxt: authoritativeDns } : {}),
+          ...(!isProjectRuntime && systemStore ? {
+            edgeDnsProviders: [cloudflareDnsProvider, hetznerDnsProvider, godaddyDnsProvider, ionosDnsProvider, namecheapDnsProvider],
+            edgeRegistrars: [namecheapRegistrar, godaddyRegistrar, openSrsRegistrar],
+            edgeAuthoritativeTxt: authoritativeDns,
+          } : {}),
           ...(!isProjectRuntime && systemStore ? { projectDomainIngress: {
             dns: authoritativeDns,
             ...(externalTarget ? { externalTarget } : {}),

@@ -26,7 +26,10 @@
       <label data-domains-mode-field hidden><span>Domain</span><span data-domains-mode-slot></span></label>
       <label><span data-domains-hostname-label>Hostname</span><input name="hostname" id="domain-hostname" maxlength="254" placeholder="app.example.com" required autocapitalize="none" spellcheck="false"><span class="muted" data-hosted-suffix aria-hidden="true"></span></label>
       <label data-domains-tls-field><span>TLS mode</span><span data-domains-tls-slot></span></label>
-      <div class="actions"><button type="submit" class="primary" data-domains-add>Add domain</button></div>
+      <div class="actions">
+        <button type="submit" class="primary" data-domains-add>Add domain</button>
+        <button type="button" data-domains-assign-default hidden>Assign default subdomain</button>
+      </div>
     </form>
     <div aria-live="polite" data-domains-feedback></div>
   </section>
@@ -61,6 +64,7 @@
       <div class="actions">
         <span data-fz-item-if="hasPublicUrl"><template><a target="_blank" rel="noreferrer" data-domain-open>Open site</a></template></span>
         <span data-fz-item-if="canVerify"><template><button type="button" class="primary" data-domain-action="verify"><fz-item name="verifyLabel"></fz-item></button></template></span>
+        <span data-fz-item-if="hasChallenge"><template><button type="button" data-domain-action="auto-publish">Publish TXT via my DNS</button></template></span>
         <span data-fz-item-if="canRemove"><template><button type="button" class="danger" data-domain-action="remove"><fz-item name="removeLabel"></fz-item></button></template></span>
       </div>
     </section>
@@ -71,4 +75,5 @@
       <p>Add a hostname you control to serve this Project on your domain.</p>
     </div>
   </template></div>
+  <div data-project-dns-panel></div>
 </div>

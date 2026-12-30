@@ -207,6 +207,7 @@ import {
 import { loadPlatformMasterSecret } from "./platform/master-secret.js";
 import { applyRenewedEdgeCertificates } from "./edge/production.js";
 import { createProjectDomainController, type ProjectDomainIngress, type ProjectDomainController } from "./edge/project-domains.js";
+import { createProjectDnsController, type ProjectDnsController } from "./edge/project-dns-connections.js";
 import { collectDnsProviders, type DnsAuthoritativeTxt, type DnsProviderDefinition } from "./edge/dns-provider.js";
 import { createEdgeDnsController, type EdgeDnsController } from "./edge/dns-connections.js";
 import { registrarRoutes } from "./platform/registrar-routes.js";
@@ -2893,6 +2894,9 @@ function resolveRuntimeManagementCore(
                   status: 200,
                   headers: {
                     "cache-control": "private, no-store",
+                    "x-zelavis-menu-type": menu.menuType,
+                    "x-zelavis-menu-version": String(menu.menuVersion),
+                    "x-zelavis-content-version": String(menu.contentContract.version),
                     "x-zelavis-menu-revision": menu.revision,
                     "x-zelavis-version": menu.zelavisVersion,
                   },
@@ -4956,6 +4960,7 @@ function resolvePlatformEndpointGroup(
   platformLog?: PlatformLog,
   diagnostics?: ZelavisDiagnosticsControl,
   telemetry?: ZelavisTelemetryControl,
+  projectDns?: ProjectDnsController,
 ): Promise<ZelavisEndpointGroup<any>> {
   return present(Effect.gen(function* () {
   // The Assistant reaches a Project through the same forwarder as the Gateway,
@@ -6563,7 +6568,7 @@ function resolvePlatformEndpointGroup(
             };
           }).pipe(Effect.withSpan("resolvePlatformEndpointGroup/routes/handler/callback"))); },
         },
-        ...(projectDomains ? projectDomainRoutes(projectDomains) : []),
+        ...(projectDomains ? projectDomainRoutes(projectDomains, projectDns) : []),
         ...(registrar ? registrarRoutes(registrar) : []),
         ...(edgeDns ? edgeDnsRoutes(edgeDns, { certificates: edgeCertificates, routes: edgeRoutes, manager: edge }) : []),
         {
@@ -6580,8 +6585,22 @@ function resolvePlatformEndpointGroup(
           method: "GET",
           path: "/projects",
           access: { authenticated: true },
-          handler: ({ principal }) => present(Effect.gen(function* () {
+          handler: ({ principal, query }) => present(Effect.gen(function* () {
             if (!projects) return unavailableProjectsResponse();
+            const ownerProjectId = query.get("ownerProjectId")?.trim() || undefined;
+            if (ownerProjectId) {
+              if (!isCanonicalProjectId(ownerProjectId)) {
+                return { status: 400, body: { error: "Invalid ownerProjectId." } };
+              }
+              const allowedOwner =
+                principalHasPermission(principal, "projects.list") ||
+                principalHasPermission(principal, "project.view", { type: "project", projectId: ownerProjectId });
+              if (!allowedOwner) {
+                return { status: 403, body: { error: "Missing required permission." } };
+              }
+              const owned = yield* integration(() => projects.listOwned(ownerProjectId));
+              return { status: 200, body: { runtime: projects.runtime, projects: owned } };
+            }
             if (principalHasPermission(principal, "projects.list") || principal?.permissions?.includes("project.view")) {
               const all = yield* integration(() => projects.list());
               return { status: 200, body: { runtime: projects.runtime, projects: all } };
@@ -6772,10 +6791,15 @@ function resolvePlatformEndpointGroup(
                   if (provisioned._tag === "Failure") return hostOperationErrorResponse(unwrapFailure(provisioned.failure));
                 }
               }
+              if (input.ownerProjectId !== undefined && (typeof input.ownerProjectId !== "string" || !input.ownerProjectId.trim())) {
+                return yield* Effect.fail(new ZelavisProjectValidationError("ownerProjectId must be a non-empty string."));
+              }
+              const ownerProjectId = typeof input.ownerProjectId === "string" ? input.ownerProjectId.trim() : undefined;
               const createInput = hasRecipeName
                 ? {
                     name: typeof input.name === "string" ? input.name : "",
                     ...(typeof input.id === "string" ? { id: input.id } : {}),
+                    ...(ownerProjectId ? { ownerProjectId } : {}),
                     recipeName: (input.recipeName as string).trim(),
                     ...(typeof input.method === "string" ? { method: input.method } : {}),
                     ...(typeof input.softwareVersion === "string" ? { softwareVersion: input.softwareVersion } : {}),
@@ -6784,11 +6808,24 @@ function resolvePlatformEndpointGroup(
                 : {
                     name: typeof input.name === "string" ? input.name : "",
                     ...(typeof input.id === "string" ? { id: input.id } : {}),
+                    ...(ownerProjectId ? { ownerProjectId } : {}),
                     ...(input.engineVersion !== undefined ? { engineVersion: input.engineVersion as string } : {}),
                     ...(typeof input.start === "boolean" ? { start: input.start } : {}),
                   };
               const project = yield* integration(() => projects!.create(createInput));
-              return { status: 201, body: { project } };
+              let defaultDomain: unknown;
+              if (!ownerProjectId && projectDomains) {
+                const assigned = yield* Effect.result(integration(() => projectDomains.assignDefaultSubdomain(project.id)));
+                if (assigned._tag === "Success" && assigned.success) {
+                  defaultDomain = assigned.success;
+                } else if (assigned._tag === "Failure") {
+                  yield* Effect.logWarning("Default Project subdomain assignment deferred", {
+                    projectId: project.id,
+                    error: describeFailure(assigned.failure),
+                  });
+                }
+              }
+              return { status: 201, body: { project, ...(defaultDomain ? { defaultDomain } : {}) } };
           }).pipe(Effect.catch(error => Effect.succeed(projectErrorResponse(unwrapFailure(error)))))),
         },
         {
@@ -8090,6 +8127,14 @@ export function zelavis(
           if (attached._tag === "Failure") yield* Effect.logWarning("edge.acme.dns01-cleanup-deferred", { error: describeFailure(attached.failure) });
           else if (attached.success.removed + attached.success.failed > 0) yield* Effect.logInfo("edge.acme.dns01-cleanup", attached.success);
         }
+        const projectDns: ProjectDnsController | undefined = !projectRole && systemStore
+          ? createProjectDnsController({
+              store: systemStore,
+              masterSecret: yield* integration(() => loadPlatformMasterSecret(systemStore)),
+              providers: dnsProviders.providers,
+              ...(edgeDns ? { policy: () => edgeDns.access.policy() } : {}),
+            })
+          : undefined;
         const projectDomains: ProjectDomainController | undefined = !projectRole && systemStore && edgeRoutes && projectRuntime
           ? createProjectDomainController({
               store: systemStore, routes: edgeRoutes, projects: () => projects,
@@ -8321,6 +8366,7 @@ export function zelavis(
                               project: Readonly<ZelavisProjectRecord>,
                             ) => present(Effect.gen(function* () {
                               if (projectDomains) yield* projectDomains.cleanup(project.id);
+                              if (projectDns) yield* projectDns.cleanup(project.id);
                               yield* integration(() => edgeRoutes.deleteProjectRoutes(project.id));
                             })),
                           },
@@ -8557,6 +8603,7 @@ export function zelavis(
             platformLog,
             options.diagnostics,
             telemetry,
+            projectDns,
           ),
         );
         const productServices = [

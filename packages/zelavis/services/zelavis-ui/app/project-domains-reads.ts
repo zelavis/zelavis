@@ -9,7 +9,10 @@ import { activeProjectDomainUrl, DOMAIN_ISSUES, DOMAIN_LABELS, DomainSchema } fr
 const object = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const decodeInventory = Schema.decodeUnknownEffect(Schema.Struct({ domains: Schema.Array(DomainSchema) }));
-const decodeZones = Schema.decodeUnknownEffect(Schema.Struct({ zones: Schema.Array(Schema.Struct({ apex: Schema.String })) }));
+const decodeZones = Schema.decodeUnknownEffect(Schema.Struct({
+  zones: Schema.Array(Schema.Struct({ apex: Schema.String, defaultForProjects: Schema.optionalKey(Schema.Boolean) })),
+  defaultZoneApex: Schema.optionalKey(Schema.String),
+}));
 
 export interface DomainCardRow {
   readonly hostname: string;
@@ -124,11 +127,12 @@ export const readProjectDomainsWorkspace = (context: Pick<ServerRequestContext, 
       } satisfies ProjectDomainsWorkspaceProps;
     }
     const inventory = yield* read(apiPath).pipe(Effect.flatMap(decodeInventory));
-    const hostedZones = manage ? yield* read(`${apiPath}/hosted-zones`).pipe(
+    const hostedResult = manage ? yield* read(`${apiPath}/hosted-zones`).pipe(
       Effect.flatMap(decodeZones),
-      Effect.map(({ zones }) => zones.map(zone => zone.apex)),
-      Effect.catch(() => Effect.succeed([] as string[]))
-    ) : [];
+      Effect.catch(() => Effect.succeed({ zones: [] as { apex: string }[], defaultZoneApex: undefined as string | undefined }))
+    ) : { zones: [] as { apex: string }[], defaultZoneApex: undefined as string | undefined };
+    const hostedZones = hostedResult.zones.map(zone => zone.apex);
+    const defaultZoneApex = hostedResult.defaultZoneApex;
     const now = Date.now();
     const domains: DomainCardRow[] = inventory.domains.map(domain => {
       const expiry = domain.challenge ? new Date(domain.challenge.expiresAt) : undefined;
@@ -138,7 +142,13 @@ export const readProjectDomainsWorkspace = (context: Pick<ServerRequestContext, 
         hostname: domain.hostname,
         state: domain.state,
         stateLabel: DOMAIN_LABELS[domain.state],
-        modeLabel: domain.dns === "automatic" ? "Hosted subdomain · Zelavis-managed HTTPS" : domain.tlsMode === "external" ? "External TLS" : "Zelavis-managed HTTPS",
+        modeLabel: domain.defaultSubdomain
+          ? "Default subdomain · Zelavis-managed HTTPS"
+          : domain.dns === "automatic"
+            ? "Hosted subdomain · Zelavis-managed HTTPS"
+            : domain.tlsMode === "external"
+              ? "External TLS"
+              : "Zelavis-managed HTTPS",
         tlsMode: domain.tlsMode,
         dns: domain.dns,
         revision: domain.revision,
@@ -159,7 +169,7 @@ export const readProjectDomainsWorkspace = (context: Pick<ServerRequestContext, 
     });
     return {
       allowed: true, denied: false, manage, hasHostedZones: hostedZones.length > 0, isEmpty: domains.length === 0, domains,
-      workspaceJson: JSON.stringify({ projectId, apiPath, allowed: true, manage, hostedZones, domains, navigation: { project, runtime: scoped, access } }),
+      workspaceJson: JSON.stringify({ projectId, apiPath, allowed: true, manage, hostedZones, defaultZoneApex, domains, navigation: { project, runtime: scoped, access } }),
     } satisfies ProjectDomainsWorkspaceProps;
   }).pipe(Effect.catchCause(cause => {
     const error = Cause.squash(cause);

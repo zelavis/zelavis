@@ -19,7 +19,8 @@ export interface DnsProviderZone {
   readonly id: string;
   readonly apex: string;
 }
-export type DnsProviderRecordType = "A" | "AAAA" | "TXT" | "CNAME";
+export const DNS_RECORD_TYPES = ["A", "AAAA", "TXT", "CNAME", "MX", "SRV", "CAA", "NS"] as const;
+export type DnsProviderRecordType = (typeof DNS_RECORD_TYPES)[number];
 export interface DnsProviderRecord {
   readonly id: string;
   /** The fully qualified record name, lower case, without a trailing dot. */
@@ -27,17 +28,46 @@ export interface DnsProviderRecord {
   readonly type: DnsProviderRecordType;
   readonly content: string;
   readonly ttl: number;
+  /** Optional priority (e.g. MX / SRV). */
+  readonly priority?: number;
+  /** Optional provider-managed edge proxy toggle (e.g. Cloudflare). */
+  readonly proxied?: boolean;
+  /** Optional human comment/note attached to the record. */
+  readonly comment?: string;
+}
+export interface DnsProviderRecordQuery {
+  readonly name?: string;
+  readonly type?: DnsProviderRecordType;
+  readonly cursor?: string;
+}
+export interface DnsProviderRecordPage {
+  readonly records: readonly DnsProviderRecord[];
+  readonly next?: string;
 }
 export interface DnsProviderClient {
   zones(page: { readonly cursor?: string }): Promise<{ readonly zones: readonly DnsProviderZone[]; readonly next?: string }>;
   records(zoneId: string, query: { readonly name: string; readonly type: DnsProviderRecordType }): Promise<readonly DnsProviderRecord[]>;
+  /** Optional paginated record listing for zone editors. When omitted, callers fall back to `records`. */
+  listRecords?(zoneId: string, query?: DnsProviderRecordQuery): Promise<DnsProviderRecordPage>;
   create(zoneId: string, record: Omit<DnsProviderRecord, "id">): Promise<DnsProviderRecord>;
+  /** Optional in-place record update. When omitted, callers fall back to create + remove. */
+  update?(zoneId: string, recordId: string, record: Omit<DnsProviderRecord, "id">): Promise<DnsProviderRecord>;
   /** Idempotent: a record that is already gone is success. */
   remove(zoneId: string, recordId: string): Promise<void>;
 }
 export interface DnsProviderContext {
   readonly fetch: typeof fetch;
   readonly signal?: AbortSignal;
+}
+export interface ProviderSetupGuide {
+  /** Direct HTTPS URL to the provider's API token / key creation page. */
+  readonly portalUrl: string;
+  /** Short clickable label for `portalUrl`. */
+  readonly portalLabel: string;
+  /** Numbered step-by-step instructions to create and scope the credentials. */
+  readonly steps: readonly string[];
+  /** Optional prerequisite, IP whitelist requirement, or caveat. */
+  readonly note?: string;
 }
 export interface DnsProviderDefinition {
   /** `^[a-z][a-z0-9-]{1,31}$`, unique across built-in and plugin providers. */
@@ -46,6 +76,8 @@ export interface DnsProviderDefinition {
   readonly credentials: readonly DnsProviderCredentialField[];
   /** What a token can do, shown where the operator pastes it. */
   readonly tokenGuidance: string;
+  /** Optional step-by-step setup guide rendered in the dashboard. */
+  readonly setupGuide?: ProviderSetupGuide;
   createClient(credentials: Readonly<Record<string, string>>, context: DnsProviderContext): DnsProviderClient;
 }
 export interface DnsProviderListing {

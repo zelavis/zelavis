@@ -3,8 +3,10 @@ import type { ZelavisRouteResponse, ZelavisServerRoute } from "../core/index.js"
 import { evaluate, integration, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
 import type { ZelavisCertificateController } from "../edge/certificates.js";
 import {
-  decodeAdoptDnsZone, decodeConnectDnsProvider, EDGE_DNS_STATUSES, EdgeDnsError, type EdgeDnsController,
+  decodeAdoptDnsZone, decodeConnectDnsProvider, decodeSetDomainPolicy, decodeZoneRecordInput,
+  EDGE_DNS_STATUSES, EdgeDnsError, type EdgeDnsController,
 } from "../edge/dns-connections.js";
+import { DNS_RECORD_TYPES, type DnsProviderRecordType } from "../edge/dns-provider.js";
 import type { ZelavisEdgeManager } from "../edge/index.js";
 import { applyRenewedEdgeCertificates } from "../edge/production.js";
 import type { ZelavisEdgeRouteStore } from "../edge/routes.js";
@@ -108,6 +110,57 @@ export function edgeDnsRoutes(dns: EdgeDnsController, options: {
         yield* applyRenewedEdgeCertificates({ routes: options.routes, manager: options.manager, renewed: [certificate.ref] });
         return response(200, { certificate });
       }), { actor: principal?.id, action: "wildcard-certificate", target: params.apex }),
+    },
+    {
+      id: "runtime.edge.dns.zone-records.list", method: "GET", path: "/edge/dns/zones/:apex/records", access: view,
+      spec: spec("listEdgeDnsZoneRecords", "List DNS records inside an adopted zone", { 200: "Records", 404: "Zone not adopted", 502: "Provider refused" }),
+      handler: ({ params, query }) => run(Effect.gen(function* () {
+        const rawType = query.get("type")?.toUpperCase();
+        if (rawType && !(DNS_RECORD_TYPES as readonly string[]).includes(rawType)) return yield* invalid();
+        const page = yield* integration(() => dns.listZoneRecords(params.apex ?? "", {
+          ...(query.get("name") ? { name: query.get("name")! } : {}),
+          ...(rawType ? { type: rawType as DnsProviderRecordType } : {}),
+          ...(query.get("cursor") ? { cursor: query.get("cursor")! } : {}),
+        }));
+        return response(200, page);
+      })),
+    },
+    {
+      id: "runtime.edge.dns.zone-records.create", method: "POST", path: "/edge/dns/zones/:apex/records", access: manage, ...bodyOptions,
+      spec: spec("createEdgeDnsZoneRecord", "Create a DNS record inside an adopted zone", { 201: "Record created", 400: "Invalid record", 404: "Zone not adopted", 502: "Provider refused" }),
+      handler: ({ params, body, principal }) => run(Effect.gen(function* () {
+        const input = yield* evaluate(() => decodeZoneRecordInput(body)).pipe(Effect.mapError(invalid));
+        const record = yield* integration(() => dns.createZoneRecord(params.apex ?? "", input));
+        return response(201, { record });
+      }), { actor: principal?.id, action: "create-record", target: params.apex }),
+    },
+    {
+      id: "runtime.edge.dns.zone-records.update", method: "PUT", path: "/edge/dns/zones/:apex/records/:recordId", access: manage, ...bodyOptions,
+      spec: spec("updateEdgeDnsZoneRecord", "Update a DNS record inside an adopted zone", { 200: "Record updated", 400: "Invalid record", 404: "Zone not adopted", 502: "Provider refused" }),
+      handler: ({ params, body, principal }) => run(Effect.gen(function* () {
+        const input = yield* evaluate(() => decodeZoneRecordInput(body)).pipe(Effect.mapError(invalid));
+        const record = yield* integration(() => dns.updateZoneRecord(params.apex ?? "", params.recordId ?? "", input));
+        return response(200, { record });
+      }), { actor: principal?.id, action: "update-record", target: params.apex }),
+    },
+    {
+      id: "runtime.edge.dns.zone-records.delete", method: "DELETE", path: "/edge/dns/zones/:apex/records/:recordId", access: manage, maxRequestBodyBytes: 0,
+      spec: spec("deleteEdgeDnsZoneRecord", "Delete a DNS record from an adopted zone", { 204: "Deleted", 404: "Zone not adopted", 502: "Provider refused" }),
+      handler: ({ params, principal }) => run(integration(() => dns.deleteZoneRecord(params.apex ?? "", params.recordId ?? "")).pipe(
+        Effect.map(() => ({ status: 204, headers }))), { actor: principal?.id, action: "delete-record", target: params.apex }),
+    },
+    {
+      id: "runtime.edge.dns.policy.get", method: "GET", path: "/edge/dns/policy", access: view,
+      spec: spec("getEdgeDomainPolicy", "Read the Platform domain & DNS policy (auto-subdomains, BYO DNS, resale markup)", { 200: "Domain policy" }),
+      handler: () => run(integration(() => dns.policy()).pipe(Effect.map(body => response(200, body)))),
+    },
+    {
+      id: "runtime.edge.dns.policy.set", method: "PUT", path: "/edge/dns/policy", access: manage, ...bodyOptions,
+      spec: spec("setEdgeDomainPolicy", "Update the Platform domain & DNS policy", { 200: "Policy updated", 400: "Invalid policy", 409: "Revision conflict" }),
+      handler: ({ body, principal }) => run(Effect.gen(function* () {
+        const input = yield* evaluate(() => decodeSetDomainPolicy(body)).pipe(Effect.mapError(invalid));
+        return response(200, yield* integration(() => dns.setPolicy(input)));
+      }), { actor: principal?.id, action: "set-policy" }),
     },
   ];
 }

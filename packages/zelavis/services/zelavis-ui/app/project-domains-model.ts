@@ -6,6 +6,7 @@ export const DomainSchema = Schema.Struct({
   dns: Schema.Literals(["manual", "automatic"]),
   state: Schema.Literals(["pending_dns", "verified", "publishing", "active", "removing"]),
   revision: Schema.Natural,
+  defaultSubdomain: Schema.optionalKey(Schema.Boolean),
   publicUrl: Schema.optionalKey(Schema.String),
   challenge: Schema.optionalKey(Schema.Struct({ name: Schema.String, value: Schema.String, expiresAt: Schema.String })),
   issue: Schema.optionalKey(Schema.Literals(["dns_pending", "dns_unavailable", "edge_unavailable", "certificate_pending", "publication_pending"])),
