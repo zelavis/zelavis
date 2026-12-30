@@ -80,6 +80,14 @@ export interface ZelavisAuthClient {
     checkRecovery(input: EmailChallenge): Promise<unknown>;
     completeRecovery(input: EmailChallenge & { readonly newPassword: string }): Promise<ZelavisAuthSignInResult>;
   };
+  readonly emailMagicLink: {
+    send(input: { readonly email: string }): Promise<BrowserSecret>;
+    signIn(input: EmailChallenge & { readonly displayName?: string }): Promise<ZelavisAuthSignInResult>;
+  };
+  readonly account: {
+    update(input: { readonly displayName?: string }): Promise<{ readonly account: ZelavisAuthAccountView }>;
+    delete(): Promise<void>;
+  };
   readonly usernamePasskey: {
     startSignUp(input: Body): Promise<unknown>;
     finishSignUp(input: Body): Promise<ZelavisAuthSignInResult>;
@@ -228,6 +236,14 @@ export function createAuthClient(json: Json): ZelavisAuthClient {
       startRecovery: (input) => post("email-password/recovery/start", input),
       checkRecovery: (input) => post("email-password/recovery/check", input),
       completeRecovery: (input) => post("email-password/recovery/complete", input),
+    },
+    emailMagicLink: {
+      send: (input) => post("email-magic-link/send", input),
+      signIn: (input) => post("email-magic-link/sign-in", input),
+    },
+    account: {
+      update: (input) => json("/auth/account", { method: "PATCH", body: input }),
+      delete: () => remove("account"),
     },
     usernamePasskey: {
       startSignUp: (input) => post("username-passkey/sign-up/start", input),

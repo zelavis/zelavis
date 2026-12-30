@@ -3,8 +3,10 @@
  * sessions, and the key set. Sign-in methods add their own routes.
  */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type { ZelavisPrincipal, ZelavisRouteContext, ZelavisRouteResponse, ZelavisServerRoute } from "../../core/index.js";
 import { accountsModule } from "../accounts/accounts.js";
+import { deleteOwnAccount, updateAccountProfile } from "../accounts/delete.js";
 import type { AuthAuthenticator } from "../core/authenticator.js";
 import type { AuthCall, CoreRuntime } from "../core/context.js";
 import { type AuthCookieConfig, clearAuthCookies, readCookie, responseCookies, writeAuthCookies } from "../core/cookies.js";
@@ -22,7 +24,13 @@ export interface AuthCoreRoutesOptions {
   readonly projectId?: string | undefined;
   readonly cookies: { readonly accessName: string; readonly refreshName: string; readonly apiBase: string; readonly accessPath?: string };
   readonly clock: () => number;
+  readonly onAccountRemoved?: ((accountId: string) => Effect.Effect<void, unknown>) | undefined;
 }
+
+const AccountUpdateBody = Schema.Struct({
+  displayName: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+});
+const isAccountUpdateBody = Schema.is(AccountUpdateBody);
 
 /** A refresh token is 32 random bytes in base64url (`generateRefreshToken`). */
 const REFRESH_TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -251,6 +259,73 @@ export function defineAuthCoreRoutes(options: AuthCoreRoutesOptions): ReadonlyAr
       handler: (context) => respond(Effect.gen(function* () {
         const revoked = yield* options.core.revokeOtherSessions(callOf(context));
         return { status: 200, headers: noStore, body: { revoked } };
+      })),
+    },
+    {
+      id: "auth.account.updateSelf",
+      method: "PATCH",
+      path: "/account",
+      access: { authenticated: true },
+      maxRequestBodyBytes: BODY_LIMIT,
+      invalidJsonBodyCode: "invalid_request",
+      spec: {
+        operationId: "updateCurrentAccount",
+        summary: "Update the signed-in account's profile",
+        tags: ["auth"],
+        requestBody: { required: true, schema: Schema.toJsonSchemaDocument(AccountUpdateBody).schema },
+        responses: { 200: { description: "Updated account" }, 400: { description: "Invalid input" }, 401: { description: "Not signed in" } },
+      },
+      handler: (context) => respond(Effect.gen(function* () {
+        const call = callOf(context);
+        const caller = call.caller;
+        if (caller === undefined) return errorBody(401, "not_signed_in", "Not signed in.");
+        const body = context.body;
+        if (!isAccountUpdateBody(body)) return errorBody(400, "invalid_request", "Expected { displayName? }.");
+        const updated = yield* options.runtime.mutation(call, (tx) => updateAccountProfile(tx, { userId: caller.userId, displayName: body.displayName }));
+        if (updated === null) return errorBody(401, "not_signed_in", "Not signed in.");
+        return {
+          status: 200,
+          headers: noStore,
+          body: {
+            account: {
+              id: updated._id,
+              kind: updated.kind,
+              displayName: updated.displayName,
+              roles: updated.roles,
+              permissions: updated.permissions,
+              grants: updated.grants,
+              accessRevision: updated.accessRevision,
+            },
+          },
+        };
+      })),
+    },
+    {
+      id: "auth.account.deleteSelf",
+      method: "DELETE",
+      path: "/account",
+      access: { authenticated: true },
+      spec: {
+        operationId: "deleteCurrentAccount",
+        summary: "Permanently delete the signed-in human account and all of its credentials, OAuth bindings, and sessions",
+        tags: ["auth"],
+        responses: { 204: { description: "Account deleted" }, 401: { description: "Not signed in" }, 403: { description: "Protected account cannot be self-deleted" } },
+      },
+      handler: (context) => respond(Effect.gen(function* () {
+        const call = callOf(context);
+        const caller = call.caller;
+        if (caller === undefined) return errorBody(401, "not_signed_in", "Not signed in.");
+        const result = yield* options.runtime.mutation(call, (tx) => deleteOwnAccount(tx, { userId: caller.userId, role: options.role }));
+        if (result.status === "not_found") return errorBody(401, "not_signed_in", "Not signed in.");
+        if (result.status === "forbidden") return errorBody(403, "forbidden", result.reason);
+        if (options.onAccountRemoved !== undefined) {
+          yield* options.onAccountRemoved(caller.userId).pipe(
+            Effect.catchCause((cause) => Effect.logWarning(`Account removal cleanup failed for ${caller.userId}.`, cause)),
+          );
+        }
+        const cookies = responseCookies();
+        clearAuthCookies(cookies.store, cookieConfig(options, context.request));
+        return { status: 204, headers: [...Object.entries(noStore), ...cookies.headers()] };
       })),
     },
     {

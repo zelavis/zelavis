@@ -13,7 +13,7 @@ import type { AuthEmailPayload } from "../runtime/index.js";
 import { formatDuration } from "./helpers.js";
 
 /** The pages the emailed links open, under the link base. */
-export type ChallengePage = "verify-email" | "change-email" | "reset-password";
+export type ChallengePage = "verify-email" | "change-email" | "reset-password" | "magic-link";
 
 /** The lines of a challenge email that depend on the flow. */
 export type ChallengeEmailCopy = {

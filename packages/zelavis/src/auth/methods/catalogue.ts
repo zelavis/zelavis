@@ -34,7 +34,7 @@ import { errorBody } from "../routes/errors.js";
 import { recordSecurityEvent } from "../security/events.js";
 import { methodSettingsRow, methodsTables, readMethodRevision } from "./settings.js";
 
-const METHOD_NAME = /^(?:usernamePassword|emailPassword|usernamePasskey|oauth:[a-z0-9][a-z0-9_-]{0,63})$/u;
+const METHOD_NAME = /^(?:usernamePassword|emailPassword|emailMagicLink|usernamePasskey|oauth:[a-z0-9][a-z0-9_-]{0,63})$/u;
 
 export const MethodsSettingsInputSchema = Schema.Struct({
   enabled: Schema.Array(Schema.String.check(Schema.isPattern(METHOD_NAME))).check(Schema.isMaxLength(64)),
@@ -75,6 +75,7 @@ const ownerPasswordMethod = Effect.fn("auth.methods.ownerPasswordMethod")(functi
 export const methodOfRoute = (routeId: string, params: Readonly<Record<string, string>>): string | undefined => {
   if (routeId === "auth.usernamePassword.signUp" || routeId === "auth.usernamePassword.signIn") return "usernamePassword";
   if (/^auth\.emailPassword\.(?:signUp|completeSignUp|signIn|recoveryStart|recoveryCheck|recoveryComplete)$/u.test(routeId)) return "emailPassword";
+  if (routeId === "auth.emailMagicLink.send" || routeId === "auth.emailMagicLink.signIn") return "emailMagicLink";
   if (routeId.startsWith("auth.usernamePasskey.")) return "usernamePasskey";
   if (/^auth\.oauth\.(?:start|callback|callback\.form|redeem)$/u.test(routeId) && params.provider !== undefined) return `oauth:${params.provider}`;
   return undefined;
@@ -89,6 +90,7 @@ export function createMethodsCatalogue(options: CatalogueOptions) {
     return [
       "usernamePassword",
       "emailPassword",
+      "emailMagicLink",
       "usernamePasskey",
       ...providers.map((provider) => `oauth:${provider.name}`),
     ];
@@ -157,6 +159,10 @@ export function createMethodsCatalogue(options: CatalogueOptions) {
         entries.push(closed(emailUp
           ? { name, signIn: true, signUp: true, recovery: true }
           : { name, signIn: true, signUp: false, recovery: false, reason: "email_unavailable" }));
+      } else if (name === "emailMagicLink") {
+        entries.push(closed(emailUp
+          ? { name, signIn: true, signUp: true, recovery: false }
+          : { name, signIn: false, signUp: false, recovery: false, reason: "email_unavailable" }));
       } else if (name === "usernamePasskey") {
         entries.push(closed(passkeysUp
           ? { name, signIn: true, signUp: true, recovery: false }

@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/methods/email-password/server.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: the handlers are Effects over transactions (T1-T4) and the result validators are Effect Schemas (T5); password hashing runs outside the transactions, which are split around it (as in username-password.ts); the Resend sender is the runtime's email outbox, with links from its link base (the sign-up, change-email and recovery pages are fixed names under it) and notifications staged in the transaction's outbox; with email delivery unavailable a start answers `EMAIL_UNAVAILABLE` and writes nothing; the Convex setup wiring and `attachUserCallbacks` are createUser/onSignIn options; a sign-in may answer an MFA arm instead of a session (part 10); failed sign-ins record security events (part 11).
 /**
@@ -42,6 +42,7 @@ import {
 import { hashPassword, needsRehash, verifyPasswordHash } from "../password/hashing.js";
 import { _internal_dangerous_setPassword, beginVerify, finishVerify } from "../password/public.js";
 import {
+  MIN_PASSWORD_LENGTH,
   setPasswordUserError,
   validateNewPassword,
   verifyPasswordUserError,
@@ -86,6 +87,8 @@ export type EmailPasswordOptions = {
   emailOutbox?: Pick<EmailOutbox, "linkBase"> | undefined;
   /** The name emails carry; "Zelavis" by default. */
   runtimeName?: string;
+  /** Minimum length for new passwords (clamped to at least `MIN_PASSWORD_LENGTH`; defaults to `DEFAULT_MIN_PASSWORD_LENGTH`). */
+  minPasswordLength?: number | undefined;
   createUser?: CreateUserFn<unknown>;
   onSignIn?: OnSignInFn<unknown>;
 };
@@ -260,6 +263,7 @@ const PASSWORD_CHANGED = {
  * ```
  */
 export function setupEmailPassword(core: AuthCore, options: EmailPasswordOptions) {
+  const minPasswordLength = Math.max(MIN_PASSWORD_LENGTH, Math.floor(options.minPasswordLength ?? DEFAULT_MIN_PASSWORD_LENGTH));
   const bound = core.bindMethod<unknown>({
     name: METHOD_NAME,
     createUser: options.createUser ?? accountsModule.createUser,
@@ -319,7 +323,7 @@ export function setupEmailPassword(core: AuthCore, options: EmailPasswordOptions
     if (formatError !== null) {
       return { success: false, userError: formatError } satisfies SignUpResult;
     }
-    const passwordError = validateNewPassword(password, DEFAULT_MIN_PASSWORD_LENGTH);
+    const passwordError = validateNewPassword(password, minPasswordLength);
     if (passwordError !== null) {
       return { success: false, userError: passwordError } satisfies SignUpResult;
     }
@@ -482,7 +486,7 @@ export function setupEmailPassword(core: AuthCore, options: EmailPasswordOptions
 
         // Validate the new password before the current password, so that
         // an invalid new password does not consume the rate limit.
-        const newPasswordError = validateNewPassword(newPassword, DEFAULT_MIN_PASSWORD_LENGTH);
+        const newPasswordError = validateNewPassword(newPassword, minPasswordLength);
         if (newPasswordError !== null) {
           return { ok: false, result: { success: false, userError: newPasswordError } satisfies ChangePasswordResult } as const;
         }

@@ -5,7 +5,7 @@ Subsystem composed once per runtime (`subsystems.auth`), structured into
 focused modules with transactional guarantees.
 
 - **One Auth partition per runtime.** Every module (`core`, `username`,
-  `password`, `email`, `oauth`, `google`, `apple`, `github`, `passkey`, `totp`,
+  `password`, `email`, `oauth`, `google`, `apple`, `github`, `discord`, `passkey`, `totp`,
   and the Zelavis modules `accounts`, `registration`, `bootstrap`, `admin`,
   `serviceAccounts`, `security`, `invitations`, `roles`) keeps its tables, named
   `<module>_<table>`, in the Tenant `service:zelavis-auth`: the Project

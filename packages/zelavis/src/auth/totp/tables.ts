@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/components/totp/schema.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: tables are declared through defineTables (T5); the secret is stored sealed with the runtime's master secret instead of as raw bytes (I5); pendingSignIns and policy are Zelavis tables for the sign-in gate.
 import * as Schema from "effect/Schema";

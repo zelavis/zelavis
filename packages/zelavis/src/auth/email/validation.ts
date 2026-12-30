@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/components/email/validation.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: the validators are Effect Schemas (T5); the Resend sender config and the landing-URL check are not carried (mail goes through the runtime's email outbox and links come from its link base).
 /**

@@ -17,7 +17,7 @@ const decodeDefinitions = Schema.decodeUnknownExit(Schema.Struct({ oauthProvider
 function valid(definition: OAuthProviderDefinition): boolean {
   const issuer = parseUrl(definition.issuer);
   return /^[a-z][a-z0-9-]{0,30}$/u.test(definition.name) &&
-    !["google", "apple", "github", "providers", "connections"].includes(definition.name) &&
+    !["google", "apple", "github", "discord", "providers", "connections"].includes(definition.name) &&
     issuer?.protocol === "https:" && !issuer.username && !issuer.password && !issuer.search && !issuer.hash;
 }
 

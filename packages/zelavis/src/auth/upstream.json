@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/convex/convex-auth",
-  "commit": "a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce",
+  "commit": "3b580cb6ab3483950df042974e4345a19d0bdc2e",
   "files": [
     {
       "path": "auth/apple/constants.ts",
@@ -17,7 +17,7 @@
     {
       "path": "auth/apple/provider.ts",
       "upstream": "packages/core/src/components/apple/provider.ts",
-      "blob": "1b51b8e89c37ebad34f5721f966e8ba19319638e",
+      "blob": "da13505e9cbefa26221de6f8d32c6cdd3622e8f3",
       "kind": "translated"
     },
     {
@@ -53,31 +53,31 @@
     {
       "path": "auth/core/expiry.ts",
       "upstream": "packages/core/src/component/expiry.ts",
-      "blob": "b8d8a85d5a614b68d097befb41fca99dc290bdee",
+      "blob": "a873f78cb702ffb717d4e055cf7c5fa09e8516a9",
       "kind": "copied"
     },
     {
       "path": "auth/core/public.ts",
       "upstream": "packages/core/src/component/public.ts",
-      "blob": "1b40408c075a65fa381c6b3e973d1c41ed7980a7",
+      "blob": "62ed12dac1d7ded95d99b81bf95ecaf6e00761f6",
       "kind": "translated"
     },
     {
       "path": "auth/core/sessions.ts",
       "upstream": "packages/core/src/component/sessions.ts",
-      "blob": "8777e5e4c337898c403f01d89273b1e5a6dc1058",
+      "blob": "dbb974b7275fe2e1b268c857960c8c36b5631dec",
       "kind": "translated"
     },
     {
       "path": "auth/core/setup.ts",
       "upstream": "packages/core/src/server/setup.ts",
-      "blob": "80e284f041048fbcd7870b30ee2db7f270adb852",
+      "blob": "c05b1a7caa3f5123d613dc3ba8d743c6379df9b2",
       "kind": "translated"
     },
     {
       "path": "auth/core/tables.ts",
       "upstream": "packages/core/src/component/schema.ts",
-      "blob": "7af5b2f1e951667fb4685a67061b3b6c6a63c1a4",
+      "blob": "f846ce25e28837d3038b586acaf729a3ac5af98b",
       "kind": "translated"
     },
     {
@@ -85,6 +85,30 @@
       "upstream": "packages/core/src/server/userId.ts",
       "blob": "5974d6b97da17467f0b5fa10e9d00c826693874d",
       "kind": "translated"
+    },
+    {
+      "path": "auth/discord/constants.ts",
+      "upstream": "packages/core/src/components/discord/constants.ts",
+      "kind": "copied",
+      "blob": "f02bdbb8a2fda74d8acc24c2f104b69eadd6dd5b"
+    },
+    {
+      "path": "auth/discord/http.ts",
+      "upstream": "packages/core/src/components/discord/http.ts",
+      "kind": "translated",
+      "blob": "4023ee3b48f78d8a67e134976a07b180d312087c"
+    },
+    {
+      "path": "auth/discord/provider.ts",
+      "upstream": "packages/core/src/components/discord/provider.ts",
+      "kind": "translated",
+      "blob": "da13505e9cbefa26221de6f8d32c6cdd3622e8f3"
+    },
+    {
+      "path": "auth/discord/tables.ts",
+      "upstream": "packages/core/src/components/discord/schema.ts",
+      "kind": "translated",
+      "blob": "4bb0da1b5a7f9718a83dee223e9daae15d0a7e71"
     },
     {
       "path": "auth/email/challenge/addEmail.ts",
@@ -107,7 +131,7 @@
     {
       "path": "auth/email/challenge/custom.ts",
       "upstream": "packages/core/src/components/email/challenge/custom.ts",
-      "blob": "a101ecea00380e2b7ba62e38b555551c2d99ba05",
+      "blob": "8b1e6577bbd444648adfcda8f778b4ca97fcc7d7",
       "kind": "translated"
     },
     {
@@ -125,19 +149,19 @@
     {
       "path": "auth/email/helpers.ts",
       "upstream": "packages/core/src/components/email/helpers.ts",
-      "blob": "3acb8dc884cb9b1839d10eb90b8a349b32bc1908",
+      "blob": "a0d6d74bdc8d87ea97dad417cccc6619885910a1",
       "kind": "translated"
     },
     {
       "path": "auth/email/tables.ts",
       "upstream": "packages/core/src/components/email/schema.ts",
-      "blob": "f7f7633d20fb9bc602e3b59fc10008f489b3f502",
+      "blob": "546f8938254cd7c7b703ec669c51cbcd3f8d7a45",
       "kind": "translated"
     },
     {
       "path": "auth/email/validation.ts",
       "upstream": "packages/core/src/components/email/validation.ts",
-      "blob": "ada8d444c2c5402ab879c3c9e7477ce383a5f57a",
+      "blob": "125280c9a326466fa330dac9350c4cdd0f132980",
       "kind": "translated"
     },
     {
@@ -161,7 +185,7 @@
     {
       "path": "auth/github/provider.ts",
       "upstream": "packages/core/src/components/github/provider.ts",
-      "blob": "1b51b8e89c37ebad34f5721f966e8ba19319638e",
+      "blob": "da13505e9cbefa26221de6f8d32c6cdd3622e8f3",
       "kind": "translated"
     },
     {
@@ -185,7 +209,7 @@
     {
       "path": "auth/google/provider.ts",
       "upstream": "packages/core/src/components/google/provider.ts",
-      "blob": "1b51b8e89c37ebad34f5721f966e8ba19319638e",
+      "blob": "da13505e9cbefa26221de6f8d32c6cdd3622e8f3",
       "kind": "translated"
     },
     {
@@ -203,7 +227,7 @@
     {
       "path": "auth/lib/oauth/authorize.ts",
       "upstream": "packages/core/src/lib/oauth/authorize.ts",
-      "blob": "61d2c8f9a0161767cefecf2c28f85d79a5bc8bd3",
+      "blob": "e6b4926326161d4eb19c7c74049a23caa8494b2e",
       "kind": "translated"
     },
     {
@@ -227,7 +251,7 @@
     {
       "path": "auth/lib/oauth/dbHelpers.ts",
       "upstream": "packages/core/src/lib/oauth/dbHelpers.ts",
-      "blob": "8ad2ee01b8244cd0c3051edf340a2b1597a61acc",
+      "blob": "d9e585a6f4d8375908343043a490b05922d71c4d",
       "kind": "translated"
     },
     {
@@ -239,19 +263,19 @@
     {
       "path": "auth/lib/oauth/providerFunctions.ts",
       "upstream": "packages/core/src/lib/oauth/providerFunctions.ts",
-      "blob": "75a2ffea3267fa815c71c50b6909b89a33b0525d",
+      "blob": "f07f3e27931ae93a42925447a0847c9b18872eb0",
       "kind": "translated"
     },
     {
       "path": "auth/lib/oauth/redemption.ts",
       "upstream": "packages/core/src/lib/oauth/redemption.ts",
-      "blob": "c2a300f1c828d6416b621aebae3d149dca6c22b8",
+      "blob": "99593531f0f71c8cf679bdde5f1fc2a4d19ef825",
       "kind": "translated"
     },
     {
       "path": "auth/lib/oauth/schema.ts",
       "upstream": "packages/core/src/lib/oauth/schema.ts",
-      "blob": "9c5725ee2e2c8ef3031816df482f10b16a009fbc",
+      "blob": "18ff898cd646d50d1cbc4a0f6db8077831986082",
       "kind": "translated"
     },
     {
@@ -269,13 +293,13 @@
     {
       "path": "auth/lib/ttl.ts",
       "upstream": "packages/core/src/lib/ttl.ts",
-      "blob": "a30cf5645a91a648dc7310bda21fc8c7880806a2",
+      "blob": "d4783e8c3e5afa4ded23947660616ac092eb38d7",
       "kind": "translated"
     },
     {
       "path": "auth/lib/types.ts",
       "upstream": "packages/core/src/lib/types.ts",
-      "blob": "82709430a870b9d0a3c7702003e92d73bb317287",
+      "blob": "e58778af570fa18ca1e24e52ec3d74540aeaabeb",
       "kind": "translated"
     },
     {
@@ -285,9 +309,21 @@
       "kind": "translated"
     },
     {
+      "path": "auth/methods/discord.ts",
+      "upstream": "packages/core/src/methods/discord/server.ts",
+      "kind": "translated",
+      "blob": "91489b4d735bab637ae0998bb7953be06c29a132"
+    },
+    {
+      "path": "auth/methods/email-magic-link.ts",
+      "upstream": "packages/core/src/methods/email-magic-link/server.ts",
+      "kind": "translated",
+      "blob": "d996b0a771b9b3de2a4eb42b5d1e91bcab29312a"
+    },
+    {
       "path": "auth/methods/email-password.ts",
       "upstream": "packages/core/src/methods/email-password/server.ts",
-      "blob": "885d0c89577c388e647022872933510abee46d3a",
+      "blob": "6c8f62a2230c706bffbb3441cc8682b123a6e300",
       "kind": "translated"
     },
     {
@@ -335,19 +371,19 @@
     {
       "path": "auth/methods/username-passkey/server.ts",
       "upstream": "packages/core/src/methods/username-passkey/server.ts",
-      "blob": "4b887b627d9e09b6064de49e213a91754e1d8ca0",
+      "blob": "a3a97dbda4838f01776a9ac3aedad9444c136289",
       "kind": "translated"
     },
     {
       "path": "auth/methods/username-password.ts",
       "upstream": "packages/core/src/methods/username-password/server.ts",
-      "blob": "baadb028c19ab95c0ce5adf1650d56a2acdffb6f",
+      "blob": "5692ca21f6209b9e98fe3522209e6db91ec5c485",
       "kind": "translated"
     },
     {
       "path": "auth/oauth/provider.ts",
       "upstream": "packages/core/src/components/oauth/provider.ts",
-      "blob": "abe1597cd044f752c68ecac661b5ed894e80527d",
+      "blob": "2b29855badac6358a89986bdb7457e240eaa8890",
       "kind": "translated"
     },
     {
@@ -359,7 +395,7 @@
     {
       "path": "auth/passkey/authentication.ts",
       "upstream": "packages/core/src/components/passkey/authentication.ts",
-      "blob": "e8dc3160a39423b9b5e5511f712ab458d0ab65d6",
+      "blob": "348dbca69cafaf5fef7475ece2fe38c87115cba6",
       "kind": "translated"
     },
     {
@@ -383,7 +419,7 @@
     {
       "path": "auth/passkey/registration.ts",
       "upstream": "packages/core/src/components/passkey/registration.ts",
-      "blob": "2d1347bb189264e6ed25f9e576515c56c16b6f78",
+      "blob": "1b4eeb5e290cf7ca9db2901c0a515987ac9af2ce",
       "kind": "translated"
     },
     {
@@ -395,7 +431,7 @@
     {
       "path": "auth/passkey/validation.ts",
       "upstream": "packages/core/src/components/passkey/validation.ts",
-      "blob": "1b1072b8fd12fa50c794f9d645817567f7c063fa",
+      "blob": "cec4cafaaac7c6667406505ef4fe20ff63595434",
       "kind": "translated"
     },
     {
@@ -413,7 +449,7 @@
     {
       "path": "auth/password/public.ts",
       "upstream": "packages/core/src/components/password/public.ts",
-      "blob": "618c1bca4f9b9ae3f3b9976d730ace04c5fe0a37",
+      "blob": "672f9072e3b77e796fdb847cade613727d0c0e09",
       "kind": "translated"
     },
     {
@@ -503,7 +539,7 @@
     {
       "path": "sdk/auth-session.ts",
       "upstream": "packages/core/src/browser/sessionManager.ts",
-      "blob": "f6696cc5665a7196c8d4dba39c720e9a05bd7070",
+      "blob": "27511e76c0c16f6dcb64ad1e94726c844fc6c877",
       "kind": "translated",
       "additionalSources": [
         {

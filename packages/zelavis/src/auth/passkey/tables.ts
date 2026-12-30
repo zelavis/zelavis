@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/components/passkey/schema.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: Adapted to the Zelavis Auth runtime and Effect transaction boundaries.
 import * as Schema from "effect/Schema";
@@ -18,12 +18,12 @@ export const passkeyTables = defineTables("passkey", {
     counter: Schema.Number,
     transports: Schema.optional(Schema.Array(Schema.String)),
     name: optionalString,
-  }).index("by_rp_credential", ["rpId", "credentialId"]).index("by_user_rp", ["userId", "rpId"]),
+  }).index("by_rp_credential", ["rpId", "credentialId"]).index("by_user_rp", ["userId", "rpId"]).index("by_user", ["userId"]),
   handles: defineTable({
     handle: Schema.String,
     userId: Schema.String,
     rpId: Schema.String,
-  }).index("by_user_rp", ["userId", "rpId"]).index("by_rp_handle", ["rpId", "handle"]),
+  }).index("by_user_rp", ["userId", "rpId"]).index("by_rp_handle", ["rpId", "handle"]).index("by_user", ["userId"]),
   challenges: defineTable({
     challenge: Schema.String,
     expiresAt: Schema.Number,

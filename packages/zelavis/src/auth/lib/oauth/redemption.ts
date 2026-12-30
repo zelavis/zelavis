@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/lib/oauth/redemption.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: the redemption is an Effect run as one transaction of the bound method (T1-T4); result validators are Effect Schemas (T5); a profile mapping that returns no id is a defect (T8); the ticket payload is decoded through a Schema; a sign-in may answer an MFA arm instead of a session (part 10).
 /**

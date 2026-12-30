@@ -21,7 +21,7 @@ import type { OAuthProviderDefinition } from "./oauth/plugins.js";
 import { createCoreRuntime, signUpRolesFor } from "./core/context.js";
 import { PLATFORM_ACCESS_COOKIE, PLATFORM_REFRESH_COOKIE, projectAuthCookieNames } from "./core/cookies.js";
 import type { AuthStartupFailure } from "./core/errors.js";
-import { createOrphanTokensSweep } from "./core/sessions.js";
+import { createExpiredSessionsSweep, createOrphanTokensSweep } from "./core/sessions.js";
 import { type AuthCore, createAuthCore } from "./core/setup.js";
 import { coreTables } from "./core/tables.js";
 import { accountsTables } from "./accounts/tables.js";
@@ -44,8 +44,10 @@ import { createExpiredFlowsSweep } from "./oauth/cleanup.js";
 import { oauthFlowTables } from "./lib/oauth/schema.js";
 import { oauthConnectionsTables, oauthTables } from "./oauth/tables.js";
 import { appleTables } from "./apple/tables.js";
+import { discordTables } from "./discord/tables.js";
 import { githubTables } from "./github/tables.js";
 import { googleTables } from "./google/tables.js";
+import { type EmailMagicLinkMethod, setupEmailMagicLink } from "./methods/email-magic-link.js";
 import { type OAuthMethod, setupOAuth } from "./methods/oauth.js";
 import { defineOAuthRoutes } from "./routes/oauth.js";
 import type { ZelavisAccessRequirement } from "../core/index.js";
@@ -67,6 +69,7 @@ import { createPasskeySettings, type PasskeyDefaults, type PasskeySettings } fro
 import { passkeyTables } from "./passkey/tables.js";
 import { defineAuthCoreRoutes } from "./routes/core.js";
 import { defineEmailRoutes } from "./routes/email.js";
+import { defineEmailMagicLinkRoutes } from "./routes/email-magic-link.js";
 import { definePasskeyRoutes } from "./routes/passkeys.js";
 import { defineUsernamePasswordRoutes } from "./routes/username-password.js";
 import { bootstrapTables } from "./bootstrap/tables.js";
@@ -130,6 +133,8 @@ export interface CreateAuthOptions {
   readonly releaseCommitted?: Effect.Effect<boolean, unknown> | undefined;
   readonly projectId?: string | undefined;
   readonly ttl?: Partial<TtlConfig> | undefined;
+  /** Minimum length for new passwords in password sign-up/change/recovery (defaults to 15; minimum 8). */
+  readonly minPasswordLength?: number | undefined;
   readonly emailOutbox?: EmailOutbox | undefined;
   readonly clock?: (() => number) | undefined;
   /** The path the API is served under (for example `/zelavis/api/v1`), where the cookies are scoped. Empty for the root. */
@@ -163,7 +168,13 @@ export interface AuthApi {
   readonly accounts: AccountsModule;
   readonly keys: AuthKeysAdmin;
   /** The sign-in methods ported so far; later parts add their own. */
-  readonly methods: { readonly usernamePassword: UsernamePasswordMethod; readonly usernamePasskey: UsernamePasskeyMethod; readonly emailPassword: EmailPasswordMethod; readonly oauth: OAuthMethod };
+  readonly methods: {
+    readonly usernamePassword: UsernamePasswordMethod;
+    readonly usernamePasskey: UsernamePasskeyMethod;
+    readonly emailPassword: EmailPasswordMethod;
+    readonly emailMagicLink: EmailMagicLinkMethod;
+    readonly oauth: OAuthMethod;
+  };
   readonly passkeySettings: PasskeySettings;
   /** TOTP enrollment, the second step of a gated sign-in, and the MFA policy. */
   readonly mfa: MfaMethod;
@@ -188,7 +199,7 @@ export interface AuthApi {
 /** Every table of every module this version of Auth ports so far; modules added by later parts join it. */
 const tablesOf = (): Readonly<Record<string, AuthTableRef>> => {
   const all: Record<string, AuthTableRef> = {};
-  for (const group of [coreTables, accountsTables, keysTables, limiterTables, usernameTables, passwordTables, emailTables, emailReservationTables, importTables, passkeyTables, oauthFlowTables, oauthTables, oauthConnectionsTables, googleTables, appleTables, githubTables, totpTables, registrationTables, bootstrapTables, securityTables, serviceAccountTables, methodsTables, invitationsTables, rolesTables] as ReadonlyArray<Readonly<Record<string, AuthTableRef>>>) {
+  for (const group of [coreTables, accountsTables, keysTables, limiterTables, usernameTables, passwordTables, emailTables, emailReservationTables, importTables, passkeyTables, oauthFlowTables, oauthTables, oauthConnectionsTables, googleTables, appleTables, githubTables, discordTables, totpTables, registrationTables, bootstrapTables, securityTables, serviceAccountTables, methodsTables, invitationsTables, rolesTables] as ReadonlyArray<Readonly<Record<string, AuthTableRef>>>) {
     for (const table of Object.values(group)) all[table.collection] = table;
   }
   return all;
@@ -228,10 +239,11 @@ export const createAuth = Effect.fn("auth.create")(function* (options: CreateAut
     projectAudience,
     roles: roleCatalogue,
   });
-  const usernamePassword = setupUsernamePassword(core);
+  const usernamePassword = setupUsernamePassword(core, { minPasswordLength: options.minPasswordLength });
   const passkeySettings = createPasskeySettings(runtime, options.passkeys);
   const usernamePasskey = setupUsernamePasskey(core, { settings: passkeySettings.read });
-  const emailPassword = setupEmailPassword(core, { emailOutbox: options.emailOutbox });
+  const emailPassword = setupEmailPassword(core, { emailOutbox: options.emailOutbox, minPasswordLength: options.minPasswordLength });
+  const emailMagicLink = setupEmailMagicLink(core, { emailOutbox: options.emailOutbox });
   const oauth = setupOAuth(core, {
     runtime,
     masterSecret: options.masterSecret,
@@ -276,7 +288,7 @@ export const createAuth = Effect.fn("auth.create")(function* (options: CreateAut
     issuer: options.mfa?.issuer ?? options.passkeys?.name ?? "Zelavis",
     bindPendingOAuthMethod: oauth.bindPendingMethod,
   });
-  const methods = { usernamePassword, usernamePasskey, emailPassword, oauth };
+  const methods = { usernamePassword, usernamePasskey, emailPassword, emailMagicLink, oauth };
   // Who may read and change the OAuth connections: the settings permission of this runtime.
   const settingsAccess: ZelavisAccessRequirement = options.role === "platform"
     ? { permissions: ["system.settings.manage"] }
@@ -291,6 +303,7 @@ export const createAuth = Effect.fn("auth.create")(function* (options: CreateAut
     projectId: options.projectId,
     cookies,
     clock,
+    onAccountRemoved: options.onAccountRemoved,
   });
   const methodsCatalogue = createMethodsCatalogue({ runtime, registration, passkeys: passkeySettings, oauth, emailPassword });
   const bootstrap = options.role === "platform" ? createBootstrap(core, coreRuntime) : undefined;
@@ -300,6 +313,7 @@ export const createAuth = Effect.fn("auth.create")(function* (options: CreateAut
     ...coreRoutes,
     ...defineUsernamePasswordRoutes({ method: usernamePassword, transport: { cookies, clock } }),
     ...defineEmailRoutes({ method: emailPassword, transport: { cookies, clock } }),
+    ...defineEmailMagicLinkRoutes({ method: emailMagicLink, transport: { cookies, clock } }),
     ...defineOAuthRoutes({ method: oauth, transport: { cookies, clock }, settingsAccess }),
     ...definePasskeyRoutes({ method: usernamePasskey, transport: { cookies, clock }, settings: passkeySettings, settingsAccess }),
     ...defineMfaRoutes({ method: mfa, transport: { cookies, clock }, settingsAccess }),
@@ -326,7 +340,7 @@ export const createAuth = Effect.fn("auth.create")(function* (options: CreateAut
     ...defineRoleRoutes({ runtime: coreRuntime, context: administration, cache: roleCatalogue, validateGrantScopes: options.validateGrantScopes }),
   ]);
 
-  const sweeps: ReadonlyArray<AuthSweep<AuthRuntime>> = [createOrphanTokensSweep(options.tenant), createExpiredChallengesSweep(options.tenant, clock), createExpiredPasskeyChallengesSweep(options.tenant, clock), createExpiredFlowsSweep(options.tenant, clock), createExpiredPendingSignInsSweep(options.tenant, clock), createLimiterBucketsSweep(options.tenant, clock), createSecurityRetentionSweep(options.tenant, clock), expiredInvitationsSweep, ...keys.sweeps];
+  const sweeps: ReadonlyArray<AuthSweep<AuthRuntime>> = [createOrphanTokensSweep(options.tenant), createExpiredSessionsSweep(options.tenant, core.ttl, clock), createExpiredChallengesSweep(options.tenant, clock), createExpiredPasskeyChallengesSweep(options.tenant, clock), createExpiredFlowsSweep(options.tenant, clock), createExpiredPendingSignInsSweep(options.tenant, clock), createLimiterBucketsSweep(options.tenant, clock), createSecurityRetentionSweep(options.tenant, clock), expiredInvitationsSweep, ...keys.sweeps];
   const api: AuthApi = {
     runtime,
     core,

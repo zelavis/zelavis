@@ -30,6 +30,7 @@ export type SecurityEventKind =
   | "authentication.succeeded"
   | "authentication.failed"
   | "account.created"
+  | "account.deleted"
   | "account.imported"
   | "identity.imported"
   | "identity.import_rebuilt"

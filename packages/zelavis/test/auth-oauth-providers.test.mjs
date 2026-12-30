@@ -148,7 +148,7 @@ test("a connection stores its secret sealed and never returns it", async (t) => 
   assert.equal(row.sealedClientSecret.algorithm, "AES-256-GCM");
   const listed = await a.run(a.oauth.connections.list());
   assert.ok(!JSON.stringify(listed).includes("secret-1"));
-  assert.deepEqual(listed.map((entry) => [entry.provider, entry.configured, entry.hasClientSecret]), [["apple", false, false], ["github", true, true], ["google", false, false]]);
+  assert.deepEqual(listed.map((entry) => [entry.provider, entry.configured, entry.hasClientSecret]), [["apple", false, false], ["discord", false, false], ["github", true, true], ["google", false, false]]);
   // A save without a secret keeps the stored one; a connection whose secret cannot be opened (another master secret) is unusable, not a crash.
   assert.equal((await a.run(a.oauth.connections.configure("github", { ...GOOD, clientSecret: undefined, clientId: "id-2" }))).connection.hasClientSecret, true);
   assert.equal((await a.run(a.oauth.connections.read("github"))).clientSecret, "secret-1");

@@ -2,8 +2,12 @@
  * Zelavis Auth (`zelavis/auth`). See `upstream.json` for derived-file provenance.
  */
 export * from "./accounts/accounts.js";
+export * from "./accounts/delete.js";
 export { accountsTables, type Account } from "./accounts/tables.js";
 export { accountSessionPrincipal } from "./accounts/principal.js";
+export { createExpiredSessionsSweep } from "./core/sessions.js";
+export { discordTables } from "./discord/tables.js";
+export { type EmailMagicLinkMethod, setupEmailMagicLink } from "./methods/email-magic-link.js";
 export * from "./core/authenticator.js";
 export * from "./core/context.js";
 export * from "./core/cookies.js";

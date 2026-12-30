@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/server/setup.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: setupConvexAuth becomes createAuthCore over the module runtime; Convex function builders and handles become Effects over a transaction and plain callbacks (T1-T4); the users-table typing is not carried; completeSignIn runs the second-factor gate first and the core finishes a gated sign-in (finishPendingSignIn); every sign-up is first admitted by the registration policy, and sign-ups, sign-ins and revocations record security events (part 11).
 import * as Effect from "effect/Effect";

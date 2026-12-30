@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/methods/username-password/server.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: the handlers are Effects over transactions (T1-T4) and the result validators are Effect Schemas (T5); password hashing runs outside the transactions, which are split around it (verification is beginVerify, the hash check, then finishVerify in the mutation that issues the session); the Convex setup wiring and `attachUserCallbacks` are createUser/onSignIn options; a sign-in may answer an MFA arm instead of a session (part 10); failed sign-ins record security events (part 11).
 import * as Effect from "effect/Effect";
@@ -21,6 +21,7 @@ import { hashPassword, needsRehash, verifyPasswordHash } from "../password/hashi
 import { _internal_dangerous_setPassword, beginVerify, finishVerify } from "../password/public.js";
 import { invariant } from "../runtime/index.js";
 import {
+  MIN_PASSWORD_LENGTH,
   setPasswordUserError,
   validateNewPassword,
   verifyPasswordUserError,
@@ -44,6 +45,8 @@ const AUTHENTICATED_BY = "password";
  * method (see {@link CreateUserFn}); the accounts module's by default.
  */
 export type UsernamePasswordOptions = {
+  /** Minimum length for new passwords (clamped to at least `MIN_PASSWORD_LENGTH`; defaults to `DEFAULT_MIN_PASSWORD_LENGTH`). */
+  minPasswordLength?: number | undefined;
   createUser?: CreateUserFn<unknown>;
   onSignIn?: OnSignInFn<unknown>;
 };
@@ -117,6 +120,7 @@ export type ChangePasswordResult = typeof changePasswordResult.Type;
  * which never runs inside one.
  */
 export function setupUsernamePassword(core: AuthCore, options: UsernamePasswordOptions = {}) {
+  const minPasswordLength = Math.max(MIN_PASSWORD_LENGTH, Math.floor(options.minPasswordLength ?? DEFAULT_MIN_PASSWORD_LENGTH));
   const bound = core.bindMethod<unknown>({
     name: METHOD_NAME,
     createUser: options.createUser ?? accountsModule.createUser,
@@ -146,7 +150,7 @@ export function setupUsernamePassword(core: AuthCore, options: UsernamePasswordO
     if (usernameError !== null) {
       return { status: "error", userError: usernameError } satisfies SignUpResult;
     }
-    const userError = validateNewPassword(password, DEFAULT_MIN_PASSWORD_LENGTH);
+    const userError = validateNewPassword(password, minPasswordLength);
     if (userError !== null) {
       return { status: "error", userError } satisfies SignUpResult;
     }
@@ -266,7 +270,7 @@ export function setupUsernamePassword(core: AuthCore, options: UsernamePasswordO
 
         // Validate the new password before verifying the current one, so
         // that invalid new password are ignored by the rate limit.
-        const newPasswordError = validateNewPassword(newPassword, DEFAULT_MIN_PASSWORD_LENGTH);
+        const newPasswordError = validateNewPassword(newPassword, minPasswordLength);
         if (newPasswordError !== null) {
           return { ok: false, result: { success: false, userError: newPasswordError } satisfies ChangePasswordResult } as const;
         }

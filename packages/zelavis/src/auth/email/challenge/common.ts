@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/components/email/challenge/common.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: mutations are Effects over an AuthTx (T1-T4); the Convex validators are TypeScript types here, as no route takes them; a start emits its email into the transaction's outbox under the challenge's id, so a retried transaction delivers one message; throws that rolled back a Convex mutation are defects (T8); the link comes from the link base in the sender instead of a `url` argument.
 /**

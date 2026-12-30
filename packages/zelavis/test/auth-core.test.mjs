@@ -819,7 +819,7 @@ test("upstream: token lifetime configuration caps the refresh token's expiry at 
 
 test("upstream: token lifetime configuration rejects an access TTL that is not shorter than the inactivity timeout", async (t) => {
   const a = await open(t);
-  const failure = await a.defect(a.core.mutation({ ip: null }, (tx) => core_._internal_dangerous_signUp(tx, { claims: claims(), componentPath: COMPONENT_PATH, createUser: a.spy.createUser, ...DEFAULT_TTL, accessTokenTtlSeconds: 100, refreshInactivityTimeoutSeconds: 1 })));
+  const failure = await a.defect(a.core.mutation({ ip: null }, (tx) => core_._internal_dangerous_signUp(tx, { claims: claims(), componentPath: COMPONENT_PATH, createUser: a.spy.createUser, ...DEFAULT_TTL, accessTokenTtlSeconds: 100, refreshInactivityTimeoutSeconds: 60 })));
   assert.match(failure.message, /shorter than the refresh inactivity timeout/i);
 });
 

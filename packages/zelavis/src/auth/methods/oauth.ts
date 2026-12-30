@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/methods/oauth/server.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: one setup binds every provider (Google, Apple, GitHub and the OpenID Connect connections) and resolves each one's credentials from its connection when a request arrives, instead of one `setupOauth` call per provider with a component instance; the functions are Effects over transactions (T1-T4); a signed-in caller can link a provider account (Zelavis-own); the user callbacks are options (as in the other methods).
 /**
@@ -31,6 +31,13 @@ import type { AuthFailure } from "../core/errors.js";
 import type { RegistrationRefused } from "../registration/errors.js";
 import type { AuthCore, BoundMethod } from "../core/setup.js";
 import { getAuthUserId } from "../core/userId.js";
+import { discordCallback } from "../discord/http.js";
+import { discordAccounts } from "../discord/provider.js";
+import {
+  AUTHORIZATION_ENDPOINT as DISCORD_AUTHORIZATION_ENDPOINT,
+  AUTHORIZATION_PARAMS as DISCORD_AUTHORIZATION_PARAMS,
+  SCOPES as DISCORD_SCOPES,
+} from "../discord/constants.js";
 import { githubCallback } from "../github/http.js";
 import { githubAccounts } from "../github/provider.js";
 import { AUTHORIZATION_ENDPOINT as GITHUB_AUTHORIZATION_ENDPOINT, SCOPES as GITHUB_SCOPES } from "../github/constants.js";
@@ -57,6 +64,7 @@ import type { OAuthProviderDefinition } from "../oauth/plugins.js";
 import { type AuthRuntime, NO_REQUEST, authRequest } from "../runtime/index.js";
 import { recordSecurityEvent } from "../security/events.js";
 import { type AppleProfile, normalizeAppleProfile } from "./apple.js";
+import { type DiscordProfile, type DiscordUserInfo, normalizeDiscordProfile } from "./discord.js";
 import { type GithubProfile, type GithubUserInfo, normalizeGithubProfile } from "./github.js";
 import { type GoogleProfile, normalizeGoogleProfile } from "./google.js";
 
@@ -144,11 +152,12 @@ interface ResolvedProvider {
   readonly name: string;
   readonly title: string;
   /** The module that authenticates the session: `google`, `apple`, `github` or `oauth`. */
-  readonly module: "google" | "apple" | "github" | "oauth";
+  readonly module: "google" | "apple" | "github" | "discord" | "oauth";
   readonly connection: VersionedOAuthConnection;
   readonly authorizationEndpoint: string;
   readonly scopes: ReadonlyArray<string>;
   readonly callbackMethod?: "GET" | "POST";
+  readonly extraAuthorizationParams?: Readonly<Record<string, string>>;
   /** Whether the provider returns an id_token, which then has to echo the nonce minted at the start. */
   readonly idToken: boolean;
   readonly accounts: AccountStore;
@@ -236,6 +245,13 @@ export function setupOAuth(core: AuthCore, options: OAuthOptions) {
           callback: githubCallback({ clientId, clientSecret }),
           profile: (payload) => normalizeGithubProfile(payload.userInfoResponses as GithubUserInfo | undefined) satisfies GithubProfile,
         };
+      case "discord":
+        return {
+          name, title: "Discord", module: "discord", connection: read, authorizationEndpoint: DISCORD_AUTHORIZATION_ENDPOINT,
+          scopes: unique([...DISCORD_SCOPES, ...extra]), extraAuthorizationParams: DISCORD_AUTHORIZATION_PARAMS, idToken: false, accounts: discordAccounts,
+          callback: discordCallback({ clientId, clientSecret }),
+          profile: (payload) => normalizeDiscordProfile(payload.userInfoResponses as DiscordUserInfo | undefined) satisfies DiscordProfile,
+        };
       default: {
         // Any other name is an OpenID Connect issuer, which describes itself.
         const connection = yield* connections.refreshed(read);
@@ -280,6 +296,7 @@ export function setupOAuth(core: AuthCore, options: OAuthOptions) {
       authorizationEndpoint: provider.authorizationEndpoint,
       scopes: provider.scopes,
       callbackMethod: provider.callbackMethod,
+      extraAuthorizationParams: provider.extraAuthorizationParams,
       clientId: provider.connection.clientId,
       callbackUrl: provider.connection.redirectUri,
       idToken: provider.idToken,

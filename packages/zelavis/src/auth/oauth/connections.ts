@@ -28,6 +28,7 @@ export const BUILT_IN_PROVIDERS = [
   { name: "google", title: "Google" },
   { name: "apple", title: "Apple" },
   { name: "github", title: "GitHub" },
+  { name: "discord", title: "Discord" },
 ] as const;
 
 export type BuiltInProvider = (typeof BUILT_IN_PROVIDERS)[number]["name"];

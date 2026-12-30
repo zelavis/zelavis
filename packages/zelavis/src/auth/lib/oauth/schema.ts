@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/lib/oauth/schema.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: tables are declared through defineTable/defineTables (T5). Every provider shares one `oauth_authorizationRequests` and one `oauth_tickets` table (each row names its `providerName`, as the generic component's do) instead of one pair per provider component; `nonce` is added to the request; both tables have a `by_expiresAt` index for the sweep; `accountsTable` is the table every built-in provider module spreads into its own.
 /**
@@ -104,4 +104,6 @@ export const accountFields = {
   userId: Schema.String,
 };
 
-export const accountsTable = defineTable(accountFields).index("providerAccountId", ["providerAccountId"]);
+export const accountsTable = defineTable(accountFields)
+  .index("providerAccountId", ["providerAccountId"])
+  .index("userId", ["userId"]);

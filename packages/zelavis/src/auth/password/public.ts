@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/components/password/public.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: mutations are Effects over an AuthTx (T1-T4), the rate limiter is the runtime's token bucket, hashing is PBKDF2 in PHC form run outside the transaction, and verifyPassword is split in beginVerify and finishVerify so a retry never rehashes and a session is issued only for the hash that was verified.
 import * as Effect from "effect/Effect";

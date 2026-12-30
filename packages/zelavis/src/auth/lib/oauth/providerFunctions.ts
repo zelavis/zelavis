@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/lib/oauth/providerFunctions.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: the registered Convex functions become Effects over a transaction (T1-T4) on the shared flow tables; only the accounts are the provider's own table, reached through an AccountStore.
 /**
@@ -29,6 +29,16 @@ export function accountStoreOf(table: AuthTableRef<AccountRow>): AccountStore {
         .unique()
         .pipe(Effect.map((account) => account?.userId ?? null)),
     insert: (tx, { providerAccountId, userId }) => Effect.asVoid(tx.db.insert(table, { providerAccountId, userId })),
+    deleteByUserId: (tx, userId) => Effect.gen(function* () {
+      const accounts = yield* tx.db
+        .query(table)
+        .withIndex("userId", (q) => q.eq("userId", userId))
+        .collect();
+      for (const account of accounts) {
+        yield* tx.db.delete(table, account._id);
+      }
+      return accounts.length;
+    }),
   };
 }
 
@@ -47,11 +57,13 @@ export function buildProviderFunctions(options: { readonly accounts: AccountStor
   // TODO: ensure that the user ID is the current user.
   const _internal_dangerous_createAccount = (tx: AuthTxBase, args: { providerAccountId: string; userId: string }) =>
     dbHelpers.insertAccount(tx, options.accounts, args);
+  const deleteUser = (tx: AuthTxBase, args: { userId: string }) => dbHelpers.deleteUser(tx, options.accounts, args);
   return {
     claimAuthorizationRequest,
     createTicket,
     claimTicket,
     getUserIdByAccount,
     _internal_dangerous_createAccount,
+    deleteUser,
   };
 }

@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/component/sessions.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: async handlers are Effects (T1), a session's tokens are removed by a sweep instead of a scheduled mutation (T6), and the invariant break dies (T8).
 // Sessions and the lifecycle of their refresh tokens: issuing, redeeming,
@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import type { TenantApi } from "../../db/database.js";
 import { generateRefreshToken } from "./crypto.js";
 import { sha256Hex } from "../lib/crypto.js";
-import { sessionMaxLifetimeExpiresAt } from "./expiry.js";
+import { refreshTokenInactivityExpiresAt, sessionMaxLifetimeExpiresAt } from "./expiry.js";
 import type { TtlConfig } from "../lib/ttl.js";
 import { type AuthRuntime, type AuthSweep, type AuthTxBase, NO_REQUEST, SWEEP_BATCH, defineSweep, invariant } from "../runtime/index.js";
 import type { AuthTx } from "./context.js";
@@ -296,6 +296,84 @@ export function createOrphanTokensSweep(tenant: TenantApi): AuthSweep<AuthRuntim
           if (orphan) removed += 1;
         }
         if (documents.length < ORPHAN_PAGE) {
+          cursor = 0;
+          break;
+        }
+      }
+      return removed;
+    }),
+  });
+}
+
+/**
+ * Erases sessions past their max lifetime or refresh inactivity timeout so
+ * abandoned sessions do not accumulate indefinitely (upstream #816 and #785).
+ *
+ * Each removal re-checks the session's live expiry inside its own transaction
+ * before deleting it; its refresh tokens are subsequently removed by
+ * `core.orphanTokens`. Work per run is bounded by `SWEEP_BATCH` and
+ * `ORPHAN_PAGES`.
+ */
+export function createExpiredSessionsSweep(
+  tenant: TenantApi,
+  ttl: Pick<TtlConfig, "refreshInactivityTimeoutSeconds" | "sessionMaxLifetimeSeconds">,
+  clock: () => number = Date.now,
+): AuthSweep<AuthRuntime> {
+  const collection = coreTables.sessions.collection;
+  let cursor = 0;
+  const skipped = (id: string) => (cause: Cause.Cause<unknown>) =>
+    Effect.as(Effect.logWarning(`Auth sweep core.expiredSessions skipped ${collection} row ${id}.`, cause), false);
+  return defineSweep({
+    name: "core.expiredSessions",
+    everyMs: 10 * 60_000,
+    run: (runtime) => Effect.gen(function* () {
+      let removed = 0;
+      const now = clock();
+      for (let page = 0; page < ORPHAN_PAGES && removed < SWEEP_BATCH; page += 1) {
+        const documents = yield* tenant.documents.findMany({
+          collection,
+          where: [{ path: "_creationTime", op: "gt", value: cursor }],
+          orderBy: [{ path: "_creationTime", direction: "asc" }],
+          limit: ORPHAN_PAGE,
+        }).pipe(Effect.orDie);
+        if (documents.length === 0) {
+          cursor = 0;
+          break;
+        }
+        for (const document of documents) {
+          const created = document.data._creationTime;
+          if (typeof created === "number") cursor = Math.max(cursor, created);
+          if (removed >= SWEEP_BATCH) break;
+          const erased = yield* runtime.mutation(NO_REQUEST, (tx) => Effect.gen(function* () {
+            const session = yield* tx.db.get(coreTables.sessions, document.id);
+            if (session === null) return false;
+            const pastMax = sessionMaxLifetimeExpiresAt(session, ttl.sessionMaxLifetimeSeconds) <= tx.now;
+            if (pastMax) {
+              yield* tx.db.delete(coreTables.sessions, session._id);
+              return true;
+            }
+            const newest = yield* tx.db
+              .query(coreTables.refreshTokens)
+              .withIndex("by_session_state", (q) => q.eq("sessionId", session._id).eq("state", "issued"))
+              .order("desc")
+              .first();
+            const inactive = newest === null
+              ? session._creationTime + ttl.refreshInactivityTimeoutSeconds * 1000 <= tx.now
+              : refreshTokenInactivityExpiresAt(newest, ttl.refreshInactivityTimeoutSeconds) <= tx.now;
+            if (!inactive) return false;
+            yield* tx.db.delete(coreTables.sessions, session._id);
+            return true;
+          })).pipe(Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), skipped(document.id)));
+          if (erased) removed += 1;
+        }
+        if (documents.length < ORPHAN_PAGE) {
+          cursor = 0;
+          break;
+        }
+        // Stop walking once remaining rows are younger than the shorter inactivity horizon
+        // (rows are ordered by `_creationTime`, so a session created after `now - inactivityMs`
+        // cannot be past either max lifetime or inactivity).
+        if (cursor > now - ttl.refreshInactivityTimeoutSeconds * 1000) {
           cursor = 0;
           break;
         }

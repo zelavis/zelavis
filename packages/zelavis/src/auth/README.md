@@ -10,7 +10,7 @@ database, each App on its own Project database, both in the Tenant `service:zela
 | `runtime/*` | Convex `ctx.db`, scheduler, rate limiter, batch worker, Resend | Zelavis-own adapter (part 4) |
 | `core/tables.ts` | `component/schema.ts` | translated |
 | `core/crypto.ts`, `core/expiry.ts` | `component/crypto.ts`, `component/expiry.ts` | copied |
-| `core/sessions.ts` | `component/sessions.ts` | translated (token erasure is the `core.orphanTokens` sweep) |
+| `core/sessions.ts` | `component/sessions.ts` | translated (token erasure is the `core.orphanTokens` sweep; expired and inactive sessions are erased by `core.expiredSessions`) |
 | `core/public.ts` | `component/public.ts` | translated (access tokens signed by `keys`) |
 | `core/setup.ts`, `core/userId.ts` | `server/setup.ts`, `server/userId.ts` | translated (`createAuthCore`, `bindMethod`) |
 | `core/cookies.ts` | `ssr/cookies.ts` | translated (Set-Cookie collection, names and paths per runtime) |
@@ -33,10 +33,12 @@ database, each App on its own Project database, both in the Tenant `service:zela
 | `methods/email-password.ts` | `methods/email-password/server.ts` | translated (`setupEmailPassword`; hashing outside the transactions; mail through the runtime's `EmailOutbox`; add-email for any signed-in account is Zelavis-own) |
 | `routes/email.ts` | the app's exported mutations | Zelavis-own: `/auth/email-password/*`, `/auth/emails*` |
 | `lib/oauth/{constants,crypto,schema,dbHelpers,callback,redemption,authorize,http,providerFunctions}.ts`, `lib/oauthParams.ts` | same names under `lib/` | translated (the shared flow: authorization request, callback, one-time ticket; every provider shares the `oauth_authorizationRequests` and `oauth_tickets` tables; the callback URL is the connection's `redirectUri`; ticket and error travel in the URL fragment; the id_token echoes a nonce and, for an OpenID Connect connection, is verified against the issuer's key set) |
-| `{google,apple,github}/*` | `components/{google,apple,github}/*` | translated (`constants.ts` copied; each keeps only its accounts table; Apple's client secret is signed per exchange) |
+| `{google,apple,github,discord}/*` | `components/{google,apple,github,discord}/*` | translated (`constants.ts` copied; each keeps only its accounts table with `providerAccountId` and `userId` indexes; Apple's client secret is signed per exchange) |
 | `oauth/{tables,provider}.ts` | `components/oauth/{schema,provider}.ts` | translated (`oauth_accounts` serves every OpenID Connect connection) |
 | `oauth/{connections,discovery,cleanup}.ts` | the app's provider catalogue | Zelavis-own: operator connections (secrets sealed), issuer-URL discovery, the `oauth.expired` sweep (upstream removes an abandoned flow only when its secret is presented) |
-| `methods/{oauth,google,apple,github}.ts` | `methods/{oauth,google,apple,github}/server.ts` | translated (`setupOAuth` binds every provider and resolves its credentials per request; signed-in linking is Zelavis-own) |
+| `methods/{oauth,google,apple,github,discord}.ts` | `methods/{oauth,google,apple,github,discord}/server.ts` | translated (`setupOAuth` binds every provider and resolves its credentials per request; signed-in linking is Zelavis-own) |
+| `methods/email-magic-link.ts`, `routes/email-magic-link.ts` | `methods/email-magic-link/server.ts` | translated (`setupEmailMagicLink`; unified passwordless sign-in/sign-up via `/auth/email-magic-link/send` and `/auth/email-magic-link/sign-in`) |
+| `accounts/delete.ts` | none | Zelavis-own: self-service profile update (`PATCH /auth/account`) and atomic human account erasure (`DELETE /auth/account`, clearing sessions, credentials, MFA, passkeys, and OAuth bindings) |
 | `routes/oauth.ts` | the app's exported mutations and the components' HTTP routes | Zelavis-own: `/auth/oauth/*` |
 | `passkey/{tables,helpers,validation,registration,authentication,cleanup}.ts` | `components/passkey/*` | adapted to the Auth partition and bounded sweep. SimpleWebAuthn verifies attestation and assertions before the final transaction |
 | `methods/username-passkey/{options,base64url,purposes,aaguids}.ts` | same names under `methods/username-passkey/` | copied with attribution and import adjustments |

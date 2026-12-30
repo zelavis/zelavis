@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/browser/sessionManager.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: Effect manages the storage and lock, and expiry is reported by HTTP.
 import * as Effect from "effect/Effect";
@@ -43,19 +43,24 @@ export function createBrowserAuthSession(apiUrl: string, api: ZelavisAuthClient[
   const key = `zelavis.auth.bearer:${apiUrl}:${options.namespace ?? ""}`;
   const storage = options.storage;
   let memory: ZelavisAuthTokens | undefined;
+  /** Monotonic counter of in-memory token mutations so an async storage read never clobbers a newer sign-in or sign-out (upstream #967). */
+  let tokenVersion = 0;
+  let hasMemoryValue = false;
   const load = Effect.fn("sdk.auth.load")(function* () {
     if (storage === undefined) return memory;
+    const versionAtStart = tokenVersion;
     const raw = yield* Effect.tryPromise({ try: () => Promise.resolve(storage.getItem(key)), catch: cause => new AuthSessionError({ message: "Could not read or change the bearer session.", cause }) });
+    if (tokenVersion !== versionAtStart && hasMemoryValue) return memory;
     if (raw == null) return undefined;
     const decoded = readTokens(raw);
     if (decoded._tag === "None") return yield* Effect.fail(new AuthSessionError({ message: "The stored Zelavis session is invalid." }));
     return decoded.value;
   });
   const save = Effect.fn("sdk.auth.save")(function* (tokens: ZelavisAuthTokens | undefined) {
-    if (storage === undefined) {
-      memory = tokens;
-      return;
-    }
+    tokenVersion += 1;
+    hasMemoryValue = true;
+    memory = tokens;
+    if (storage === undefined) return;
     yield* Effect.tryPromise({
       try: () => Promise.resolve(tokens === undefined ? storage.removeItem(key) : storage.setItem(key, JSON.stringify(tokens))),
       catch: cause => new AuthSessionError({ message: "Could not read or change the bearer session.", cause }),

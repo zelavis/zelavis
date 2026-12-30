@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/lib/oauth/dbHelpers.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: helpers are Effects over a transaction (T1-T3) on the shared flow tables; the callback URL is given (the connection's `redirectUri`) rather than read from `CONVEX_SITE_URL`; accounts go through an `AccountStore` because the generic module keeps one table for many providers; an invariant breach is a defect (T8).
 /**
@@ -32,6 +32,8 @@ export interface AccountStore {
   findUserId(tx: AuthTxBase, providerAccountId: string): Effect.Effect<string | null, TransactionTooLarge>;
   /** Connects a provider account id to a user. */
   insert(tx: AuthTxBase, account: { providerAccountId: string; userId: string }): Effect.Effect<void, TransactionTooLarge>;
+  /** Deletes every account row belonging to `userId` and returns how many were removed. */
+  deleteByUserId(tx: AuthTxBase, userId: string): Effect.Effect<number, TransactionTooLarge>;
 }
 
 /**
@@ -135,4 +137,17 @@ export const insertAccount = Effect.fn("auth.lib.oauth.insertAccount")(function*
     );
   }
   yield* store.insert(tx, account);
+});
+
+/**
+ * Delete every provider account of an app user, for an app that deletes the
+ * user, and return how many there were. Idempotent.
+ */
+export const deleteUser = Effect.fn("auth.lib.oauth.deleteUser")(function* (
+  tx: AuthTxBase,
+  store: AccountStore,
+  { userId }: { userId: string },
+): Effect.fn.Return<{ deleted: number }, TransactionTooLarge> {
+  const deleted = yield* store.deleteByUserId(tx, userId);
+  return { deleted };
 });

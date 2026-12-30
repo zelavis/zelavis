@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/lib/oauth/authorize.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: `startSignIn` is an Effect over a transaction (T1-T4); a bad `redirectTo` is a user error (it comes from a request, not from a deploy); the callback URL is the connection's `redirectUri`, whose path must name this provider's callback route; a nonce is minted for a provider that returns an id_token; the `assertCallbackUnderHttpPrefix` check has no counterpart (there is no component to mount).
 /**
@@ -58,6 +58,12 @@ export function buildStartSignIn(options: {
    * `response_mode=form_post` to the authorization URL.
    */
   callbackMethod?: CallbackMethod | undefined;
+  /**
+   * Provider-specific parameters added to the authorization URL. Set before
+   * the flow parameters so `state`, `client_id`, `redirect_uri`,
+   * `response_type`, PKCE, `nonce`, `scope` and `response_mode` always win.
+   */
+  extraAuthorizationParams?: Readonly<Record<string, string>> | undefined;
   /** The OAuth client id and the registered `redirect_uri`. */
   clientId: string;
   callbackUrl: string;
@@ -110,7 +116,12 @@ export function buildStartSignIn(options: {
       }
 
       const url = new URL(options.authorizationEndpoint);
-      for (const [key, value] of Object.entries(params)) {
+      // The flow parameters are set last, so they win over an extra parameter
+      // of the same name.
+      for (const [key, value] of Object.entries({
+        ...options.extraAuthorizationParams,
+        ...params,
+      })) {
         url.searchParams.set(key, value);
       }
 

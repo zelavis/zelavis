@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/components/email/challenge/custom.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: mutations are Effects over an AuthTx (T1-T4), results are TypeScript types, throws that rolled back a Convex mutation are defects (T8), and the link and email come from the sender in the arguments (see common.ts).
 // The `custom` challenge: prove that the person who started the flow
@@ -19,11 +19,14 @@ import {
   CUSTOM_TTL_MAX_MS,
   CUSTOM_TTL_MIN_MS,
   emailByNormalizedEmail,
+  userHasEmail,
 } from "../helpers.js";
 import type { ChallengeEmailCopy } from "../templates.js";
+import { emailTables } from "../tables.js";
 import {
   normalizeEmail,
   type CompleteChallengeUserError,
+  type CompleteFreeAddressUserError,
   type StartChallengeUserError,
   type WrongUserUserError,
 } from "../validation.js";
@@ -32,6 +35,7 @@ import {
   type ClaimArgs,
   type StartChallengeResult,
   type ChallengeOfKind,
+  addressTakenError,
   startPreconditions,
   createChallengeAndSendEmail,
   claimChallenge,
@@ -102,8 +106,11 @@ export const start = Effect.fn("auth.email.custom.start")(function* (
   if (error !== null) {
     return { success: false, userError: error } satisfies StartChallengeResult;
   }
+  // When the address was already verified, send the link to its verified spelling
+  // (upstream #944): a mail server may treat `Alice@` and `alice@` differently.
+  const owner = yield* emailByNormalizedEmail(tx, normalizeEmail(args.email));
   const created = yield* createChallengeAndSendEmail(tx, {
-    email: args.email,
+    email: owner === null ? args.email : owner.email,
     purpose: {
       kind: "custom",
       purpose: args.purpose,
@@ -215,4 +222,50 @@ export const complete = Effect.fn("auth.email.custom.complete")(function* (
     return claim.failure satisfies CustomCompleteResult;
   }
   return yield* claimableResult(tx, claim.row);
+});
+
+export type CompleteForNewUserResult =
+  | { success: true; email: string }
+  | { success: false; userError: CompleteFreeAddressUserError };
+
+/**
+ * Complete a `custom` challenge that `start` got no user for, and record the
+ * address as the primary email of `userId`, a user the caller just created
+ * in the same transaction (upstream #946, used by `emailMagicLink`).
+ */
+export const _internal_dangerous_completeForNewUser = Effect.fn("auth.email.custom._internal_dangerous_completeForNewUser")(function* (
+  tx: AuthTx,
+  args: ClaimArgs & { purpose: string; userId: string },
+) {
+  const claim = yield* claimChallenge(tx, {
+    emailCode: args.emailCode,
+    browserSecret: args.browserSecret,
+    purpose: { kind: "custom", purpose: args.purpose },
+  });
+  if (!claim.success) {
+    if (claim.failure.userError.error === "WRONG_USER") {
+      return yield* invariant(
+        "Cannot complete the challenge for a new user: the challenge was started for an existing user.",
+      );
+    }
+    return { success: false, userError: claim.failure.userError } satisfies CompleteForNewUserResult;
+  }
+  const { row } = claim;
+  if (yield* userHasEmail(tx, args.userId)) {
+    return yield* invariant(
+      "Cannot complete the challenge for a new user: the user already has an email address.",
+    );
+  }
+  const normalizedEmail = normalizeEmail(row.email);
+  const taken = yield* addressTakenError(tx, normalizedEmail);
+  if (taken !== null) {
+    return { success: false, userError: taken } satisfies CompleteForNewUserResult;
+  }
+  yield* tx.db.insert(emailTables.verifiedEmails, {
+    email: row.email,
+    normalizedEmail,
+    userId: args.userId,
+    isPrimary: true,
+  });
+  return { success: true, email: row.email } satisfies CompleteForNewUserResult;
 });

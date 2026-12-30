@@ -48,7 +48,7 @@ test("installed OAuth plugins are offered with their issuer; the operator suppli
   const listed = await request(settingsPath);
   assert.equal(listed.status, 200);
   const { providers } = await listed.json();
-  assert.deepEqual(providers.map(({ provider }) => provider), ["apple", "directory", "github", "google"]);
+  assert.deepEqual(providers.map(({ provider }) => provider), ["apple", "directory", "discord", "github", "google"]);
   assert.equal(providers.find(({ provider }) => provider === "directory").configured, false);
   assert.deepEqual(await (await request("/zelavis/api/v1/auth/oauth/providers", { admin: false })).json(), { providers: [] });
 
@@ -74,7 +74,7 @@ test("installed OAuth plugins are offered with their issuer; the operator suppli
 });
 
 test("plugins cannot replace built-in or reserved provider names", () => {
-  for (const name of ["github", "apple", "google", "providers", "connections"]) {
+  for (const name of ["github", "apple", "google", "discord", "providers", "connections"]) {
     assert.throws(() => defineOAuthProviders("@acme/auth-directory", [{ name, issuer }]), TypeError);
   }
   assert.throws(() => defineOAuthProviders("@acme/auth-directory", [{ name: "directory", issuer: "http://example.test" }]), TypeError);

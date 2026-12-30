@@ -534,7 +534,7 @@ test("the methods catalogue lists enabled methods with what each can do now", as
   assert.deepEqual(delivering.emailPassword, { name: "emailPassword", signIn: true, signUp: true, recovery: true });
 
   const settings = await expectStatus(await a.send("methods/settings", "GET"), 200);
-  assert.deepEqual(settings, { enabled: ["usernamePassword", "emailPassword", "usernamePasskey"], revision: 0 });
+  assert.deepEqual(settings, { enabled: ["usernamePassword", "emailPassword", "emailMagicLink", "usernamePasskey"], revision: 0 });
   assert.equal((await expectStatus(await a.send("methods/settings", "PUT", { enabled: ["bogus"], expectedRevision: 0 }), 400)).code, "invalid_request");
   for (const enabled of [[], ["emailPassword"], ["usernamePasskey"]]) {
     assert.equal((await expectStatus(await a.send("methods/settings", "PUT", { enabled, expectedRevision: 0 }), 409)).code, "owner_sign_in_required");

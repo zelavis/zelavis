@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/lib/oauth/callback.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: every async step is an Effect (T1) and every `console` call an Effect log (T9); the redirect is a route response and carries the outcome in the URL fragment; plain http is allowed to a loopback host (as the catalogue check of the generic method allows); the fetch is injected; the id_token also has to echo the request's nonce, and for a provider that publishes a key set (an OpenID Connect connection) its signature is verified against it; a transport or HTTP failure of the provider redirects with `provider_unavailable`.
 /**

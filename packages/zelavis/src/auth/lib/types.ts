@@ -1,5 +1,5 @@
 // Derived from Convex Auth (https://github.com/convex/convex-auth), packages/core/src/lib/types.ts
-// at a8b5d9a2ebc8b733b510b7c1f46558af6ef21fce. Copyright 2026 Convex, Inc.
+// at 3b580cb6ab3483950df042974e4345a19d0bdc2e. Copyright 2026 Convex, Inc.
 // Licensed under the Apache License, Version 2.0; see packages/zelavis/LICENSE-APACHE.
 // Modified for Zelavis: validators are Effect Schemas (T5), Convex function references are Effects over an AuthTx, and the client-wiring types (ConvexAuthApi, the function-reference aliases) are not carried; sign-ins gain the MFA arms (`mfa_required`, `mfa_enrollment_required`) and `completeSignIn` answers a `SignInOutcome`; sign-ups may fail with `RegistrationRefused` and methods get `assertSignUpOpen` (part 11).
 import * as Effect from "effect/Effect";
