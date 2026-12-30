@@ -44,7 +44,8 @@ import type {
   ZelavisServerExecutionContext,
 } from "../core/runtime/contracts.js";
 import { principalHasPermission } from "../core/runtime/request-dispatcher.js";
-import { evaluate, integration, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
+import { requestConnectionUpgrade } from "../core/runtime/connection-upgrade.js";
+import { evaluate, integration, integrationValue, present, unwrapFailure } from "../core/runtime/effect-boundary.js";
 import {
   CollectionCapabilityExecutionError,
   compileCollectionSchemaCapabilities,
@@ -71,6 +72,8 @@ import {
   WorkloadCapabilityExecutionError,
 } from "./workloads/workload-capabilities.js";
 import type { WorkloadsStore } from "./workloads/workloads-service.js";
+import { createRealtimeRoomHub, RealtimeRoomError } from "./workloads/realtime-rooms.js";
+import { attachRealtimeSubscriptionsSocket } from "./realtime-subscriptions.js";
 
 export interface AppCapabilitiesServiceOptions {
   readonly projectId?: string;
@@ -199,6 +202,9 @@ function mapAppError(raw: unknown): ZelavisRouteResponse {
   if (err instanceof WorkloadCapabilityExecutionError) {
     return { status: err.status, body: { error: err.message } };
   }
+  if (err instanceof RealtimeRoomError) {
+    return { status: err.status, body: { error: err.message } };
+  }
   if (err instanceof TenantNotPermitted) {
     return { status: 403, body: { error: err.message } };
   }
@@ -227,6 +233,7 @@ export function createAppCapabilitiesEndpointGroup(
   const lensRegistry = createInterfaceLensRegistry(options.extraLenses);
   const collectionProducer = createCollectionCapabilityProducer();
   const workloadProducer = createWorkloadCapabilityProducer();
+  const roomHub = createRealtimeRoomHub();
 
   const producers: readonly ZelavisCapabilityProducer<AppCapabilityBuildContext>[] = [
     {
@@ -389,6 +396,7 @@ export function createAppCapabilitiesEndpointGroup(
               id: docId,
               query: queryParams,
               body: bodyPayload,
+              principal,
               ...(projection ? { projection } : {}),
               canReadCollection: (targetCollection) =>
                 present(
@@ -489,6 +497,7 @@ export function createAppCapabilitiesEndpointGroup(
               messageTag,
               request: syntheticReq,
               body: bodyPayload,
+              principal,
             }),
           );
           return {
@@ -564,6 +573,7 @@ export function createAppCapabilitiesEndpointGroup(
     graphForTenant,
     executePlan: executeLensPlan,
     close: () => present(Effect.gen(function* () {
+      yield* integration(() => roomHub.close());
       const stale = [...handlers.values()];
       handlers.clear();
       yield* Effect.forEach(stale, (entry) => integration(() => entry.handler.close()), { concurrency: 4 });
@@ -654,6 +664,7 @@ export function createAppCapabilitiesEndpointGroup(
               id: ctx.params.id,
               query: ctx.query,
               body: ctx.body,
+              principal: ctx.principal,
               canReadCollection: (targetCollection) =>
                 present(
                   Effect.gen(function* () {
@@ -669,6 +680,90 @@ export function createAppCapabilitiesEndpointGroup(
           );
         }),
       );
+
+  const handleRoomRoute = (mode: "list" | "state" | "connect") =>
+    (ctx: ZelavisRouteContext<AppCapabilitiesController>): Promise<ZelavisRouteResponse> =>
+      runSafe(() =>
+        Effect.gen(function* () {
+          if (!options.workloadsStore) {
+            throw new AppCapabilityHttpError(503, "Project workloads store is unavailable.");
+          }
+          const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+          const name = ctx.params.name ?? "";
+          const list = yield* integrationValue(
+            options.workloadsStore.list({
+              ...(options.projectId ? { projectId: options.projectId } : {}),
+              type: "room",
+            }),
+          );
+          const workload = list.find((w) => w.enabled && w.name === name);
+          if (!workload) {
+            throw new AppCapabilityHttpError(404, `room workload "${name}" not found.`);
+          }
+          const compiled = yield* integration(() =>
+            compileWorkloadCapabilities(workload, { appApiPrefix }),
+          );
+          const cap = compiled.capabilities.find((candidate) => candidate.action === mode);
+          if (!cap) {
+            throw new AppCapabilityHttpError(404, "Room capability is unavailable.");
+          }
+          authorizeAppCapability(cap, ctx.principal, "rest");
+          if (mode === "list") {
+            return { status: 200, body: { rooms: roomHub.listRooms(workload.name, tenantId) } };
+          }
+          const roomId = ctx.params.roomId ?? "";
+          if (!roomId) {
+            throw new AppCapabilityHttpError(400, "roomId is required.");
+          }
+          if (mode === "state") {
+            return { status: 200, body: roomHub.getRoomState(workload.name, tenantId, roomId) };
+          }
+          const upgrade = requestConnectionUpgrade(ctx.request);
+          if (!upgrade?.accept) {
+            throw new AppCapabilityHttpError(426, "WebSocket upgrade is required to join a realtime room.");
+          }
+          const socket = yield* integration(() => upgrade.accept!());
+          yield* integration(() =>
+            roomHub.connect({
+              workload,
+              roomId,
+              tenantId,
+              tenant: options.database ? options.database.forTenant(tenantId) : undefined,
+              database: options.database,
+              principal: ctx.principal,
+              socket,
+            }),
+          );
+          return { status: 101, body: null };
+        }),
+      );
+
+  const handleRealtimeSubscriptionsWs = (
+    ctx: ZelavisRouteContext<AppCapabilitiesController>,
+  ): Promise<ZelavisRouteResponse> =>
+    runSafe(() =>
+      Effect.gen(function* () {
+        if (!options.database) {
+          throw new AppCapabilityHttpError(503, "Project database is unavailable.");
+        }
+        const tenantId = resolveAppTenantId(readRequestedTenant(ctx), ctx.principal);
+        const upgrade = requestConnectionUpgrade(ctx.request);
+        if (!upgrade?.accept) {
+          throw new AppCapabilityHttpError(426, "WebSocket upgrade is required for realtime subscriptions.");
+        }
+        const pollRaw = Number(ctx.query.get("pollMs"));
+        const pollMs = Number.isInteger(pollRaw) && pollRaw >= 25 ? Math.min(2000, pollRaw) : undefined;
+        const socket = yield* integration(() => upgrade.accept!());
+        attachRealtimeSubscriptionsSocket({
+          socket,
+          tenant: options.database.forTenant(tenantId),
+          principal: ctx.principal,
+          appApiPrefix,
+          ...(pollMs !== undefined ? { pollMs } : {}),
+        });
+        return { status: 101, body: null };
+      }),
+    );
 
   const handleWorkloadRoute = (
     workloadType: "function" | "job" | "entity" | "schedule",
@@ -730,6 +825,7 @@ export function createAppCapabilitiesEndpointGroup(
               messageTag: ctx.params.tag,
               request: ctx.request,
               body: ctx.body,
+              principal: ctx.principal,
             }),
           );
         }),
@@ -2083,6 +2179,59 @@ export function createAppCapabilitiesEndpointGroup(
             responses: { 200: { description: "Run receipt" } },
           },
           handler: handleWorkloadRoute("schedule", "triggerSchedule", "rpc"),
+        },
+        // Realtime Rooms & Multiplexed Live Collection Subscriptions (WebSockets)
+        {
+          id: "app.realtime.ws",
+          method: "GET",
+          path: "/realtime/ws",
+          spec: {
+            operationId: "appRealtimeSubscriptionsWebSocket",
+            summary: "Multiplexed WebSocket stream for live RLS-filtered collection subscriptions",
+            tags: ["app", "realtime"],
+            mcp: { exclude: true },
+            responses: { 101: { description: "WebSocket upgraded" }, 426: { description: "WebSocket upgrade required" } },
+          },
+          handler: handleRealtimeSubscriptionsWs,
+        },
+        {
+          id: "app.workloads.rooms.list",
+          method: "GET",
+          path: "/workloads/rooms/:name",
+          spec: {
+            operationId: "appListRealtimeRooms",
+            summary: "List active instances of a realtime room workload",
+            tags: ["app", "workloads", "realtime"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Active rooms" } },
+          },
+          handler: handleRoomRoute("list"),
+        },
+        {
+          id: "app.workloads.rooms.state",
+          method: "GET",
+          path: "/workloads/rooms/:name/:roomId/state",
+          spec: {
+            operationId: "appReadRealtimeRoomState",
+            summary: "Read live in-memory state of a realtime room instance",
+            tags: ["app", "workloads", "realtime"],
+            mcp: { exclude: true },
+            responses: { 200: { description: "Room state snapshot" } },
+          },
+          handler: handleRoomRoute("state"),
+        },
+        {
+          id: "app.workloads.rooms.ws",
+          method: "GET",
+          path: "/workloads/rooms/:name/:roomId/ws",
+          spec: {
+            operationId: "appConnectRealtimeRoomWebSocket",
+            summary: "Join a realtime room instance over a binary/JSON WebSocket",
+            tags: ["app", "workloads", "realtime"],
+            mcp: { exclude: true },
+            responses: { 101: { description: "WebSocket upgraded" }, 426: { description: "WebSocket upgrade required" } },
+          },
+          handler: handleRoomRoute("connect"),
         },
       ],
     },

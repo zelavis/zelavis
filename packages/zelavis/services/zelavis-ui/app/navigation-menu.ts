@@ -14,6 +14,12 @@ import { buildContentTypeRows, type ContentTypeRow } from "./content-studio.ts";
  * overlays parent-owned Project controls (Domains, Platform-offered Marketplace) while
  * keeping Platform and Project workspaces in separate recursive slides.
  */
+export interface MenuItemFallback {
+  kind: "api-explorer" | "remote-ui" | "service-page";
+  path?: string;
+  summary?: string;
+}
+
 export interface MenuItem {
   id?: string;
   title: string;
@@ -24,7 +30,19 @@ export interface MenuItem {
   panelId?: string;
   icon?: string;
   target?: "native" | "service-page" | "external";
+  contentVersion?: number;
+  minDashboardVersion?: string;
+  fallback?: MenuItemFallback;
   service?: { name: string; scope: "system" | "extension"; src?: string; bundle?: string };
+}
+
+export interface RuntimeMenuEnvelope {
+  readonly menuType: string;
+  readonly menuVersion: number;
+  readonly zelavisVersion?: string;
+  readonly contentVersion: number;
+  readonly revision?: string;
+  readonly items: MenuItem[];
 }
 
 type Requirement = {
@@ -141,6 +159,8 @@ export function parseRuntimeMenuItems(raw: unknown, mountPrefix = ""): MenuItem[
       const children = Array.isArray(rec.items) ? convert(rec.items) : undefined;
       const svc = object(rec.service);
       const target = rec.target === "service-page" || rec.target === "external" ? rec.target : "native";
+      const fb = object(rec.fallback);
+      const fallbackKind = fb.kind === "api-explorer" || fb.kind === "remote-ui" || fb.kind === "service-page" ? fb.kind : undefined;
       out.push({
         ...(typeof rec.id === "string" ? { id: rec.id } : {}),
         title,
@@ -149,6 +169,17 @@ export function parseRuntimeMenuItems(raw: unknown, mountPrefix = ""): MenuItem[
         ...(typeof rec.icon === "string" ? { icon: rec.icon } : {}),
         ...(typeof rec.panelId === "string" ? { panelId: rec.panelId } : {}),
         target,
+        ...(typeof rec.contentVersion === "number" ? { contentVersion: rec.contentVersion } : {}),
+        ...(typeof rec.minDashboardVersion === "string" ? { minDashboardVersion: rec.minDashboardVersion } : {}),
+        ...(fallbackKind
+          ? {
+              fallback: {
+                kind: fallbackKind,
+                ...(typeof fb.path === "string" && sanitizeInstancePath(fb.path) ? { path: rebase(sanitizeInstancePath(fb.path)!) } : {}),
+                ...(typeof fb.summary === "string" ? { summary: fb.summary } : {}),
+              },
+            }
+          : {}),
         ...(typeof svc.name === "string" && (svc.scope === "system" || svc.scope === "extension")
           ? {
               service: {
@@ -165,6 +196,37 @@ export function parseRuntimeMenuItems(raw: unknown, mountPrefix = ""): MenuItem[
     return out;
   };
   return convert(raw);
+}
+
+/**
+ * Decodes a full `GET /runtime/menu` payload including its versioned menu/content contract
+ * (`menuType`, `menuVersion`, `contentContract.version`, `zelavisVersion`), tolerating older
+ * runtimes that only return `schemaVersion` + `items`.
+ */
+export function parseRuntimeMenuEnvelope(raw: unknown, mountPrefix = ""): RuntimeMenuEnvelope {
+  const rec = object(raw);
+  const content = object(rec.contentContract);
+  return {
+    menuType: typeof rec.menuType === "string" ? rec.menuType : "slide-v1",
+    menuVersion: typeof rec.menuVersion === "number" ? rec.menuVersion : (typeof rec.schemaVersion === "number" ? rec.schemaVersion : 1),
+    ...(typeof rec.zelavisVersion === "string" ? { zelavisVersion: rec.zelavisVersion } : {}),
+    contentVersion: typeof content.version === "number" ? content.version : 1,
+    ...(typeof rec.revision === "string" ? { revision: rec.revision } : {}),
+    items: parseRuntimeMenuItems(rec.items, mountPrefix),
+  };
+}
+
+/** Finds the menu item matching a normalized pathname (used for forward-compatible version-skew screens). */
+export function findMenuItemForPath(items: readonly MenuItem[], pathname: string): MenuItem | undefined {
+  const target = trimTrailing(pathname, "/") || "/";
+  for (const item of items) {
+    if ((trimTrailing(item.path, "/") || "/") === target) return item;
+    if (item.items) {
+      const found = findMenuItemForPath(item.items, target);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -356,6 +418,7 @@ export function managedProjectMenu(input: {
             { title: "Schedules", path: at("/workloads/schedules"), ...(workloadList("schedules").length ? { items: workloadList("schedules") } : {}) },
             { title: "Webhooks", path: at("/workloads/webhooks"), ...(workloadList("webhooks").length ? { items: workloadList("webhooks") } : {}) },
             { title: "Entities", path: at("/workloads/entities"), ...(workloadList("entities").length ? { items: workloadList("entities") } : {}) },
+            { title: "Rooms", path: at("/workloads/rooms"), ...(workloadList("rooms").length ? { items: workloadList("rooms") } : {}) },
             { title: "Logs", path: at("/workloads/logs") },
             { title: "Settings", path: at("/workloads/settings") },
           ],
@@ -452,8 +515,8 @@ export const loadProjectMenu = Effect.fn("ui.loadProjectMenu")(function*(control
         labels: Object.fromEntries(Object.entries(object(preferences.labels)).filter(([, value]) => typeof value === "string")) as Record<string, string>,
       },
     );
-    const grouped: Record<string, { id: string; name: string }[]> = { functions: [], jobs: [], schedules: [], webhooks: [], entities: [] };
-    const plural: Record<string, string> = { function: "functions", job: "jobs", schedule: "schedules", webhook: "webhooks", entity: "entities" };
+    const grouped: Record<string, { id: string; name: string }[]> = { functions: [], jobs: [], schedules: [], webhooks: [], entities: [], rooms: [] };
+    const plural: Record<string, string> = { function: "functions", job: "jobs", schedule: "schedules", webhook: "webhooks", entity: "entities", room: "rooms" };
     for (const entry of array(object(workloads).workloads).map(object)) {
       grouped[plural[label(entry.type, "")] ?? "functions"]?.push({ id: label(entry.id, ""), name: label(entry.name) });
     }

@@ -268,8 +268,11 @@ export function forwardProjectSiteRequest(
     };
   }
 
+  const upgrade = requestConnectionUpgrade(request);
+  const appWebSocket = auth === "app" && upgrade !== undefined;
   const frontend = auth ? undefined : yield* integrationValue(findRunningFrontend(projects, project.id));
-  const pathToForward = auth ? privateProjectAuthPath(request.method, url.pathname) : url.pathname;
+  // WebSocket upgrades MUST keep GET on the real `/zelavis/api/v1/app/...` path so the Project runtime upgrades them natively.
+  const pathToForward = appWebSocket ? url.pathname : auth ? privateProjectAuthPath(request.method, url.pathname) : url.pathname;
   const target = resolveProxyTarget(
     new URL(frontend?.url ?? project.runtime.url).origin,
     pathToForward.replace(/^\/+/, ""),
@@ -341,11 +344,11 @@ export function forwardProjectSiteRequest(
     ? AbortSignal.any([request.signal, timeout])
     : timeout;
 
-  // A WebSocket handshake passed the same admission and header policy as a page; only the way to the application differs.
-  const upgrade = auth ? undefined : requestConnectionUpgrade(request);
+  // A WebSocket handshake passed the same admission and header policy as a page (or App data plane); only the way to the application differs.
+  const activeUpgrade = auth && !appWebSocket ? undefined : upgrade;
   let response: Response | undefined;
   try {
-    response = unwrapIntegrationResult(yield* Effect.result(integrationValue(upgrade ? upgrade.connect(target, headers, signal) : (options.fetchSite ?? fetch)(target, {
+    response = unwrapIntegrationResult(yield* Effect.result(integrationValue(activeUpgrade ? activeUpgrade.connect(target, headers, signal) : (options.fetchSite ?? fetch)(target, {
       method: auth ? "POST" : request.method,
       headers,
       redirect: "manual",

@@ -9,7 +9,7 @@ export const PROJECT_AUTH_BODY_BYTES = 8192;
 export type ProjectPublicAuthRoute = "page" | "asset" | "api" | "webhook" | "app";
 
 const pages = new Set([
-  "/login", "/sign-up", "/forgot-password", "/reset-password", "/verify-email", "/change-email", "/mfa", "/oauth/callback",
+  "/login", "/sign-up", "/forgot-password", "/reset-password", "/verify-email", "/change-email", "/magic-link", "/mfa", "/oauth/callback",
   "/invitation",
   "/account", "/account/passkeys", "/account/two-factor", "/account/emails", "/account/password", "/account/sessions",
 ]);
@@ -31,6 +31,7 @@ const publicAuthRoutes: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
     "/auth/email-password/sign-up", "/auth/email-password/complete-sign-up", "/auth/email-password/sign-in",
     "/auth/email-password/change-password", "/auth/email-password/change-email/start", "/auth/email-password/change-email/complete",
     "/auth/email-password/recovery/start", "/auth/email-password/recovery/check", "/auth/email-password/recovery/complete",
+    "/auth/email-magic-link/send", "/auth/email-magic-link/sign-in",
     "/auth/emails/add/start", "/auth/emails/add/complete",
     "/auth/oauth/:provider/start", "/auth/oauth/:provider/callback", "/auth/oauth/:provider/redeem",
     "/auth/username-passkey/sign-up/start", "/auth/username-passkey/sign-up/finish",
@@ -39,8 +40,8 @@ const publicAuthRoutes: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
     "/auth/passkeys/:passkeyId/remove/start", "/auth/passkeys/:passkeyId/remove/finish",
     "/auth/mfa/totp", "/auth/mfa/totp/confirm", "/auth/mfa/verify", "/auth/mfa/backup-codes",
   ]],
-  ["PATCH", ["/auth/passkeys/:passkeyId"]],
-  ["DELETE", ["/auth/session", "/auth/sessions/:sessionId", "/auth/mfa/totp/:totpId"]],
+  ["PATCH", ["/auth/account", "/auth/passkeys/:passkeyId"]],
+  ["DELETE", ["/auth/account", "/auth/session", "/auth/sessions/:sessionId", "/auth/mfa/totp/:totpId"]],
 ]);
 const reserved = new Set(["settings", "connections", "add"]);
 const matchesTemplate = (template: string, path: string): boolean => {
@@ -70,7 +71,9 @@ const publicAppRoutes: ReadonlyMap<string, readonly string[]> = new Map([
     "/app/connect/schema.proto",
     "/app/mcp",
     "/app/collections/:collection", "/app/collections/:collection/:id",
+    "/app/realtime/ws",
     "/app/workloads/entities/:name/:id/state",
+    "/app/workloads/rooms/:name", "/app/workloads/rooms/:name/:roomId/state", "/app/workloads/rooms/:name/:roomId/ws",
   ]],
   ["POST", [
     "/app/mcp", "/app/graphql", "/app/soap", "/app/jsonrpc",

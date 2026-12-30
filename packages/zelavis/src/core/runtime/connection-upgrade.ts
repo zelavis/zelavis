@@ -7,6 +7,26 @@
  * request, which is how a client learns that no WebSocket is served there. Like the caller's address, it is held beside
  * the `Request`, so concurrent requests never share it.
  */
+/**
+ * A runtime-neutral server-side WebSocket connection accepted in-process by a Zelavis route
+ * (for Realtime Room workloads and multiplexed live collection subscriptions).
+ */
+export interface ZelavisWebSocketPeer {
+  readonly id: string;
+  readonly readyState: "open" | "closed";
+  send(data: string | Uint8Array): void;
+  close(code?: number, reason?: string): void;
+  onMessage(listener: (data: string | Uint8Array) => void): () => void;
+  onClose(listener: (code: number, reason: string) => void): () => void;
+}
+
+export interface ZelavisWebSocketAcceptOptions {
+  /** Optional `Sec-WebSocket-Protocol` subprotocol echoed in the 101 handshake. */
+  readonly protocol?: string;
+  /** Maximum accepted incoming message size in bytes (default 1 MiB). */
+  readonly maxPayloadBytes?: number;
+}
+
 export interface RequestConnectionUpgrade {
   /**
    * Offers the handshake to a private application and joins the two connections when it accepts.
@@ -16,6 +36,11 @@ export interface RequestConnectionUpgrade {
    * the handshake only, never the joined connection.
    */
   connect(target: URL, headers: Headers, signal: AbortSignal): Promise<Response | undefined>;
+  /**
+   * Accepts the WebSocket handshake directly inside this Zelavis runtime (without proxying to an external process).
+   * Once resolved, the connection belongs to the caller and any HTTP route response is ignored.
+   */
+  accept?(options?: ZelavisWebSocketAcceptOptions): Promise<ZelavisWebSocketPeer>;
 }
 
 const upgrades = new WeakMap<Request, RequestConnectionUpgrade>();

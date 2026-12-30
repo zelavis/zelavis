@@ -24,7 +24,8 @@ import { backupSchedulesPanel } from "./backup-schedules-panel.ts";
 import { shardsScreen } from "./shards-page.ts";
 import { apiExplorerScreen } from "./api-explorer-page.ts";
 import { projectDomainsScreen } from "./project-domains-page.ts";
-import { canAccess, projectDomainAccess } from "./navigation-menu.ts";
+import { frontendScreen } from "./frontend-pages.ts";
+import { canAccess, findMenuItemForPath, parseRuntimeMenuEnvelope, projectDomainAccess } from "./navigation-menu.ts";
 import type { ScreenContext } from "./screens.ts";
 
 /** The Project's own pages that are not a database, content, storage or workload editor. */
@@ -82,11 +83,13 @@ export const projectPagesScreen = Effect.fn("ui.projectPages")(function*(context
   if (section === "assistant") return yield* assistantScreen(context, project.id);
   if (section === "extensions") return scoped ? extensionsOverviewScreen(context, { scoped, base }) : notRunning();
   if (section === "agents") return agentsScreen(project.id);
-  if (section === "frontend") return empty("No frontend selected", "This Project serves a placeholder to visitors. A frontend can be a static site or an application that brings its own server.");
+  if (section === "frontend") return yield* frontendScreen(context, "project", { project, scoped });
   if (section === "backend") return scoped ? yield* serverOverviewScreen(context, { base, scoped, hosted: hosted !== undefined }) : notRunning();
   if (hosted && MANAGED_SECTIONS[section]) return yield* managedScreen(context, project, section, hosted, scoped);
   if (section === "backups") return yield* projectBackupsScreen(context, project, scoped, base);
-  if (section === "fabric" || section === "isolation" || section === "security" || section === "terminal") {
+  if (section === "fabric") return yield* projectFabricScreen(context, project, scoped, base);
+  if (section === "security") return yield* projectSecurityScreen(context, project, scoped, base);
+  if (section === "isolation" || section === "terminal") {
     return managedByPlatformScreen(context, project, section, base);
   }
   if (!scoped) return notRunning();
@@ -99,7 +102,37 @@ export const projectPagesScreen = Effect.fn("ui.projectPages")(function*(context
   if (section === "storage") return yield* storageScreen(context, scoped);
   if (section === "media") return yield* mediaScreen(context, scoped);
   const servicePage = yield* servicePageScreen(scoped, context.path, project.id);
-  return servicePage ?? empty("Page not found", "Choose a section from the sidebar to continue.");
+  if (servicePage) return servicePage;
+  // Forward-compatible version-skew fallback: if a newer (or older) Project runtime declared this route in its
+  // versioned `/runtime/menu`, render a helpful host screen instead of a dead "Page not found".
+  const rawMenu = yield* request(`${scoped.api.basePath}/runtime/menu?projectId=${encodeURIComponent(project.id)}&includeDynamic=false`)
+    .pipe(Effect.catch(() => Effect.succeed(undefined)));
+  if (rawMenu) {
+    const envelope = parseRuntimeMenuEnvelope(rawMenu, base);
+    const declared = findMenuItemForPath(envelope.items, context.path);
+    if (declared) {
+      const projectVer = envelope.zelavisVersion ?? project.engineVersion ?? "unknown";
+      const platformVer = label(object(context.config).version, "current");
+      return page(
+        columns(3,
+          statCard("Section", declared.title, `Menu contract ${envelope.menuType} (v${envelope.menuVersion})`),
+          statCard("Project engine", projectVer, `Content contract v${declared.contentVersion ?? envelope.contentVersion}`),
+          statCard("Platform dashboard", platformVer, "Host dashboard version"),
+        ),
+        rowsCard("Version-skew compatibility view",
+          dataRow("Why you see this", declared.fallback?.summary ?? `This Project's Zelavis engine (${projectVer}) exposes "${declared.title}" at ${declared.path}, which this Platform dashboard (${platformVer}) does not render natively yet.`),
+          dataRow("Declared path", declared.path),
+          dataRow("Recommended action", "You can keep running this Project on its newer engine safely, inspect its API directly via API Explorer, or update the Platform dashboard when ready."),
+        ),
+        node("div", { class: "actions" },
+          link("Open API Explorer", declared.fallback?.path ?? `${base}/database/api`, { class: "primary" }),
+          link("Project Settings", `${base}/settings`),
+          link("App Runtimes", "/settings/app-runtimes"),
+        ),
+      );
+    }
+  }
+  return empty("Page not found", "Choose a section from the sidebar to continue.");
 });
 
 const overviewScreen = Effect.fn("ui.projectOverview")(function*(context: ScreenContext, project: Project, scoped: Config | undefined, hosted: Record<string, unknown> | undefined) {
@@ -174,6 +207,131 @@ const MANAGED_BY_PLATFORM: Record<"fabric" | "isolation" | "security" | "termina
     projectAction: (base) => ({ label: "Open Project Logs", path: `${base}/logs` }),
   },
 };
+
+const projectFabricScreen = Effect.fn("ui.projectFabricScreen")(function*(
+  context: ScreenContext,
+  project: Project,
+  scoped: Config | undefined,
+  base: string,
+) {
+  const fabricSection = context.path.split("/")[4] ?? "";
+  const fabricDetail = context.path.split("/")[5] ?? "";
+  const soft = <A>(effect: Effect.Effect<A, unknown>, fallback: A) => effect.pipe(Effect.catch(() => Effect.succeed(fallback)));
+  const canOpenHost = canAccess(context.config.access, { permissions: ["server.manage"], scope: { type: "system" } });
+
+  if (fabricSection === "data" && (fabricDetail === "shards" || fabricDetail === "replicas")) {
+    return scoped ? yield* shardsScreen(context, scoped, project.id) : notRunning();
+  }
+  if (fabricSection === "backups") {
+    return yield* projectBackupsScreen(context, project, scoped, base);
+  }
+
+  const platformTarget = fabricSection
+    ? `/server/fabric/${encodeURIComponent(fabricSection)}${fabricDetail ? `/${encodeURIComponent(fabricDetail)}` : ""}`
+    : "/server/fabric";
+
+  const [placementRes, shardsRes] = yield* Effect.all([
+    soft(request(`${context.config.api.basePath}/runtime/fabric/placements/projects/${encodeURIComponent(project.id)}`), undefined),
+    scoped && object(object(scoped.capabilities).database).available === true
+      ? soft(request(`${scoped.api.basePath}/database/shards`), undefined)
+      : Effect.succeed(undefined),
+  ], { concurrency: 2 });
+
+  const placement = object(object(placementRes).placement);
+  const shards = array(object(shardsRes).shards);
+  const nodeLabel = label(placement.nodeId ?? placement.primaryNodeId, "local host");
+  const modeLabel = label(placement.status ?? placement.mode, project.runtime.status);
+
+  if (!fabricSection || fabricSection === "placements" || fabricSection === "data") {
+    return page(
+      columns(3,
+        statCard("Placement", nodeLabel, `Status: ${modeLabel}`),
+        statCard("Shards", String(shards.length), shards.length > 0 ? "Active database shards in this Project" : "Database shard telemetry available while running"),
+        statCard("Engine", label(project.engineVersion, "zelavis"), "Cluster topology is inherited from the host Platform"),
+      ),
+      rowsCard(
+        fabricSection === "placements" ? "Project placement" : fabricSection === "data" ? "Project data distribution" : "Project Fabric",
+        dataRow("Assigned node", nodeLabel, badge(modeLabel)),
+        dataRow("Database shards & replicas", `${shards.length} shard(s) tracked for this Project.`, link("Open Shards", `${base}/fabric/data/shards`)),
+        dataRow("Project backups", "Encrypted off-site snapshots and database images for this Project.", link("Open Backups", `${base}/fabric/backups`)),
+        dataRow("Cluster-wide Fabric", "Nodes, cloud providers, autoscaling, and placement policies are managed by the host Platform.",
+          canOpenHost ? link("Open Platform Fabric", platformTarget) : badge("Managed by Platform")),
+      ),
+      node("div", { class: "actions" },
+        link("Shards & Replicas", `${base}/fabric/data/shards`, { class: "primary" }),
+        link("Backups", `${base}/fabric/backups`),
+        ...(canOpenHost ? [link("Open Platform Fabric", platformTarget)] : []),
+      ),
+    );
+  }
+
+  const sectionTitle = [fabricSection, fabricDetail]
+    .filter(Boolean)
+    .map((part) => part.replace(/-/g, " ").replace(/^\w/, (ch) => ch.toUpperCase()))
+    .join(" · ");
+
+  return page(
+    columns(2,
+      statCard("Scope", "Managed by Platform", `Fabric → ${sectionTitle}`),
+      statCard("Project placement", nodeLabel, `Engine: ${label(project.engineVersion, "zelavis")}`),
+    ),
+    rowsCard(`Fabric · ${sectionTitle}`,
+      dataRow("Host-managed capability", `Cluster-wide ${sectionTitle.toLowerCase()} controls belong to the host Platform until this Project attaches its own dedicated cluster nodes.`, badge("Managed by Platform")),
+      dataRow("Project-local view", "Inspect this Project's live shards, replicas, and placement status directly inside its Fabric workspace.", link("Open Project Shards", `${base}/fabric/data/shards`)),
+    ),
+    node("div", { class: "actions" },
+      link("Open Project Shards", `${base}/fabric/data/shards`, { class: "primary" }),
+      ...(canOpenHost ? [link(`Open Platform Fabric (${sectionTitle})`, platformTarget)] : []),
+    ),
+  );
+});
+
+const projectSecurityScreen = Effect.fn("ui.projectSecurityScreen")(function*(
+  context: ScreenContext,
+  project: Project,
+  scoped: Config | undefined,
+  base: string,
+) {
+  const soft = <A>(effect: Effect.Effect<A, unknown>, fallback: A) => effect.pipe(Effect.catch(() => Effect.succeed(fallback)));
+  const canOpenHost = canAccess(context.config.access, { permissions: ["server.security.view"], scope: { type: "system" } });
+  const hasAuth = scoped && object(object(scoped.capabilities).auth).available === true;
+  const [methodsRes, domainsRes] = yield* Effect.all([
+    hasAuth ? soft(request(`${scoped!.api.basePath}/auth/methods`), undefined) : Effect.succeed(undefined),
+    soft(request(`${context.config.api.basePath}/runtime/projects/${encodeURIComponent(project.id)}/domains`), undefined),
+  ], { concurrency: 2 });
+
+  const methods = array(object(methodsRes).methods).map(object);
+  const enabledMethods = methods.filter((m) => m.signIn === true).map((m) => label(m.name));
+  const regEnabled = object(object(methodsRes).registration).enabled === true;
+  const domains = array(object(domainsRes).domains).map(object);
+  const verifiedDomains = domains.filter((d) => typeof d.verifiedAt === "string" && d.verifiedAt.length > 0);
+  const isolationLabels: Record<string, string> = {
+    process: "Standard process",
+    "hardened-os": "Hardened Linux sandbox",
+    microvm: "Firecracker microVM",
+    container: "Docker image",
+  };
+  const isolation = isolationLabels[project.isolationMode ?? ""] ?? label(project.isolationMode, "process");
+
+  return page(
+    columns(3,
+      statCard("Auth methods", String(enabledMethods.length), enabledMethods.length ? enabledMethods.join(", ") : "Configure under Auth"),
+      statCard("Verified domains", String(verifiedDomains.length), domains.length ? `${domains.length} total binding(s)` : "Using preview/local host"),
+      statCard("Isolation", isolation, "Enforced by host Platform"),
+    ),
+    rowsCard("Project security checklist",
+      dataRow("Authentication methods", enabledMethods.length ? `Enabled: ${enabledMethods.join(", ")}. Public registration is ${regEnabled ? "open" : "closed"}.` : "No sign-in methods enabled yet.",
+        node("div", { class: "actions" }, badge(enabledMethods.length > 0 ? "active" : "attention"), link("Auth", `${base}/auth`))),
+      dataRow("HTTPS & custom domains", verifiedDomains.length > 0 ? `${verifiedDomains.length} verified domain(s) serving TLS with same-origin HttpOnly cookies.` : "Bind and verify a domain for automatic TLS and same-origin App Auth.",
+        node("div", { class: "actions" }, badge(verifiedDomains.length > 0 ? "verified" : "pending"), link("Domains", `${base}/domains`))),
+      dataRow("Runtime isolation", `This Project runs under "${isolation}".`,
+        node("div", { class: "actions" }, badge(project.isolationMode === "microvm" || project.isolationMode === "hardened-os" ? "hardened" : "standard"), link("Isolation", `${base}/isolation`))),
+      dataRow("Host hardening & SSH", "Firewall, SSH, TLS certificates, and host OS checks are managed by the host Platform.",
+        canOpenHost ? link("Open Platform Security", "/server/security") : badge("Managed by Platform")),
+    ),
+    resourceNotice("Unified security model", "App authentication, RLS collection policies, and domain bindings belong to this Project. Host OS hardening is inherited from the Platform."),
+  );
+});
 
 function managedByPlatformScreen(
   context: ScreenContext,

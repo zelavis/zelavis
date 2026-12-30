@@ -37,12 +37,15 @@ test("GET /runtime/menu serves Platform's versioned, caller-filtered menu with l
   const ownerMenu = await client.runtime.menu();
   assert.equal(ownerMenu.format, "zelavis.runtime-menu");
   assert.equal(ownerMenu.schemaVersion, 1);
+  assert.equal(ownerMenu.menuType, "slide-v1");
+  assert.equal(ownerMenu.menuVersion, 1);
+  assert.deepEqual(ownerMenu.contentContract, { type: "zelavis.content", version: 1 });
   assert.equal(ownerMenu.zelavisVersion, ZELAVIS_VERSION);
   assert.equal(ownerMenu.role, "platform");
   assert.ok(ownerMenu.revision.length > 0);
   assert.deepEqual(
     ownerMenu.items.map((item) => item.title),
-    ["Projects", "Auth", "Marketplace", "Server", "Extensions", "Assistant", "Settings"],
+    ["Projects", "Auth", "Marketplace", "Server", "Frontend", "Extensions", "Assistant", "Settings"],
   );
   // Platform never leaks Project-only sections onto its root slide
   assert.equal(ownerMenu.items.some((item) => item.title === "Content"), false);
@@ -177,8 +180,20 @@ test("GET /runtime/menu serves a Project Zelavis instance's own menu with instan
   );
   const dbItem = server.items.find((item) => item.title === "Database");
   const dbTopTitles = dbItem.items.map((item) => item.title);
+  assert.equal(dbTopTitles[0], "Overview");
   assert.ok(dbTopTitles.includes("Create Table"));
   assert.ok(dbTopTitles.includes("API Explorer"));
+
+  // Server submenus (`Resources`, `Fabric`, `Security`) mirror Platform's canonical structure
+  const projectResources = server.items.find((item) => item.title === "Resources");
+  assert.deepEqual(projectResources.items.map((item) => item.title), ["Overview", "Processes", "Storage", "Limits"]);
+  const projectFabric = server.items.find((item) => item.title === "Fabric");
+  assert.deepEqual(
+    projectFabric.items.map((item) => item.title),
+    ["Overview", "Nodes", "Placements", "Migrations", "Data", "Infrastructure", "Balancing", "Replication", "Backups", "Observability", "Settings"],
+  );
+  const projectSecurity = server.items.find((item) => item.title === "Security");
+  assert.deepEqual(projectSecurity.items.map((item) => item.title), ["Checklist"]);
   assert.ok(dbItem.items.some((item) => item.title === "orders" && item.search?.databaseTable === "orders"));
   for (const moved of ["Tenants", "Cross-Tenant Indexes", "Shards", "Images"]) {
     assert.ok(!dbTopTitles.includes(moved), `${moved} belongs inside System Tables, not top-level Database`);
@@ -195,6 +210,10 @@ test("GET /runtime/menu serves a Project Zelavis instance's own menu with instan
   const workloadsItem = server.items.find((item) => item.title === "Workloads");
   const functionsItem = workloadsItem.items.find((item) => item.title === "Functions");
   assert.ok(functionsItem.items.some((item) => item.title === "send-receipt"));
+  const roomsItem = workloadsItem.items.find((item) => item.title === "Rooms");
+  assert.ok(roomsItem);
+  assert.equal(roomsItem.path, "/workloads/rooms");
+  assert.equal(roomsItem.fallback?.kind, "api-explorer");
 
   // Live Content Studio types appear under Content
   const contentItem = projectMenu.items.find((item) => item.title === "Content");

@@ -141,7 +141,7 @@ export function createNodeHttpServer<TService = unknown>(
         joined = true;
         response.off("close", abortIfUnfinished);
         response.detachSocket(request.socket);
-      }));
+      }, undefined, request.headers));
 
       yield* Effect.gen(function* () {
         const webResponse = yield* integration(() => runtime.fetch(webRequest.value, {

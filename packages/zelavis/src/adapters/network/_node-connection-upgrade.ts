@@ -1,10 +1,19 @@
 import * as Effect from "effect/Effect";
-import { request as httpRequest, type IncomingMessage, type Server } from "node:http";
+import { createHash, randomUUID } from "node:crypto";
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { Socket } from "node:net";
-import type { RequestConnectionUpgrade } from "../../core/runtime/connection-upgrade.js";
+import type {
+  RequestConnectionUpgrade,
+  ZelavisWebSocketAcceptOptions,
+  ZelavisWebSocketPeer,
+} from "../../core/runtime/connection-upgrade.js";
 import { IntegrationFailure, present } from "../../core/runtime/effect-boundary.js";
 import { nodeSiteResponse } from "./_node-site-fetch.js";
+
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const DEFAULT_MAX_WS_PAYLOAD_BYTES = 1024 * 1024;
+const MAX_WS_CONTROL_PAYLOAD_BYTES = 125;
 
 /** WebSockets one listener holds at a time, handshakes under way included. Each costs two sockets; past this a handshake is answered 503. */
 export const ZELAVIS_NODE_MAX_UPGRADED_CONNECTIONS = 10_000;
@@ -44,13 +53,281 @@ function acceptedHandshake(answer: IncomingMessage): string {
   return `${lines.join("\r\n")}\r\n\r\n`;
 }
 
-/** The upgrade one accepted handshake offers to the route that forwards it. `onJoined` runs before the first byte. */
+function encodeServerFrame(opcode: number, payload: Uint8Array): Buffer {
+  const length = payload.byteLength;
+  let header: Buffer;
+  if (length < 126) {
+    header = Buffer.allocUnsafe(2);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = length;
+  } else if (length < 65_536) {
+    header = Buffer.allocUnsafe(4);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = 126;
+    header.writeUInt16BE(length, 2);
+  } else {
+    header = Buffer.allocUnsafe(10);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(length), 2);
+  }
+  return length === 0 ? header : Buffer.concat([header, payload]);
+}
+
+function createNodeWebSocketPeer(
+  client: Duplex,
+  head: Buffer,
+  maxPayloadBytes: number,
+): ZelavisWebSocketPeer {
+  const id = randomUUID();
+  let state: "open" | "closed" = "open";
+  const messageListeners = new Set<(data: string | Uint8Array) => void>();
+  const closeListeners = new Set<(code: number, reason: string) => void>();
+  let buffered: Buffer = Buffer.alloc(0);
+  let fragmentedOpcode: number | undefined;
+  let fragmentedChunks: Buffer[] = [];
+  let fragmentedBytes = 0;
+
+  const notifyClose = (code: number, reason: string) => {
+    if (state === "closed") return;
+    state = "closed";
+    for (const listener of [...closeListeners]) {
+      try {
+        listener(code, reason);
+      } catch (cause) {
+        console.warn("WebSocket close listener failed.", cause instanceof Error ? cause.name : "unknown error");
+      }
+    }
+    messageListeners.clear();
+    closeListeners.clear();
+  };
+
+  const writeFrame = (opcode: number, payload: Uint8Array) => {
+    if (state === "closed" || client.destroyed || !client.writable) return;
+    try {
+      client.write(encodeServerFrame(opcode, payload));
+    } catch (cause) {
+      console.warn("WebSocket frame write failed.", cause instanceof Error ? cause.name : "unknown error");
+      client.destroy();
+    }
+  };
+
+  const closePeer = (code = 1000, reason = "") => {
+    if (state === "closed") return;
+    const reasonBytes = Buffer.from(reason, "utf8").subarray(0, MAX_WS_CONTROL_PAYLOAD_BYTES - 2);
+    const payload = Buffer.allocUnsafe(2 + reasonBytes.length);
+    payload.writeUInt16BE(code, 0);
+    reasonBytes.copy(payload, 2);
+    writeFrame(0x8, payload);
+    notifyClose(code, reasonBytes.toString("utf8"));
+    client.end();
+  };
+
+  const emitMessage = (opcode: number, payload: Buffer) => {
+    const value: string | Uint8Array = opcode === 0x1
+      ? payload.toString("utf8")
+      : new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength);
+    for (const listener of [...messageListeners]) {
+      try {
+        listener(value);
+      } catch (cause) {
+        console.warn("WebSocket message listener failed.", cause instanceof Error ? cause.name : "unknown error");
+      }
+    }
+  };
+
+  const drainFrames = () => {
+    while (state === "open" && buffered.length >= 2) {
+      const b0 = buffered[0]!;
+      const b1 = buffered[1]!;
+      const fin = (b0 & 0x80) !== 0;
+      const rsv = b0 & 0x70;
+      const opcode = b0 & 0x0f;
+      const masked = (b1 & 0x80) !== 0;
+      let length = b1 & 0x7f;
+      let offset = 2;
+
+      if (rsv !== 0 || !masked) {
+        closePeer(1002, "Protocol error");
+        return;
+      }
+      if (length === 126) {
+        if (buffered.length < 4) return;
+        length = buffered.readUInt16BE(2);
+        offset = 4;
+      } else if (length === 127) {
+        if (buffered.length < 10) return;
+        const big = buffered.readBigUInt64BE(2);
+        if (big > BigInt(maxPayloadBytes)) {
+          closePeer(1009, "Message too big");
+          return;
+        }
+        length = Number(big);
+        offset = 10;
+      }
+      if (length > maxPayloadBytes) {
+        closePeer(1009, "Message too big");
+        return;
+      }
+      const isControl = (opcode & 0x08) !== 0;
+      if (isControl && (!fin || length > MAX_WS_CONTROL_PAYLOAD_BYTES)) {
+        closePeer(1002, "Invalid control frame");
+        return;
+      }
+      const frameEnd = offset + 4 + length;
+      if (buffered.length < frameEnd) return;
+
+      const mask0 = buffered[offset]!;
+      const mask1 = buffered[offset + 1]!;
+      const mask2 = buffered[offset + 2]!;
+      const mask3 = buffered[offset + 3]!;
+      const payload = Buffer.allocUnsafe(length);
+      const dataStart = offset + 4;
+      for (let i = 0; i < length; i++) {
+        const m = (i & 3) === 0 ? mask0 : (i & 3) === 1 ? mask1 : (i & 3) === 2 ? mask2 : mask3;
+        payload[i] = buffered[dataStart + i]! ^ m;
+      }
+      buffered = buffered.subarray(frameEnd);
+
+      if (opcode === 0x8) {
+        const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1000;
+        const reason = payload.length > 2 ? payload.subarray(2).toString("utf8") : "";
+        closePeer(code, reason);
+        return;
+      }
+      if (opcode === 0x9) {
+        writeFrame(0xA, payload);
+        continue;
+      }
+      if (opcode === 0xA) {
+        continue;
+      }
+      if (opcode === 0x1 || opcode === 0x2) {
+        if (fragmentedOpcode !== undefined) {
+          closePeer(1002, "Unexpected data frame during fragmentation");
+          return;
+        }
+        if (fin) {
+          emitMessage(opcode, payload);
+        } else {
+          fragmentedOpcode = opcode;
+          fragmentedChunks = [payload];
+          fragmentedBytes = payload.length;
+        }
+        continue;
+      }
+      if (opcode === 0x0) {
+        if (fragmentedOpcode === undefined) {
+          closePeer(1002, "Unexpected continuation frame");
+          return;
+        }
+        fragmentedBytes += payload.length;
+        if (fragmentedBytes > maxPayloadBytes) {
+          closePeer(1009, "Message too big");
+          return;
+        }
+        fragmentedChunks.push(payload);
+        if (fin) {
+          const full = Buffer.concat(fragmentedChunks, fragmentedBytes);
+          const op = fragmentedOpcode;
+          fragmentedOpcode = undefined;
+          fragmentedChunks = [];
+          fragmentedBytes = 0;
+          emitMessage(op, full);
+        }
+        continue;
+      }
+      closePeer(1002, "Unsupported opcode");
+      return;
+    }
+  };
+
+  client.on("data", (chunk: Buffer) => {
+    if (state === "closed") return;
+    buffered = buffered.length === 0 ? chunk : Buffer.concat([buffered, chunk]);
+    drainFrames();
+  });
+  client.once("close", () => notifyClose(1006, ""));
+  client.once("end", () => notifyClose(1000, ""));
+
+  if (head.length > 0) {
+    buffered = Buffer.from(head);
+    queueMicrotask(() => drainFrames());
+  }
+
+  return {
+    id,
+    get readyState() {
+      return state;
+    },
+    send(data) {
+      if (typeof data === "string") {
+        writeFrame(0x1, Buffer.from(data, "utf8"));
+      } else {
+        writeFrame(0x2, data);
+      }
+    },
+    close: closePeer,
+    onMessage(listener) {
+      messageListeners.add(listener);
+      return () => { messageListeners.delete(listener); };
+    },
+    onClose(listener) {
+      closeListeners.add(listener);
+      return () => { closeListeners.delete(listener); };
+    },
+  };
+}
+
+/** The upgrade one accepted handshake offers to the route that forwards or accepts it. `onJoined` runs before the first byte. */
 export function createNodeConnectionUpgrade(
-  server: Server, client: Duplex, head: Buffer, onJoined: () => void, limit = ZELAVIS_NODE_MAX_UPGRADED_CONNECTIONS,
+  server: Server,
+  client: Duplex,
+  head: Buffer,
+  onJoined: () => void,
+  limit = ZELAVIS_NODE_MAX_UPGRADED_CONNECTIONS,
+  requestHeaders?: IncomingHttpHeaders,
 ): RequestConnectionUpgrade {
   const connections = joined.get(server) ?? new Set<Duplex>();
   joined.set(server, connections);
+  let consumed = false;
   return {
+    accept: (options?: ZelavisWebSocketAcceptOptions) => present(Effect.sync(() => {
+      if (consumed) {
+        throw new Error("WebSocket upgrade has already been consumed.");
+      }
+      if (client.destroyed) {
+        throw new Error("The visitor left before the handshake.");
+      }
+      if (connections.size >= limit) {
+        throw new Error("Too many open WebSocket connections.");
+      }
+      const rawKey = requestHeaders?.["sec-websocket-key"];
+      const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
+      if (!key) {
+        throw new Error("Missing Sec-WebSocket-Key header.");
+      }
+      consumed = true;
+      connections.add(client);
+      client.once("close", () => connections.delete(client));
+      const acceptKey = createHash("sha1").update(key + WS_GUID).digest("base64");
+      const lines = [
+        "HTTP/1.1 101 Switching Protocols",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        `Sec-WebSocket-Accept: ${acceptKey}`,
+      ];
+      if (options?.protocol) {
+        lines.push(`Sec-WebSocket-Protocol: ${options.protocol}`);
+      }
+      onJoined();
+      prepareForLiveTraffic(client);
+      client.write(`${lines.join("\r\n")}\r\n\r\n`);
+      const maxBytes = options?.maxPayloadBytes && options.maxPayloadBytes > 0
+        ? options.maxPayloadBytes
+        : DEFAULT_MAX_WS_PAYLOAD_BYTES;
+      return createNodeWebSocketPeer(client, head, maxBytes);
+    })),
     connect: (target, headers, signal) => present(Effect.callback<Response | undefined, IntegrationFailure>((resume) => {
       if (client.destroyed) {
         resume(Effect.fail(new IntegrationFailure(new Error("The visitor left before the handshake."))));

@@ -12,10 +12,12 @@ import { createJsonErrorResponse } from "../../core/runtime/http-errors.js";
 import type {
   ZelavisEndpointGroup,
   ZelavisInterfaceExposurePolicy,
+  ZelavisPrincipal,
   ZelavisRouteContext,
 } from "../../core/index.js";
+import type { TenantRuntimeApi } from "../../db/runtime-api.js";
 
-export type WorkloadType = "function" | "job" | "schedule" | "webhook" | "entity";
+export type WorkloadType = "function" | "job" | "schedule" | "webhook" | "entity" | "room";
 
 export interface WorkloadDefinition {
   id: string;
@@ -101,7 +103,7 @@ export interface WorkloadsApi {
   subscribe: (listener: () => void) => () => void;
 }
 
-const workloadTypes = ["function", "job", "schedule", "webhook", "entity"] as const;
+const workloadTypes = ["function", "job", "schedule", "webhook", "entity", "room"] as const;
 
 const workloadPluralByType = {
   function: "functions",
@@ -109,6 +111,7 @@ const workloadPluralByType = {
   schedule: "schedules",
   webhook: "webhooks",
   entity: "entities",
+  room: "rooms",
 } as const satisfies Record<WorkloadType, string>;
 
 const defaultFunctionCode = `export default async function handler(ctx) {
@@ -133,6 +136,30 @@ const defaultEntityCode = `export default async function handle(message, { state
  */
 const defaultDurableCode = `export default async function handle(message, { state, tenant, documents }) {
   return { reply: { ok: true } };
+}
+`;
+
+/**
+ * A realtime room workload runs hot in-memory state + an optional tick loop (up to 60 Hz)
+ * over authenticated WebSockets (binary Uint8Array or JSON frames), with direct access to
+ * the Project database (`ctx.documents`, `ctx.entities`) for durable loads and checkpoints.
+ */
+const defaultRoomCode = `export const tickHz = 20;
+
+export function onCreate(ctx) {
+  ctx.state.tick = 0;
+}
+
+export function onConnect(ctx, peer) {
+  peer.send(JSON.stringify({ type: "welcome", roomId: ctx.roomId, userId: peer.userId ?? null }));
+}
+
+export function onMessage(ctx, peer, data) {
+  ctx.broadcast(data, { excludePeerId: peer.id });
+}
+
+export function onTick(ctx, dtMs) {
+  ctx.state.tick = (ctx.state.tick ?? 0) + 1;
 }
 `;
 
@@ -361,9 +388,17 @@ function normalizeExecutionValue(
 }));
   }
 
+export interface FunctionWorkloadInvocationContext {
+  readonly principal?: ZelavisPrincipal;
+  readonly tenantId?: string;
+  readonly tenant?: TenantRuntimeApi;
+  readonly database?: WorkloadsDatabase;
+}
+
 function executeTrustedJavaScriptWorkload(
   workload: WorkloadDefinition,
   request: Request,
+  context: FunctionWorkloadInvocationContext = {},
 ): Promise<WorkloadExecutionResult> {
     return present(Effect.gen(function* (): Effect.fn.Return<WorkloadExecutionResult, IntegrationFailure> {
   if (workload.type !== "function") {
@@ -382,6 +417,8 @@ function executeTrustedJavaScriptWorkload(
     );
   }
 
+  const userId = context.principal && context.principal.type !== "anonymous" ? context.principal.id : undefined;
+
   return (yield* integrationValue(normalizeExecutionValue(
     (yield* integrationValue(handler({
       env: {},
@@ -389,6 +426,12 @@ function executeTrustedJavaScriptWorkload(
       request,
       route: workload.route,
       workload,
+      principal: context.principal,
+      userId,
+      tenantId: context.tenantId,
+      tenant: context.tenant,
+      documents: context.tenant?.documents,
+      database: context.database,
     }))),
   )));
 }));
@@ -473,6 +516,12 @@ function readTypeFromPlural(value: unknown): WorkloadType {
   if (value === "webhooks") {
     return "webhook";
   }
+  if (value === "entities") {
+    return "entity";
+  }
+  if (value === "rooms") {
+    return "room";
+  }
 
   throw new TypeError("Unknown workload menu section.");
 }
@@ -497,7 +546,7 @@ function createWorkload(
     projectId: slugifyName(readString(input, "projectId", "default") ?? "default"),
     type,
     name,
-    code: readString(input, "code", type === "entity" ? defaultEntityCode : type === "function" ? defaultFunctionCode : defaultDurableCode) ?? defaultFunctionCode,
+    code: readString(input, "code", type === "entity" ? defaultEntityCode : type === "room" ? defaultRoomCode : type === "function" ? defaultFunctionCode : defaultDurableCode) ?? defaultFunctionCode,
     route: readString(input, "route"),
     ...(typeof input.description === "string" ? { description: input.description } : {}),
     ...(isRecord(input.inputSchema) ? { inputSchema: input.inputSchema } : {}),
@@ -585,8 +634,9 @@ export function invokeFunctionWorkload(
   store: WorkloadsStore,
   workload: WorkloadDefinition,
   request: Request,
+  context?: FunctionWorkloadInvocationContext,
 ): Promise<HttpFunctionResponse> {
-  return runHttpFunction(store, workload, request);
+  return runHttpFunction(store, workload, request, context);
 }
 
 function runWorkload(
@@ -611,12 +661,16 @@ function runWorkload(
       })),
       Effect.catch((failure) => {
         const error = unwrapFailure(failure);
+        const output =
+          error instanceof Error
+            ? (error.message || ("_tag" in error && typeof error._tag === "string" ? error._tag : error.name) || String(error))
+            : String(error);
         return Effect.succeed<WorkloadRunLog>({
           id: createId("run"),
           workloadId: workload.id,
           projectId: workload.projectId,
           status: "failed",
-          output: error instanceof Error ? error.message : String(error),
+          output,
           createdAt: timestamp,
         });
       }),
@@ -709,12 +763,13 @@ function runHttpFunction(
   store: WorkloadsStore,
   workload: WorkloadDefinition,
   request: Request,
+  context?: FunctionWorkloadInvocationContext,
 ) {
   return present(Effect.gen(function* () {
     const timestamp = now();
 
     return yield* Effect.gen(function* () {
-      const result = yield* integration(() => executeTrustedJavaScriptWorkload(workload, request));
+      const result = yield* integration(() => executeTrustedJavaScriptWorkload(workload, request, context));
       yield* integration(() => store.appendLog({
         id: createId("run"),
         workloadId: workload.id,
@@ -732,7 +787,10 @@ function runHttpFunction(
       } as HttpFunctionResponse;
     }).pipe(Effect.catch((failure) => Effect.gen(function* () {
       const error = unwrapFailure(failure);
-      const output = error instanceof Error ? error.message : String(error);
+      const output =
+        error instanceof Error
+          ? (error.message || ("_tag" in error && typeof error._tag === "string" ? error._tag : error.name) || String(error))
+          : String(error);
       yield* integration(() => store.appendLog({
         id: createId("run"),
         workloadId: workload.id,

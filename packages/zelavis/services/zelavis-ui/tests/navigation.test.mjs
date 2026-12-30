@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { panelsFor, resolveTrail, workspacePanels, trailForLocation, trailForNavigation, activeItemIndex, createMenuStore } from "../app/navigation-model.ts";
-import { canAccess, managedProjectMenu, parseRuntimeMenuItems, rebaseProjectMenu, stoppedProjectMenu } from "../app/navigation-menu.ts";
+import { canAccess, findMenuItemForPath, managedProjectMenu, parseRuntimeMenuEnvelope, parseRuntimeMenuItems, rebaseProjectMenu, stoppedProjectMenu } from "../app/navigation-menu.ts";
 
 const ownerAccess = { principal: { type: "user", id: "owner", roles: ["owner"], permissions: ["*"] } };
 const project = { id: "customer café", name: "Customer", recipe: {} };
@@ -346,4 +346,46 @@ test("Projects links to the overview in Platform and Project navigation", () => 
     const root = panels.find(panel => panel.id === "platform");
     assert.equal(root.items.find(item => item.label === "Projects").path, "/projects");
   }
+});
+
+test("parseRuntimeMenuEnvelope supports both older runtimes and newer version-skewed Projects with fallback hints", () => {
+  // Older runtime: omits menuType, menuVersion, contentContract
+  const legacy = parseRuntimeMenuEnvelope({
+    format: "zelavis.runtime-menu",
+    schemaVersion: 1,
+    zelavisVersion: "2.0.0-alpha.40",
+    items: [{ id: "overview", title: "Overview", path: "/", target: "native" }],
+  }, "/projects/old");
+  assert.equal(legacy.menuType, "slide-v1");
+  assert.equal(legacy.menuVersion, 1);
+  assert.equal(legacy.contentVersion, 1);
+  assert.equal(legacy.items[0].path, "/projects/old");
+
+  // Newer Project runtime running ahead of the Platform: declares a future section with a fallback hint
+  const newer = parseRuntimeMenuEnvelope({
+    format: "zelavis.runtime-menu",
+    schemaVersion: 1,
+    menuType: "slide-v1",
+    menuVersion: 2,
+    contentContract: { type: "zelavis.content", version: 2 },
+    zelavisVersion: "2.5.0",
+    items: [
+      {
+        id: "realtime-mesh",
+        title: "Realtime Mesh",
+        path: "/realtime-mesh",
+        target: "native",
+        contentVersion: 2,
+        minDashboardVersion: "2.5.0",
+        fallback: { kind: "api-explorer", path: "/database/api", summary: "Inspect mesh nodes via the App API." },
+      },
+    ],
+  }, "/projects/future");
+  assert.equal(newer.menuVersion, 2);
+  assert.equal(newer.contentVersion, 2);
+  assert.equal(newer.zelavisVersion, "2.5.0");
+  const matched = findMenuItemForPath(newer.items, "/projects/future/realtime-mesh");
+  assert.equal(matched?.title, "Realtime Mesh");
+  assert.equal(matched?.fallback?.path, "/projects/future/database/api");
+  assert.equal(matched?.fallback?.summary, "Inspect mesh nodes via the App API.");
 });

@@ -12,8 +12,30 @@ import { registrarCards } from "./registrar-panel.ts";
 import { canAccess } from "./navigation-menu.ts";
 import { dnsAutomationCards } from "./dns-automation.ts";
 import { formatBytes } from "./storage-pages.ts";
+import { tenantsScreen } from "./tenants-pages.ts";
+import { crossTenantIndexesScreen } from "./cross-tenant-indexes-page.ts";
+import { shardsScreen } from "./shards-page.ts";
+import { databaseImagesScreen } from "./database-images-page.ts";
 
-type HostPath = "/server" | "/server/resources" | "/server/backups" | "/server/isolation" | "/server/domains" | "/server/database" | "/server/database/api" | "/server/storage" | "/server/workloads" | "/server/security" | "/server/access" | "/server/access/users" | "/server/access/roles" | "/server/access/permissions";
+type HostPath =
+  | "/server"
+  | "/server/resources"
+  | "/server/backups"
+  | "/server/isolation"
+  | "/server/domains"
+  | "/server/database"
+  | "/server/database/api"
+  | "/server/database/tenants"
+  | "/server/database/cross-tenant-indexes"
+  | "/server/database/shards"
+  | "/server/database/images"
+  | "/server/storage"
+  | "/server/workloads"
+  | "/server/security"
+  | "/server/access"
+  | "/server/access/users"
+  | "/server/access/roles"
+  | "/server/access/permissions";
 
 /** Server pages about the host itself: the overview, isolation, domains, the System Store, security and access. */
 
@@ -207,8 +229,143 @@ export const domainsScreen = Effect.fn("ui.domainsScreen")(function*(context: Sc
 });
 
 export const systemStoreScreen = Effect.fn("ui.systemStoreScreen")(function*(context: ScreenContext) {
+  const hasPlatformDb = object(object(context.config.capabilities).database).available === true;
+  const legacyNamespace = context.url.searchParams.get("namespace") ?? "";
+  const dbTenant = context.url.searchParams.get("databaseTenant") ?? "";
+  const dbTable = context.url.searchParams.get("databaseTable") ?? "";
+  const dbSystemView = context.url.searchParams.get("databaseSystemView") ?? "";
+  const dbAfter = context.url.searchParams.get("databaseAfter") ?? undefined;
+
+  // Unified Platform `zelavis/db` Database Browser (100% parity with Native Projects).
+  if (hasPlatformDb && !legacyNamespace) {
+    const dbApi = `${context.config.api.basePath}/database`;
+    const dbLink = (params: Record<string, string | undefined>) => {
+      const qs = new URLSearchParams();
+      for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, v);
+      return qs.size ? `/server/database?${qs}` : "/server/database";
+    };
+    const navBar = node("div", { class: "actions" },
+      link("API Explorer", "/server/database/api"),
+      link("Tenants", "/server/database/tenants"),
+      link("Cross-Tenant Indexes", "/server/database/cross-tenant-indexes"),
+      link("Shards", "/server/database/shards"),
+      link("Images", "/server/database/images"),
+    );
+
+    if (dbSystemView) {
+      const tenantsRes = yield* request(`${dbApi}/tenants`).pipe(Effect.catch(() => Effect.succeed({ tenants: [] })));
+      const tenants = array(object(tenantsRes).tenants).filter((v): v is string => typeof v === "string");
+      const activeTenant = dbTenant || tenants[0] || "zelavis-system";
+      const result = object(yield* request(`${dbApi}/maintenance/system/views/${encodeURIComponent(dbSystemView)}?tenantId=${encodeURIComponent(activeTenant)}&limit=50`));
+      const rows = array(result.rows).map((row, index) => {
+        const rec = object(row);
+        return { id: label(rec.id ?? rec.name ?? rec.collection, `row-${index}`), data: rec };
+      });
+      const body = rows.length > 0
+        ? (() => {
+            const island = document.createElement("fz-island");
+            island.setAttribute("src", "database-grid");
+            island.setAttribute("props", JSON.stringify({
+              readonly: true,
+              collection: `System · ${dbSystemView}`,
+              recordsJson: JSON.stringify(rows),
+            }));
+            return node("div", { class: "persistent-grid" }, island);
+          })()
+        : empty("No system rows", `System view "${dbSystemView}" is empty for Tenant ${activeTenant}.`);
+      return page(
+        node("div", { class: "database-head" },
+          node("div", { class: "database-title" }, node("strong", {}, `System · ${dbSystemView}`), node("span", { class: "muted" }, `in ${activeTenant}`)),
+          navBar,
+        ),
+        tenants.length > 1
+          ? node("div", { class: "actions" }, ...tenants.map((tId) =>
+              link(tId, dbLink({ databaseTenant: tId, databaseSystemView: dbSystemView }), tId === activeTenant ? { class: "primary" } : undefined),
+            ))
+          : undefined,
+        body,
+      );
+    }
+
+    if (dbTable) {
+      const activeTenant = dbTenant || "zelavis-system";
+      const pageRes = object(yield* request(`${dbApi}/documents/${encodeURIComponent(dbTable)}/page`, "POST", {
+        tenantId: activeTenant,
+        limit: 50,
+        ...(dbAfter ? { after: dbAfter } : {}),
+      }));
+      const docs = array(pageRes.documents).map(object);
+      const next = typeof pageRes.next === "string" ? pageRes.next : undefined;
+      const gridRecords = docs.map((doc, index) => ({
+        id: label(doc.id, `row-${index}`),
+        data: object(doc.data),
+      }));
+      const isReadOnly = activeTenant === "zelavis-system";
+      const body = gridRecords.length > 0
+        ? (() => {
+            const island = document.createElement("fz-island");
+            island.setAttribute("src", "database-grid");
+            island.setAttribute("props", JSON.stringify({
+              readonly: isReadOnly,
+              collection: dbTable,
+              recordsJson: JSON.stringify(gridRecords),
+            }));
+            return node("div", { class: "persistent-grid" }, island);
+          })()
+        : empty("No records on this page", `Collection "${dbTable}" in ${activeTenant} has no records.`);
+      return page(
+        ...(isReadOnly ? [resourceNotice("Platform System Store (zelavis/db)", "Tenant zelavis-system is read-only through the Database API; credentials and secrets are redacted automatically.")] : []),
+        node("div", { class: "database-head" },
+          node("div", { class: "database-title" }, node("strong", {}, dbTable), node("span", { class: "muted" }, `in ${activeTenant}`)),
+          node("div", { class: "actions" }, link("All tables", "/server/database"), link("API Explorer", "/server/database/api"), link("Tenants", "/server/database/tenants")),
+        ),
+        body,
+        node("div", { class: "actions" },
+          ...(dbAfter === undefined ? [] : [link("First page", dbLink({ databaseTenant: activeTenant, databaseTable: dbTable }))]),
+          ...(next === undefined ? [] : [link("Next page", dbLink({ databaseTenant: activeTenant, databaseTable: dbTable, databaseAfter: next }))]),
+        ),
+      );
+    }
+
+    // Overview: show all Platform zelavis/db tenants, collections, and system views.
+    const [menuRes, tenantsRes] = yield* Effect.all([
+      request(`${dbApi}/menu/tables`).pipe(Effect.catch(() => Effect.succeed({ items: [] }))),
+      request(`${dbApi}/tenants/overview`).pipe(Effect.catch(() => Effect.succeed({ tenants: [] }))),
+    ], { concurrency: 2 });
+    const tableItems = array(object(menuRes).items).map(object);
+    const dataTables = tableItems.filter((item) => typeof object(item.search).databaseTable === "string");
+    const systemViews = tableItems.filter((item) => typeof object(item.search).databaseSystemView === "string");
+    const tenants = array(object(tenantsRes).tenants).map(object);
+
+    return page(
+      columns(3,
+        statCard("Engine", "zelavis/db", "Platform runs on the same multi-tenant engine as Native Projects"),
+        statCard("Tenants", String(tenants.length), "zelavis-system (read-only + redacted) & Platform services"),
+        statCard("Tables", String(dataTables.length), `${systemViews.length} system view(s)`),
+      ),
+      navBar,
+      dataTables.length > 0
+        ? rowsCard("Platform Database tables", ...dataTables.map((item) => {
+            const search = object(item.search);
+            const tId = label(search.databaseTenant, "zelavis-system");
+            const tbl = label(search.databaseTable, "");
+            return dataRow(label(item.title), `Tenant ${tId}`, link("Open", dbLink({ databaseTenant: tId, databaseTable: tbl })));
+          }))
+        : empty("No database tables yet", "Platform System Store collections and service tables appear here as records are written."),
+      ...(systemViews.length > 0
+        ? [rowsCard("System views", ...systemViews.map((item) => {
+            const search = object(item.search);
+            const view = label(search.databaseSystemView, "");
+            const tId = label(search.databaseTenant, "zelavis-system");
+            return dataRow(label(item.title), `zelavis/db metadata view`, link("Inspect", dbLink({ databaseTenant: tId, databaseSystemView: view })));
+          }))]
+        : []),
+      resourceNotice("Platform Database", "Platform System Store records live in Tenant zelavis-system on zelavis/db (read-only with automatic secret redaction). Platform Auth remains strictly isolated in identity-database."),
+    );
+  }
+
   const api = `${context.config.api.basePath}/runtime/system-store/namespaces`;
-  const namespace = context.url.searchParams.get("namespace") ?? "";
+  const namespace = legacyNamespace;
   const after = context.url.searchParams.get("after") ?? undefined;
   const notice = resourceNotice("Platform backend", "Read-only System Store tables. Credentials and secrets are redacted. Project databases are managed inside each Project.");
   const tableLink = (name: string, cursor?: string) => `/server/database?${new URLSearchParams({ namespace: name, ...(cursor === undefined ? {} : { after: cursor }) })}`;
@@ -530,6 +687,10 @@ export const hostScreens = {
   "/server/domains": domainsScreen,
   "/server/database": systemStoreScreen,
   "/server/database/api": (context) => apiExplorerScreen(context),
+  "/server/database/tenants": (context) => tenantsScreen(context, context.config, "/server", "platform"),
+  "/server/database/cross-tenant-indexes": (context) => crossTenantIndexesScreen(context, context.config, "/server"),
+  "/server/database/shards": (context) => shardsScreen(context, context.config, "platform"),
+  "/server/database/images": (context) => databaseImagesScreen(context, context.config),
   "/server/storage": platformStorageScreen,
   "/server/workloads": platformWorkloadsScreen,
   "/server/security": securityScreen,

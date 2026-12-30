@@ -13,7 +13,9 @@ import {
   AUTH_TENANT_ID,
   isReservedCollectionName,
   LEGACY_AUTH_SETTINGS_TENANT_ID,
+  SYSTEM_TENANT_ID,
 } from "../db/naming.js";
+import { collectionToSystemNamespace } from "../db/system-store.js";
 import { tenantOfPartition } from "../db/topology.js";
 import type { ZelavisSystemStore } from "../system-store.js";
 import type { WorkloadsStore } from "../app/workloads/workloads-service.js";
@@ -39,6 +41,17 @@ import { ZELAVIS_VERSION } from "../version.js";
 
 export type ZelavisRuntimeMenuTarget = "native" | "service-page" | "external";
 
+export const RUNTIME_MENU_TYPE = "slide-v1" as const;
+export const RUNTIME_MENU_VERSION = 1 as const;
+export const RUNTIME_CONTENT_CONTRACT_TYPE = "zelavis.content" as const;
+export const RUNTIME_CONTENT_CONTRACT_VERSION = 1 as const;
+
+export interface ZelavisRuntimeMenuItemFallback {
+  readonly kind: "api-explorer" | "remote-ui" | "service-page";
+  readonly path?: string;
+  readonly summary?: string;
+}
+
 export interface ZelavisRuntimeMenuServiceRef {
   readonly name: string;
   readonly scope: "system" | "extension";
@@ -55,13 +68,25 @@ export interface ZelavisRuntimeMenuItem {
   readonly icon?: string;
   readonly panelId?: string;
   readonly target: ZelavisRuntimeMenuTarget;
+  /** Optional content schema version & fallback hint so older or newer host dashboards degrade gracefully. */
+  readonly contentVersion?: number;
+  readonly minDashboardVersion?: string;
+  readonly fallback?: ZelavisRuntimeMenuItemFallback;
   readonly service?: ZelavisRuntimeMenuServiceRef;
   readonly items?: readonly ZelavisRuntimeMenuItem[];
+}
+
+export interface ZelavisRuntimeContentContract {
+  readonly type: typeof RUNTIME_CONTENT_CONTRACT_TYPE;
+  readonly version: typeof RUNTIME_CONTENT_CONTRACT_VERSION;
 }
 
 export interface ZelavisRuntimeMenuResponse {
   readonly format: "zelavis.runtime-menu";
   readonly schemaVersion: 1;
+  readonly menuType: typeof RUNTIME_MENU_TYPE;
+  readonly menuVersion: typeof RUNTIME_MENU_VERSION;
+  readonly contentContract: ZelavisRuntimeContentContract;
   readonly zelavisVersion: string;
   readonly role: "platform" | "project";
   readonly revision: string;
@@ -99,6 +124,9 @@ interface InternalMenuItem {
   readonly icon?: string;
   readonly panelId?: string;
   readonly target?: ZelavisRuntimeMenuTarget;
+  readonly contentVersion?: number;
+  readonly minDashboardVersion?: string;
+  readonly fallback?: ZelavisRuntimeMenuItemFallback;
   readonly service?: ZelavisRuntimeMenuServiceRef;
   readonly access?: ZelavisAccessRequirement | readonly ZelavisAccessRequirement[];
   readonly items?: readonly InternalMenuItem[];
@@ -320,6 +348,9 @@ function finalizeMenuItems(
       ...(icon ? { icon } : {}),
       ...(item.panelId ? { panelId: item.panelId } : {}),
       target: item.target ?? "native",
+      ...(item.contentVersion !== undefined ? { contentVersion: item.contentVersion } : {}),
+      ...(item.minDashboardVersion ? { minDashboardVersion: item.minDashboardVersion } : {}),
+      ...(item.fallback ? { fallback: item.fallback } : {}),
       ...(item.service ? { service: item.service } : {}),
       ...(children && children.length > 0 ? { items: children } : {}),
     });
@@ -371,8 +402,87 @@ const EMPTY_DYNAMIC_PROJECT: DynamicProjectMenuData = {
   pluginTables: [],
   systemTables: [],
   contentTypes: [],
-  workloads: { functions: [], jobs: [], schedules: [], webhooks: [], entities: [] },
+  workloads: { functions: [], jobs: [], schedules: [], webhooks: [], entities: [], rooms: [] },
 };
+
+interface DynamicDatabaseMenu {
+  readonly tables: readonly InternalMenuItem[];
+  readonly pluginTables: readonly InternalMenuItem[];
+  readonly systemTables: readonly InternalMenuItem[];
+}
+
+const EMPTY_DYNAMIC_DATABASE: DynamicDatabaseMenu = {
+  tables: [],
+  pluginTables: [],
+  systemTables: [],
+};
+
+function loadDynamicDatabaseMenu(
+  database: DatabaseRuntimeApi | undefined,
+  basePath: string,
+  principal: ZelavisPrincipal | undefined,
+): Effect.Effect<DynamicDatabaseMenu, never> {
+  return Effect.gen(function* () {
+    const canRead =
+      principalHasPermission(principal, "database.read") ||
+      principalHasPermission(principal, "database.inspect") ||
+      principalHasPermission(principal, "server.database.inspect", { type: "system" });
+    if (!database || !canRead) return EMPTY_DYNAMIC_DATABASE;
+
+    const tables: InternalMenuItem[] = [];
+    const pluginTables: InternalMenuItem[] = [];
+    const systemTables: InternalMenuItem[] = [];
+
+    const partitions = yield* integration(() => database.partitions()).pipe(
+      Effect.catch(() => Effect.succeed([] as readonly string[])),
+    );
+    const visibleTenants = partitions.filter(isDatabaseTenantVisible);
+    const several = visibleTenants.length > 1;
+
+    for (const tenantId of visibleTenants) {
+      const collections = yield* integration(() =>
+        database.forTenant(tenantId).documents.listCollections(),
+      ).pipe(Effect.catch(() => Effect.succeed([])));
+      const sorted = [...collections].sort((a, b) => a.name.localeCompare(b.name));
+      for (const col of sorted) {
+        const isPlugin = tenantId.startsWith("service:");
+        const isSystemTenant = tenantId === SYSTEM_TENANT_ID;
+        const itemTitle = isSystemTenant
+          ? collectionToSystemNamespace(col.name)
+          : isPlugin
+            ? `${tenantId.replace(/^service:/u, "")} · ${col.name}`
+            : tenantId === APP_TENANT_ID
+              ? col.name
+              : several
+                ? `${tenantId} · ${col.name}`
+                : col.name;
+        const entry: InternalMenuItem = {
+          title: itemTitle,
+          path: basePath,
+          search: { databaseTenant: tenantId, databaseTable: col.name },
+        };
+        if (isSystemTenant || isSystemCollectionName(col.name)) systemTables.push(entry);
+        else if (isPlugin) pluginTables.push(entry);
+        else tables.push(entry);
+      }
+    }
+
+    const ownTenant = typeof principal?.metadata?.tenantId === "string" ? principal.metadata.tenantId : undefined;
+    const viewTenant = visibleTenants[0] ?? (ownTenant && isDatabaseTenantVisible(ownTenant) ? ownTenant : undefined);
+    if (viewTenant) {
+      const views = database.forTenant(viewTenant).systemViews.list();
+      for (const view of views) {
+        systemTables.push({
+          title: view.title,
+          path: basePath,
+          search: { databaseSystemView: view.name },
+        });
+      }
+    }
+
+    return { tables, pluginTables, systemTables };
+  });
+}
 
 function loadDynamicProjectData(input: {
   readonly database?: DatabaseRuntimeApi;
@@ -392,55 +502,16 @@ function loadDynamicProjectData(input: {
       schedules: [],
       webhooks: [],
       entities: [],
+      rooms: [],
     };
 
     const { database, workloadsStore, settings, principal, projectId } = input;
+    const dbMenu = yield* loadDynamicDatabaseMenu(database, "/database", principal);
+    tables.push(...dbMenu.tables);
+    pluginTables.push(...dbMenu.pluginTables);
+    systemTables.push(...dbMenu.systemTables);
 
     if (database && principalHasPermission(principal, "database.read")) {
-      const partitions = yield* integration(() => database.partitions()).pipe(
-        Effect.catch(() => Effect.succeed([] as readonly string[])),
-      );
-      const visibleTenants = partitions.filter(isDatabaseTenantVisible);
-      const several = visibleTenants.length > 1;
-
-      for (const tenantId of visibleTenants) {
-        const collections = yield* integration(() =>
-          database.forTenant(tenantId).documents.listCollections(),
-        ).pipe(Effect.catch(() => Effect.succeed([])));
-        const sorted = [...collections].sort((a, b) => a.name.localeCompare(b.name));
-        for (const col of sorted) {
-          const isPlugin = tenantId.startsWith("service:");
-          const itemTitle = isPlugin
-            ? `${tenantId.replace(/^service:/u, "")} · ${col.name}`
-            : tenantId === APP_TENANT_ID
-              ? col.name
-              : several
-                ? `${tenantId} · ${col.name}`
-                : col.name;
-          const entry: InternalMenuItem = {
-            title: itemTitle,
-            path: "/database",
-            search: { databaseTenant: tenantId, databaseTable: col.name },
-          };
-          if (isSystemCollectionName(col.name)) systemTables.push(entry);
-          else if (isPlugin) pluginTables.push(entry);
-          else tables.push(entry);
-        }
-      }
-
-      const ownTenant = typeof principal?.metadata?.tenantId === "string" ? principal.metadata.tenantId : undefined;
-      const viewTenant = visibleTenants[0] ?? (ownTenant && isDatabaseTenantVisible(ownTenant) ? ownTenant : undefined);
-      if (viewTenant) {
-        const views = database.forTenant(viewTenant).systemViews.list();
-        for (const view of views) {
-          systemTables.push({
-            title: view.title,
-            path: "/database",
-            search: { databaseSystemView: view.name },
-          });
-        }
-      }
-
       // Content Studio types on the App's default tenant
       const appCollections = yield* integration(() =>
         database.forTenant(APP_TENANT_ID).documents.listCollections(),
@@ -489,6 +560,7 @@ function loadDynamicProjectData(input: {
         schedule: "schedules",
         webhook: "webhooks",
         entity: "entities",
+        room: "rooms",
       };
       for (const entry of list) {
         const bucket = plural[entry.type] ?? "functions";
@@ -498,6 +570,66 @@ function loadDynamicProjectData(input: {
 
     return { tables, pluginTables, systemTables, contentTypes, workloads };
   });
+}
+
+function buildCanonicalResourcesSubmenu(basePath: string): readonly InternalMenuItem[] {
+  return [
+    { id: "overview", title: "Overview", path: basePath, icon: "overview" },
+    { id: "processes", title: "Processes", path: basePath, search: { resourceView: "processes" } },
+    { id: "storage", title: "Storage", path: basePath, search: { resourceView: "storage" } },
+    { id: "limits", title: "Limits", path: basePath, search: { resourceView: "limits" } },
+  ];
+}
+
+function buildCanonicalFabricSubmenu(basePath: string): readonly InternalMenuItem[] {
+  return [
+    { id: "overview", title: "Overview", path: basePath, icon: "overview" },
+    { id: "nodes", title: "Nodes", path: `${basePath}/nodes` },
+    { id: "placements", title: "Placements", path: `${basePath}/placements` },
+    { id: "migrations", title: "Migrations", path: `${basePath}/migrations` },
+    {
+      id: "data",
+      title: "Data",
+      path: `${basePath}/data`,
+      items: [
+        { id: "overview", title: "Overview", path: `${basePath}/data`, icon: "overview" },
+        { id: "shards", title: "Shards", path: `${basePath}/data/shards` },
+        { id: "replicas", title: "Replicas", path: `${basePath}/data/replicas` },
+        { id: "schema-rollouts", title: "Schema rollouts", path: `${basePath}/data/schema-rollouts` },
+      ],
+    },
+    {
+      id: "infrastructure",
+      title: "Infrastructure",
+      path: `${basePath}/infrastructure`,
+      items: [
+        { id: "overview", title: "Overview", path: `${basePath}/infrastructure`, icon: "overview" },
+        { id: "providers", title: "Providers", path: `${basePath}/infrastructure/providers` },
+        { id: "autoscaling", title: "Autoscaling", path: `${basePath}/infrastructure/autoscaling` },
+      ],
+    },
+    { id: "balancing", title: "Balancing", path: `${basePath}/balancing` },
+    { id: "replication", title: "Replication", path: `${basePath}/replication` },
+    { id: "backups", title: "Backups", path: `${basePath}/backups` },
+    { id: "observability", title: "Observability", path: `${basePath}/observability` },
+    {
+      id: "settings",
+      title: "Settings",
+      path: `${basePath}/settings`,
+      items: [
+        { id: "overview", title: "Overview", path: `${basePath}/settings`, icon: "overview" },
+        { id: "placement-policies", title: "Placement policies", path: `${basePath}/settings/placement-policies` },
+        { id: "networking", title: "Networking", path: `${basePath}/settings/networking` },
+        { id: "limits", title: "Limits and safety", path: `${basePath}/settings/limits` },
+      ],
+    },
+  ];
+}
+
+function buildCanonicalSecuritySubmenu(basePath: string): readonly InternalMenuItem[] {
+  return [
+    { id: "checklist", title: "Checklist", path: basePath, icon: "security" },
+  ];
 }
 
 function buildWorkspaceSkeleton(input: {
@@ -530,7 +662,11 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
       let rawItems: InternalMenuItem[];
 
       if (role === "platform") {
-        const namespaces = includeDynamic
+        const hasPlatformDb = capabilities.database?.available === true && input.database !== undefined;
+        const platformDbMenu = includeDynamic && hasPlatformDb
+          ? yield* loadDynamicDatabaseMenu(input.database, "/server/database", principal)
+          : EMPTY_DYNAMIC_DATABASE;
+        const namespaces = includeDynamic && !hasPlatformDb
           ? yield* loadDynamicPlatformNamespaces(input.systemStore, principal)
           : [];
         const contributed = services
@@ -607,23 +743,51 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
                   return {
                     ...child,
                     icon: "database",
-                    items: [
-                      { id: "overview", title: "Overview", path: "/server/database", icon: "overview" },
-                      { id: "api-explorer", title: "API Explorer", path: "/server/database/api", icon: "workloads" },
-                      ...(namespaces.length > 0
-                        ? [{
+                    items: hasPlatformDb
+                      ? [
+                          { id: "overview", title: "Overview", path: "/server/database", icon: "overview" },
+                          { id: "api-explorer", title: "API Explorer", path: "/server/database/api", icon: "workloads" },
+                          ...platformDbMenu.tables,
+                          ...(platformDbMenu.pluginTables.length > 0
+                            ? [{
+                                id: "plugin-tables",
+                                title: "Plugin Tables",
+                                path: "/server/database",
+                                search: platformDbMenu.pluginTables[0]!.search,
+                                items: platformDbMenu.pluginTables,
+                              }]
+                            : []),
+                          {
                             id: "system-tables",
                             title: "System Tables",
-                            path: "/server/database",
-                            search: { namespace: namespaces[0]! },
-                            items: namespaces.map((namespace) => ({
-                              title: namespace,
-                              path: "/server/database",
-                              search: { namespace },
-                            })),
-                          }]
-                        : []),
-                    ],
+                            path: platformDbMenu.systemTables[0]?.path ?? "/server/database/tenants",
+                            ...(platformDbMenu.systemTables[0]?.search ? { search: platformDbMenu.systemTables[0]!.search } : {}),
+                            items: [
+                              { id: "tenants", title: "Tenants", path: "/server/database/tenants", icon: "users" },
+                              { id: "cross-tenant-indexes", title: "Cross-Tenant Indexes", path: "/server/database/cross-tenant-indexes", icon: "database" },
+                              { id: "shards", title: "Shards", path: "/server/database/shards", icon: "fabric" },
+                              { id: "images", title: "Images", path: "/server/database/images", icon: "backups" },
+                              ...platformDbMenu.systemTables,
+                            ],
+                          },
+                        ]
+                      : [
+                          { id: "overview", title: "Overview", path: "/server/database", icon: "overview" },
+                          { id: "api-explorer", title: "API Explorer", path: "/server/database/api", icon: "workloads" },
+                          ...(namespaces.length > 0
+                            ? [{
+                                id: "system-tables",
+                                title: "System Tables",
+                                path: "/server/database",
+                                search: { namespace: namespaces[0]! },
+                                items: namespaces.map((namespace) => ({
+                                  title: namespace,
+                                  path: "/server/database",
+                                  search: { namespace },
+                                })),
+                              }]
+                            : []),
+                        ],
                   };
                 }
                 return child;
@@ -659,7 +823,16 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
             icon: "projects",
             access: { authenticated: true },
           },
-          sections,
+          sections: [
+            ...sections,
+            {
+              id: "frontend",
+              title: "Frontend",
+              path: "/frontend",
+              icon: "frontend",
+              access: { permissions: ["system.settings.manage"] },
+            },
+          ],
           extensions: showExtensions
             ? {
                 id: "extensions",
@@ -754,6 +927,12 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
               ? {
                   items: [
                     {
+                      id: "overview",
+                      title: "Overview",
+                      path: "/database",
+                      icon: "overview",
+                    },
+                    {
                       id: "create-table",
                       title: "Create Table",
                       path: "/database",
@@ -836,16 +1015,46 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
                       path: "/workloads/entities",
                       ...(workloadList("entities").length > 0 ? { items: workloadList("entities") } : {}),
                     },
+                    {
+                      id: "rooms",
+                      title: "Rooms",
+                      path: "/workloads/rooms",
+                      contentVersion: 1,
+                      fallback: {
+                        kind: "api-explorer",
+                        path: "/database/api",
+                        summary: "Realtime Room workloads expose authenticated binary/JSON WebSockets under /app/workloads/rooms/:name/:roomId/ws.",
+                      },
+                      ...(workloadList("rooms").length > 0 ? { items: workloadList("rooms") } : {}),
+                    },
                     { id: "logs", title: "Logs", path: "/workloads/logs" },
                     { id: "settings", title: "Settings", path: "/workloads/settings" },
                   ],
                 }
               : {}),
           },
-          { id: "resources", title: "Resources", path: "/resources", icon: "resources" },
-          { id: "fabric", title: "Fabric", path: "/fabric", icon: "fabric" },
+          {
+            id: "resources",
+            title: "Resources",
+            path: "/resources",
+            icon: "resources",
+            items: buildCanonicalResourcesSubmenu("/resources"),
+          },
+          {
+            id: "fabric",
+            title: "Fabric",
+            path: "/fabric",
+            icon: "fabric",
+            items: buildCanonicalFabricSubmenu("/fabric"),
+          },
           { id: "isolation", title: "Isolation", path: "/isolation", icon: "isolation" },
-          { id: "security", title: "Security", path: "/security", icon: "security" },
+          {
+            id: "security",
+            title: "Security",
+            path: "/security",
+            icon: "security",
+            items: buildCanonicalSecuritySubmenu("/security"),
+          },
           { id: "backups", title: "Backups", path: "/backups", icon: "backups" },
           {
             id: "logs",
@@ -964,11 +1173,26 @@ export function buildRuntimeMenu(input: BuildRuntimeMenuInput): Promise<ZelavisR
       }
 
       const items = finalizeMenuItems(rawItems, principal, role);
-      const revision = computeMenuRevision({ schemaVersion: 1, zelavisVersion: version, role, items });
+      const contentContract = {
+        type: RUNTIME_CONTENT_CONTRACT_TYPE,
+        version: RUNTIME_CONTENT_CONTRACT_VERSION,
+      } as const;
+      const revision = computeMenuRevision({
+        schemaVersion: 1,
+        menuType: RUNTIME_MENU_TYPE,
+        menuVersion: RUNTIME_MENU_VERSION,
+        contentContract,
+        zelavisVersion: version,
+        role,
+        items,
+      });
 
       return {
         format: "zelavis.runtime-menu" as const,
         schemaVersion: 1 as const,
+        menuType: RUNTIME_MENU_TYPE,
+        menuVersion: RUNTIME_MENU_VERSION,
+        contentContract,
         zelavisVersion: version,
         role,
         revision,

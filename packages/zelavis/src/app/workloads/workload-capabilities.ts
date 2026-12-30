@@ -9,7 +9,7 @@ import {
   type ZelavisInterfaceExposurePolicy,
   type ZelavisResourceDescriptor,
 } from "../../core/capabilities/index.js";
-import type { ZelavisAccessRequirement } from "../../core/runtime/contracts.js";
+import type { ZelavisAccessRequirement, ZelavisPrincipal } from "../../core/runtime/contracts.js";
 import {
   extractModuleJsDocs,
 } from "../../core/runtime/docstring.js";
@@ -51,11 +51,26 @@ function resolveWorkloadAccess(
   mode: "read" | "invoke" | "manage",
   exposure?: ZelavisInterfaceExposurePolicy,
 ): ZelavisAccessRequirement | readonly ZelavisAccessRequirement[] | undefined {
-  if (workloadType === "function" && mode === "invoke" && exposure?.publicInvoke === true) {
+  if ((workloadType === "function" || workloadType === "room") && mode === "invoke" && exposure?.publicInvoke === true) {
     return undefined;
   }
   if (mode === "read" && exposure?.publicRead === true) {
     return undefined;
+  }
+  if (mode === "invoke" && exposure?.authenticatedInvoke === true) {
+    return [
+      { permissions: ["database.write"] },
+      { permissions: ["workloads.manage"] },
+      { authenticated: true },
+    ];
+  }
+  if (mode === "read" && exposure?.authenticatedRead === true) {
+    return [
+      { permissions: ["database.read"] },
+      { permissions: ["workloads.view"] },
+      { permissions: ["workloads.manage"] },
+      { authenticated: true },
+    ];
   }
   if (exposure?.permissions && exposure.permissions.length > 0) {
     return { permissions: [...exposure.permissions] };
@@ -399,6 +414,121 @@ export function compileWorkloadCapabilities(
         return { resource, capabilities: [sendCap, stateCap, ...messageCaps] };
       }
 
+      if (workload.type === "room") {
+        const roomPathParams = {
+          roomId: {
+            type: "string" as const,
+            required: true,
+            description: `Identifier of the \`${workload.name}\` realtime room instance.`,
+          },
+        };
+        const readAccess = resolveWorkloadAccess("room", "read", exposure);
+        const connectAccess = resolveWorkloadAccess("room", "invoke", exposure);
+        const listCap: ZelavisCapabilityDescriptor = {
+          id: `workloads.rooms.${workload.name}.list`,
+          name: `workloads.rooms.${workload.name}.list`,
+          plane: "project",
+          origin: {
+            kind: "workload",
+            workloadId: workload.id,
+            workloadType: "room",
+            workloadName: workload.name,
+          },
+          resource: "rooms",
+          action: "list",
+          title: `List active ${workload.name} rooms`,
+          summary: `List active realtime rooms for \`${workload.name}\``,
+          description: contract.description ?? `Lists currently active instances of realtime room \`${workload.name}\`.`,
+          tags: ["workloads", "rooms", `room:${workload.name}`],
+          http: {
+            method: "GET",
+            path: `${basePrefix}/rooms/${encodeURIComponent(workload.name)}`,
+            style: "rest",
+          },
+          input: {
+            pathParams: {},
+            queryParams: {},
+            combinedJsonSchema: combineCapabilityInputSchema({
+              pathParamNames: [],
+              pathParams: {},
+              queryParams: {},
+            }),
+          },
+          semantics: { readOnly: true, destructive: false, idempotent: true, openWorld: false },
+          ...(readAccess ? { access: readAccess } : {}),
+          ...(exposure ? { exposure } : {}),
+        };
+        const stateCap: ZelavisCapabilityDescriptor = {
+          id: `workloads.rooms.${workload.name}.state`,
+          name: `workloads.rooms.${workload.name}.state`,
+          plane: "project",
+          origin: {
+            kind: "workload",
+            workloadId: workload.id,
+            workloadType: "room",
+            workloadName: workload.name,
+          },
+          resource: "rooms",
+          action: "state",
+          title: `Read ${workload.name} room state`,
+          summary: `Read live state of realtime room \`${workload.name}\``,
+          description: `Reads the live in-memory state snapshot of room \`${workload.name}\` instance \`:roomId\`.`,
+          tags: ["workloads", "rooms", `room:${workload.name}`],
+          http: {
+            method: "GET",
+            path: `${basePrefix}/rooms/${encodeURIComponent(workload.name)}/:roomId/state`,
+            style: "rest",
+          },
+          input: {
+            pathParams: roomPathParams,
+            queryParams: {},
+            combinedJsonSchema: combineCapabilityInputSchema({
+              pathParamNames: ["roomId"],
+              pathParams: roomPathParams,
+              queryParams: {},
+            }),
+          },
+          semantics: { readOnly: true, destructive: false, idempotent: true, openWorld: false },
+          ...(readAccess ? { access: readAccess } : {}),
+          ...(exposure ? { exposure } : {}),
+        };
+        const wsCap: ZelavisCapabilityDescriptor = {
+          id: `workloads.rooms.${workload.name}.connect`,
+          name: `workloads.rooms.${workload.name}.connect`,
+          plane: "project",
+          origin: {
+            kind: "workload",
+            workloadId: workload.id,
+            workloadType: "room",
+            workloadName: workload.name,
+          },
+          resource: "rooms",
+          action: "connect",
+          title: `Connect to ${workload.name} room`,
+          summary: `Open a WebSocket connection to realtime room \`${workload.name}\``,
+          description: `Upgrades to a live binary/JSON WebSocket connection on room \`${workload.name}\` instance \`:roomId\`.`,
+          tags: ["workloads", "rooms", `room:${workload.name}`],
+          http: {
+            method: "GET",
+            path: `${basePrefix}/rooms/${encodeURIComponent(workload.name)}/:roomId/ws`,
+            style: "rest",
+          },
+          input: {
+            pathParams: roomPathParams,
+            queryParams: {},
+            combinedJsonSchema: combineCapabilityInputSchema({
+              pathParamNames: ["roomId"],
+              pathParams: roomPathParams,
+              queryParams: {},
+            }),
+          },
+          semantics: { readOnly: false, destructive: false, idempotent: false, openWorld: false },
+          ...(connectAccess ? { access: connectAccess } : {}),
+          ...(exposure ? { exposure } : {}),
+        };
+        return { resource, capabilities: [listCap, stateCap, wsCap] };
+      }
+
       // workload.type === "schedule"
       const manageAccess = resolveWorkloadAccess("schedule", "manage", exposure);
       const scheduleCap: ZelavisCapabilityDescriptor = {
@@ -503,10 +633,11 @@ export function executeWorkloadCapability(input: {
   readonly messageTag?: string;
   readonly request: Request;
   readonly body: unknown;
+  readonly principal?: ZelavisPrincipal;
 }): Promise<{ readonly status: number; readonly headers?: Record<string, string>; readonly body: unknown }> {
   return present(
     Effect.gen(function* () {
-      const { store, database, tenant, tenantId, workload, action } = input;
+      const { store, database, tenant, tenantId, workload, action, principal } = input;
       if (!workload.enabled) {
         throw new WorkloadCapabilityExecutionError(404, `Workload "${workload.name}" is disabled.`);
       }
@@ -517,7 +648,12 @@ export function executeWorkloadCapability(input: {
           headers: input.request.headers,
           body: input.body !== undefined ? JSON.stringify(input.body) : "{}",
         });
-        const res = yield* integration(() => invokeFunctionWorkload(store, workload, reqWithJson));
+        const res = yield* integration(() => invokeFunctionWorkload(store, workload, reqWithJson, {
+          principal,
+          tenantId,
+          tenant,
+          database,
+        }));
         let parsedBody: unknown = res.body;
         if (typeof res.body === "string" && res.headers?.["content-type"]?.includes("json")) {
           const decoded = yield* Effect.result(

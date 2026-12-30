@@ -9,6 +9,7 @@ import { logoutScreen, setupScreen } from "./auth-pages.ts";
 import { publicAuthScreen, publicAuthPaths } from "./auth-public.ts";
 import { API_PREFIX, ROOT, resolveReturnTo } from "./mount.ts";
 import { fabricScreen } from "./fabric-pages.ts";
+import { frontendScreen } from "./frontend-pages.ts";
 import { hostScreens } from "./host-pages.ts";
 import { marketplaceScreen as platformMarketplace } from "./marketplace-pages.ts";
 import { notRunning, projectContext } from "./project-context.ts";
@@ -51,6 +52,7 @@ export const loadScreen = Effect.fn("new-ui.loadScreen")(function*(context: Scre
   if (context.path.startsWith("/settings")) return yield* settingsScreen(context);
   if (context.path === "/services") return yield* servicesScreen(context);
   if (context.path === "/agents") return agentsScreen();
+  if (context.path === "/frontend") return yield* frontendScreen(context, "platform");
   if (context.path === "/marketplace") return yield* platformMarketplace(context, "platform");
   if (context.projectId && /^\/projects\/[^/]+\/marketplace\/?$/.test(context.path)) {
     const entered = yield* projectContext(context);

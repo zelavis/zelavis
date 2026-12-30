@@ -48,6 +48,18 @@ export interface ZelavisInterfaceExposurePolicy {
   readonly publicRead?: boolean;
   /** Permit unauthenticated callers to invoke a function capability. Default: false. */
   readonly publicInvoke?: boolean;
+  /** Permit any signed-in user to read this collection or entity state (combine with `ownerField` for row-level isolation). Default: false. */
+  readonly authenticatedRead?: boolean;
+  /** Permit any signed-in user to write to this collection (combine with `ownerField` for row-level isolation). Default: false. */
+  readonly authenticatedWrite?: boolean;
+  /** Permit any signed-in user to invoke this function/job/entity workload. Default: false. */
+  readonly authenticatedInvoke?: boolean;
+  /**
+   * Declarative row-level security (RLS): top-level document field holding the owning account id (e.g. `"userId"`).
+   * Signed-in callers without broad `database.read`/`database.write` permissions can only access documents where
+   * `data[ownerField] === principal.id`, and writes automatically stamp/enforce ownership.
+   */
+  readonly ownerField?: string;
   /** Explicit permissions required when non-public; falls back to the producer's safe defaults. */
   readonly permissions?: readonly string[];
   /** Per-lens visibility overrides (e.g. `{ mcp: false, cli: true }`). */
@@ -71,7 +83,7 @@ export type ZelavisCapabilityOrigin =
   | {
       readonly kind: "workload";
       readonly workloadId: string;
-      readonly workloadType: "function" | "job" | "schedule" | "entity";
+      readonly workloadType: "function" | "job" | "schedule" | "entity" | "room";
       readonly workloadName: string;
       readonly messageTag?: string;
     }
