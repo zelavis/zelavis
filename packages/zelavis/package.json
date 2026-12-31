@@ -248,7 +248,7 @@
     "h3-js": "^4.5.0",
     "typescript": "^7.0.2",
     "usearch": "^2.26.4",
-    "alchemy": "2.0.0-beta.81",
+    "alchemy": "2.0.0-beta.88",
     "@distilled.cloud/hetzner": "1.0.0-rc.13",
     "@effect/platform-node": "4.2.1",
     "rolldown": "1.2.5"
