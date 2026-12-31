@@ -313,8 +313,8 @@ importers:
         version: 1.1.1
     devDependencies:
       '@distilled.cloud/hetzner':
-        specifier: 1.0.0-rc.13
-        version: 1.0.0-rc.13(effect@4.2.1)
+        specifier: 1.0.0-rc.25
+        version: 1.0.0-rc.25(effect@4.2.1)
       '@effect/language-service':
         specifier: ^0.87.5
         version: 0.87.5
@@ -1054,6 +1054,11 @@ packages:
     peerDependencies:
       effect: ^4.0.0
 
+  '@distilled.cloud/core@1.0.0-rc.25':
+    resolution: {integrity: sha512-fL5ZYtoMivN2BXeRSJrlNVuMfksqO/35t+r1JC0Fki4p2Csf4nChI72Dz8SFrSAk9qtAb3ceCGJvW5PE4uS40w==}
+    peerDependencies:
+      effect: ~4.2.0
+
   '@distilled.cloud/doppler@1.0.0-rc.13':
     resolution: {integrity: sha512-GgOEUCc4Bx0C+lYNfZ4OqaA3ULvqDUQTJC8gobSh1L0jfrWclv/kRcSr43v4IXyStld+saUvDfDZgeGzlE74OA==}
     peerDependencies:
@@ -1073,6 +1078,11 @@ packages:
     resolution: {integrity: sha512-FvqofgMypNkeZbnjGjWMZqvqGd9GxcMzdbi/6JrbcPaHMJG+CCBGt/mAa7mLlEovzwVaGCsBnOXJ6rP5pZjB4Q==}
     peerDependencies:
       effect: ^4.0.0
+
+  '@distilled.cloud/hetzner@1.0.0-rc.25':
+    resolution: {integrity: sha512-gndVi5juOZw3GYeXsnmesDY+SC0P2Rxs3TsoL9AnxUNN8Yq10szXmQ72dzrSBGBM8xzn+YQupwAf0oSa7Xg/uA==}
+    peerDependencies:
+      effect: ~4.2.0
 
   '@distilled.cloud/infisical@1.0.0-rc.13':
     resolution: {integrity: sha512-Zz8ksA/Y8UUUnWag2UBxB5WYA6wLqOS78ugWJ3cOr9Ot+4bC0NJYWanq35uFInozLXWhun84USU2wOI+mdwQUQ==}
@@ -4378,6 +4388,10 @@ snapshots:
       effect: 4.2.1
       graphql: 16.11.0
 
+  '@distilled.cloud/core@1.0.0-rc.25(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
+
   '@distilled.cloud/doppler@1.0.0-rc.13(effect@4.2.1)':
     dependencies:
       '@distilled.cloud/core': 1.0.0-rc.13(effect@4.2.1)
@@ -4396,6 +4410,11 @@ snapshots:
   '@distilled.cloud/hetzner@1.0.0-rc.13(effect@4.2.1)':
     dependencies:
       '@distilled.cloud/core': 1.0.0-rc.13(effect@4.2.1)
+      effect: 4.2.1
+
+  '@distilled.cloud/hetzner@1.0.0-rc.25(effect@4.2.1)':
+    dependencies:
+      '@distilled.cloud/core': 1.0.0-rc.25(effect@4.2.1)
       effect: 4.2.1
 
   '@distilled.cloud/infisical@1.0.0-rc.13(effect@4.2.1)':
