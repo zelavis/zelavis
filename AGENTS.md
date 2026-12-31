@@ -335,7 +335,7 @@ for the full format.
   keeps `dev` an ancestor of `main`, so afterwards `git merge origin/main` on `dev`
   is a fast-forward. When something lands on `main` any other way, run
   `git merge origin/main` on `dev` before continuing.
-- Short feature branches go off `dev` or `main` and are squash-merged as usual.
+- Create a feature branch only when the owner asks for one. It goes off `dev` or `main` and is squash-merged.
 - Do not assume GitHub app or automation credentials can open PRs automatically; if that fails, leave the branch pushed and provide the PR URL to the user.
 
 ## Releasing
@@ -369,6 +369,12 @@ When acting as an agent in this repo:
 - Explain tradeoffs when they materially affect architecture or maintenance.
 - Prefer repo-consistent patterns over inventing new abstractions.
 - Do not add compatibility aliases, legacy shims or stale fallback behavior.
+- Work in the main checkout on `dev`. Create no worktrees or branches, for yourself or for subagents, unless the owner
+  asks. The one exception is the temporary worktree in the release runbook.
+- No workarounds: never wrap, shadow or build a parallel module around legacy code or a failing gate. Rewrite it.
+- Fix gaps and bugs in Fuzor in its own repository, `zelavis/fuzor`, instead of working around them here.
+- Never chase pull requests or issues on other projects, and do not offer to. Report their state, then wait.
+- Before work with several parts, say what is in and out of scope, then finish all of it. Answer "done?" with yes or no.
 - For UI tasks, remember that the runtime and UI may run separately in dev and together in production.
 - If something looks generated, verify before editing.
 - When asked to write an implementation plan for another model to execute, apply
