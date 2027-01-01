@@ -663,7 +663,9 @@ async function qualifyAccountAccess(operator, request, customer, customerName, e
   }
   await customer.goto(origin + mount + "/server/database?sidebarView=content");
   await customer.locator(".content [role=alert]").filter({ hasText: /Missing required permission/ }).waitFor();
-  assert.equal((await customer.request.get(api + "/runtime/system-store/namespaces")).status(), 403);
+  for (const path of ["/runtime/system-store/namespaces", "/database/menu/tables", "/database/tenants/overview"]) {
+    assert.equal((await customer.request.get(api + path)).status(), 403, path);
+  }
   await customer.goto(origin + mount + "/projects/view-sibling?sidebarView=content");
   await customer.locator(".content [role=alert]").filter({ hasText: /Missing required permission/ }).waitFor();
   await customer.goto(origin + mount + "/projects/view-lab/auth?sidebarView=content");
@@ -940,14 +942,15 @@ async function qualifyDnsAutomation(operator, request, customer, errors) {
   const domains = `${origin}${mount}/server/domains?sidebarView=content`;
   await operator.setViewportSize({ width: 1440, height: 1000 });
   await operator.goto(domains);
-  const provider = operator.locator("section.k-card").filter({ has: operator.getByRole("heading", { name: "Cloudflare", exact: true }) });
-  await provider.getByText(/Zone → DNS → Edit/).waitFor();
+  const provider = operator.locator("section.k-card").filter({ has: operator.getByRole("heading", { name: "Connect a DNS provider", exact: true }) });
+  await choose(operator, "DNS provider", "Cloudflare");
+  await provider.getByText(/Zone → DNS → Edit/).first().waitFor();
   await provider.getByText("Built in", { exact: true }).waitFor();
   await provider.getByLabel("API token", { exact: true }).fill(cloudflareToken);
   await provider.getByRole("button", { name: "Connect Cloudflare", exact: true }).click();
   await operator.getByText("Cloudflare connected.", { exact: true }).waitFor();
   assert.ok(!JSON.stringify(await request("/runtime/edge/dns/providers")).includes(cloudflareToken));
-  await operator.getByRole("button", { name: "Choose a zone", exact: true }).click();
+  // Connecting leads straight to choosing one of the provider's zones.
   await operator.waitForURL(url => url.searchParams.get("provider") === "cloudflare");
   await operator.getByLabel("Zone apex Zelavis manages", { exact: true }).fill("apps.example.com");
   await operator.getByLabel("IPv4 addresses (comma separated)", { exact: true }).fill("203.0.113.7");

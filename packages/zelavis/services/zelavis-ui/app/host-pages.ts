@@ -329,8 +329,8 @@ export const systemStoreScreen = Effect.fn("ui.systemStoreScreen")(function*(con
 
     // Overview: show all Platform zelavis/db tenants, collections, and system views.
     const [menuRes, tenantsRes] = yield* Effect.all([
-      request(`${dbApi}/menu/tables`).pipe(Effect.catch(() => Effect.succeed({ items: [] }))),
-      request(`${dbApi}/tenants/overview`).pipe(Effect.catch(() => Effect.succeed({ tenants: [] }))),
+      request(`${dbApi}/menu/tables`),
+      request(`${dbApi}/tenants/overview`),
     ], { concurrency: 2 });
     const tableItems = array(object(menuRes).items).map(object);
     const dataTables = tableItems.filter((item) => typeof object(item.search).databaseTable === "string");
