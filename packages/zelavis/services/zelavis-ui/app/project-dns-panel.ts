@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, type Result } from "effect";
 import { array, label, object, request } from "./api.ts";
 import { button, empty, message, node } from "./dom.ts";
 import { dropdown } from "./dropdown.ts";
@@ -22,9 +22,9 @@ export function mountProjectDnsPanel(
   let selectedZone = "";
   let editingRecordId: string | undefined;
 
-  const run = <A>(effect: Effect.Effect<A, Error>, onDone: (result: ReturnType<typeof Effect.result<A, Error>> extends Effect.Effect<infer R> ? R : never) => void) => {
+  const run = <A>(effect: Effect.Effect<A, Error>, onDone: (result: Result.Result<A, Error>) => void) => {
     Effect.runFork(Effect.result(effect).pipe(Effect.tap(res => Effect.sync(() => {
-      if (!signal.aborted) onDone(res as never);
+      if (!signal.aborted) onDone(res);
     }))), { signal });
   };
 

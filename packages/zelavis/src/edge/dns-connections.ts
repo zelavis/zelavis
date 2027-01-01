@@ -586,26 +586,16 @@ export function createEdgeDnsController(options: {
       const zone = existing.value;
       const normalizedName = query.name ? normalizeZoneRecordName(query.name, apex) : undefined;
       if (query.name && !normalizedName) return yield* failure("invalid_dns_connection", `Record name must belong to ${apex}.`);
-      return yield* call(zone.provider, "listRecords", apex, async (client) => {
-        if (client.listRecords) {
-          return client.listRecords(zone.zoneId, {
-            ...(normalizedName ? { name: normalizedName } : {}),
-            ...(query.type ? { type: query.type } : {}),
-            ...(query.cursor ? { cursor: query.cursor } : {}),
-          });
-        }
-        if (normalizedName && query.type) {
-          const records = await client.records(zone.zoneId, { name: normalizedName, type: query.type });
-          return { records };
-        }
-        const types: readonly DnsProviderRecordType[] = query.type ? [query.type] : ["A", "AAAA", "CNAME", "TXT"];
-        const collected: DnsProviderRecord[] = [];
-        for (const t of types) {
-          const rows = await client.records(zone.zoneId, { name: normalizedName ?? apex, type: t });
-          collected.push(...rows);
-        }
-        return { records: collected };
-      });
+      const page = yield* call(zone.provider, "listRecords", apex, client => client.listRecords?.(zone.zoneId, {
+        ...(normalizedName ? { name: normalizedName } : {}),
+        ...(query.type ? { type: query.type } : {}),
+        ...(query.cursor ? { cursor: query.cursor } : {}),
+      }) ?? Promise.resolve(undefined));
+      if (page) return page;
+      const types: readonly DnsProviderRecordType[] = query.type ? [query.type] : ["A", "AAAA", "CNAME", "TXT"];
+      const rows = yield* Effect.forEach(types, type =>
+        call(zone.provider, "records", apex, client => client.records(zone.zoneId, { name: normalizedName ?? apex, type })));
+      return { records: rows.flat() };
     })),
     createZoneRecord: (raw, input) => present(Effect.gen(function* () {
       const apex = yield* apexOf(raw);
@@ -646,12 +636,10 @@ export function createEdgeDnsController(options: {
         ...(input.proxied !== undefined ? { proxied: input.proxied } : {}),
         ...(input.comment !== undefined ? { comment: input.comment } : {}),
       };
-      const updated = yield* call(existing.value.provider, "updateRecord", apex, async (client) => {
-        if (client.update) return client.update(existing.value.zoneId, recordId, payload);
-        const created = await client.create(existing.value.zoneId, payload);
-        await client.remove(existing.value.zoneId, recordId);
-        return created;
-      });
+      const replaced = yield* call(existing.value.provider, "updateRecord", apex, client =>
+        client.update?.(existing.value.zoneId, recordId, payload) ?? Promise.resolve(undefined));
+      const updated = replaced ?? (yield* call(existing.value.provider, "createRecord", apex, client => client.create(existing.value.zoneId, payload)));
+      if (!replaced) yield* call(existing.value.provider, "deleteRecord", apex, client => client.remove(existing.value.zoneId, recordId));
       yield* Effect.logInfo("edge.dns.record", { apex, provider: existing.value.provider, action: "update", type: payload.type, name: payload.name });
       return updated;
     })),

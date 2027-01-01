@@ -369,26 +369,16 @@ export function createProjectDnsController(options: {
       const zone = existing.value;
       const normalizedName = query.name ? normalizeZoneRecordName(query.name, apex) : undefined;
       if (query.name && !normalizedName) return yield* failure("invalid_dns_connection", `Record name must belong to ${apex}.`);
-      return yield* call(projectId, zone.provider, "listRecords", apex, async (client) => {
-        if (client.listRecords) {
-          return client.listRecords(zone.zoneId, {
-            ...(normalizedName ? { name: normalizedName } : {}),
-            ...(query.type ? { type: query.type } : {}),
-            ...(query.cursor ? { cursor: query.cursor } : {}),
-          });
-        }
-        if (normalizedName && query.type) {
-          const records = await client.records(zone.zoneId, { name: normalizedName, type: query.type });
-          return { records };
-        }
-        const types: readonly DnsProviderRecordType[] = query.type ? [query.type] : ["A", "AAAA", "CNAME", "TXT"];
-        const collected: DnsProviderRecord[] = [];
-        for (const t of types) {
-          const rows = await client.records(zone.zoneId, { name: normalizedName ?? apex, type: t });
-          collected.push(...rows);
-        }
-        return { records: collected };
-      });
+      const page = yield* call(projectId, zone.provider, "listRecords", apex, client => client.listRecords?.(zone.zoneId, {
+        ...(normalizedName ? { name: normalizedName } : {}),
+        ...(query.type ? { type: query.type } : {}),
+        ...(query.cursor ? { cursor: query.cursor } : {}),
+      }) ?? Promise.resolve(undefined));
+      if (page) return page;
+      const types: readonly DnsProviderRecordType[] = query.type ? [query.type] : ["A", "AAAA", "CNAME", "TXT"];
+      const rows = yield* Effect.forEach(types, type =>
+        call(projectId, zone.provider, "records", apex, client => client.records(zone.zoneId, { name: normalizedName ?? apex, type })));
+      return { records: rows.flat() };
     })),
 
     createZoneRecord: (projectId, raw, input) => present(Effect.gen(function* () {
@@ -433,12 +423,12 @@ export function createProjectDnsController(options: {
         ...(input.proxied !== undefined ? { proxied: input.proxied } : {}),
         ...(input.comment !== undefined ? { comment: input.comment } : {}),
       };
-      return yield* call(projectId, existing.value.provider, "updateRecord", apex, async (client) => {
-        if (client.update) return client.update(existing.value.zoneId, recordId, payload);
-        const created = await client.create(existing.value.zoneId, payload);
-        await client.remove(existing.value.zoneId, recordId);
-        return created;
-      });
+      const updated = yield* call(projectId, existing.value.provider, "updateRecord", apex, client =>
+        client.update?.(existing.value.zoneId, recordId, payload) ?? Promise.resolve(undefined));
+      if (updated) return updated;
+      const created = yield* call(projectId, existing.value.provider, "createRecord", apex, client => client.create(existing.value.zoneId, payload));
+      yield* call(projectId, existing.value.provider, "deleteRecord", apex, client => client.remove(existing.value.zoneId, recordId));
+      return created;
     })),
 
     deleteZoneRecord: (projectId, raw, recordId) => present(Effect.gen(function* () {

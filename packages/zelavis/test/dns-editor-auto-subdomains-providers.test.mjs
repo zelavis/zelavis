@@ -340,7 +340,18 @@ test("HTTP end-to-end: zone record editor, Vercel-style auto-subdomains, domain 
   const listRecs = await api("/runtime/edge/dns/zones/zelavis.example.com/records?name=mail.zelavis.example.com&type=A");
   assert.equal(listRecs.status, 200);
   assert.equal(listRecs.body.records.length, 1);
-  const delRec = await api(`/runtime/edge/dns/zones/zelavis.example.com/records/${encodeURIComponent(createdRec.body.record.id)}`, "DELETE");
+  // This provider has no `update` or `listRecords`: an edit creates the new record before it removes the old one.
+  opFake.calls.length = 0;
+  const putRec = await api(`/runtime/edge/dns/zones/zelavis.example.com/records/${encodeURIComponent(createdRec.body.record.id)}`, "PUT", {
+    name: "@", type: "A", content: "203.0.113.10", ttl: 600,
+  });
+  assert.equal(putRec.status, 200);
+  assert.equal(putRec.body.record.content, "203.0.113.10");
+  assert.deepEqual(opFake.calls, ["create", "remove"]);
+  const allRecs = await api("/runtime/edge/dns/zones/zelavis.example.com/records");
+  assert.equal(allRecs.status, 200);
+  assert.deepEqual(allRecs.body.records.map(row => [row.name, row.type, row.content]), [["zelavis.example.com", "A", "203.0.113.10"]]);
+  const delRec = await api(`/runtime/edge/dns/zones/zelavis.example.com/records/${encodeURIComponent(putRec.body.record.id)}`, "DELETE");
   assert.equal(delRec.status, 204);
 
   // 3. Creating a new top-level Project AUTOMATICALLY assigns `<projectId>.zelavis.example.com` (Vercel-style)!
@@ -364,6 +375,14 @@ test("HTTP end-to-end: zone record editor, Vercel-style auto-subdomains, domain 
   });
   assert.equal(projRec.status, 201);
   assert.equal(projRec.body.record.name, "play.mygame.example.org");
+  projFake.calls.length = 0;
+  const projPut = await api(`/runtime/projects/lootbattles/domains/dns/zones/mygame.example.org/records/${encodeURIComponent(projRec.body.record.id)}`, "PUT", {
+    name: "@", type: "A", content: "203.0.113.10", ttl: 600,
+  });
+  assert.equal(projPut.status, 200);
+  assert.deepEqual(projFake.calls, ["create", "remove"]);
+  const projList = await api("/runtime/projects/lootbattles/domains/dns/zones/mygame.example.org/records");
+  assert.deepEqual(projList.body.records.map(row => [row.name, row.type, row.content]), [["mygame.example.org", "A", "203.0.113.10"]]);
 
   // Add custom domain `play.mygame.example.org` and auto-publish its TXT challenge via Project's own DNS!
   const custom = await api("/runtime/projects/lootbattles/domains", "POST", { hostname: "play.mygame.example.org", tlsMode: "managed" });
