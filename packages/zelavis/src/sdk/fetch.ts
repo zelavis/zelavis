@@ -89,6 +89,7 @@ import type {
   SetDomainPolicyInput,
   ZoneRecordInput,
 } from "../edge/dns-connections.js";
+import type { AdoptProjectDnsZoneInput, ProjectDnsZoneSummary } from "../edge/project-dns-connections.js";
 import type { DnsProviderRecord, DnsProviderRecordPage, DnsProviderRecordQuery, DnsProviderZone } from "../edge/dns-provider.js";
 import type { RegistrationSettings, SetRegistrationSettingsInput } from "../auth/registration/policy.js";
 export type { RegistrationSettings, RegistrationStatus, SetRegistrationSettingsInput } from "../auth/registration/policy.js";
@@ -1744,6 +1745,21 @@ export interface ZelavisProjectsClient {
   hostedZones(projectId: string): Promise<ProjectHostedZones>;
   verifyDomain(projectId: string, hostname: string, input: VerifyProjectDomainInput): Promise<ProjectDomain>;
   removeDomain(projectId: string, hostname: string, expectedRevision: number): Promise<RemoveProjectDomainResult>;
+  /** Assign an automatic Vercel-style default subdomain from the Platform's default hosted zone (`project.domains.manage`). */
+  assignDefaultDomain(projectId: string): Promise<{ readonly domain: ProjectDomain | null }>;
+  /** Publish the pending DNS TXT challenge automatically using a Project-linked DNS zone (`project.domains.manage`). */
+  autoPublishDomainChallenge(projectId: string, hostname: string): Promise<{ readonly published: boolean; readonly apex?: string; readonly provider?: string; readonly recordId?: string }>;
+  dnsProviders(projectId: string): Promise<{ readonly enabled: boolean; readonly providers: readonly EdgeDnsProviderSummary[] }>;
+  connectDnsProvider(projectId: string, provider: string, input: ConnectDnsProviderInput): Promise<{ readonly provider: string; readonly revision: number; readonly connected: true }>;
+  disconnectDnsProvider(projectId: string, provider: string): Promise<void>;
+  dnsProviderZones(projectId: string, provider: string, cursor?: string): Promise<{ readonly zones: readonly DnsProviderZone[]; readonly next?: string }>;
+  dnsZones(projectId: string): Promise<{ readonly zones: readonly ProjectDnsZoneSummary[] }>;
+  adoptDnsZone(projectId: string, apex: string, input: AdoptProjectDnsZoneInput): Promise<ProjectDnsZoneSummary>;
+  releaseDnsZone(projectId: string, apex: string): Promise<void>;
+  dnsRecords(projectId: string, apex: string, query?: DnsProviderRecordQuery): Promise<DnsProviderRecordPage>;
+  createDnsRecord(projectId: string, apex: string, input: ZoneRecordInput): Promise<{ readonly record: DnsProviderRecord }>;
+  updateDnsRecord(projectId: string, apex: string, recordId: string, input: ZoneRecordInput): Promise<{ readonly record: DnsProviderRecord }>;
+  deleteDnsRecord(projectId: string, apex: string, recordId: string): Promise<void>;
   registrationSettings(projectId: string): Promise<RegistrationSettings>;
   setRegistrationSettings(projectId: string, input: SetRegistrationSettingsInput): Promise<RegistrationSettings>;
   /** An App's own Auth settings, through the Gateway (`project.settings.manage` on that Project). */
@@ -3420,6 +3436,36 @@ function createProjectsClient(
       projectPath(projectId, `domains/${encodeURIComponent(hostname)}/verify`), { method: "POST", body: input }),
     removeDomain: (projectId, hostname, expectedRevision) => json<RemoveProjectDomainResult>(
       projectPath(projectId, `domains/${encodeURIComponent(hostname)}?revision=${expectedRevision}`), { method: "DELETE" }),
+    assignDefaultDomain: (projectId) => json<{ readonly domain: ProjectDomain | null }>(
+      projectPath(projectId, "domains/default"), { method: "POST" }),
+    autoPublishDomainChallenge: (projectId, hostname) => json(
+      projectPath(projectId, `domains/${encodeURIComponent(hostname)}/auto-publish-challenge`), { method: "POST" }),
+    dnsProviders: (projectId) => json(projectPath(projectId, "domains/dns/providers")),
+    connectDnsProvider: (projectId, provider, input) => json(
+      projectPath(projectId, `domains/dns/connections/${encodeURIComponent(provider)}`), { method: "PUT", body: input }),
+    disconnectDnsProvider: (projectId, provider) => present(integration(() => json(
+      projectPath(projectId, `domains/dns/connections/${encodeURIComponent(provider)}`), { method: "DELETE" })).pipe(Effect.asVoid)),
+    dnsProviderZones: (projectId, provider, cursor) => json(
+      projectPath(projectId, `domains/dns/connections/${encodeURIComponent(provider)}/zones${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`)),
+    dnsZones: (projectId) => json(projectPath(projectId, "domains/dns/zones")),
+    adoptDnsZone: (projectId, apex, input) => json(
+      projectPath(projectId, `domains/dns/zones/${encodeURIComponent(apex)}`), { method: "PUT", body: input }),
+    releaseDnsZone: (projectId, apex) => present(integration(() => json(
+      projectPath(projectId, `domains/dns/zones/${encodeURIComponent(apex)}`), { method: "DELETE" })).pipe(Effect.asVoid)),
+    dnsRecords: (projectId, apex, query = {}) => {
+      const qs = new URLSearchParams();
+      if (query.name) qs.set("name", query.name);
+      if (query.type) qs.set("type", query.type);
+      if (query.cursor) qs.set("cursor", query.cursor);
+      const suffix = qs.toString() ? `?${qs}` : "";
+      return json(projectPath(projectId, `domains/dns/zones/${encodeURIComponent(apex)}/records${suffix}`));
+    },
+    createDnsRecord: (projectId, apex, input) => json(
+      projectPath(projectId, `domains/dns/zones/${encodeURIComponent(apex)}/records`), { method: "POST", body: input }),
+    updateDnsRecord: (projectId, apex, recordId, input) => json(
+      projectPath(projectId, `domains/dns/zones/${encodeURIComponent(apex)}/records/${encodeURIComponent(recordId)}`), { method: "PUT", body: input }),
+    deleteDnsRecord: (projectId, apex, recordId) => present(integration(() => json(
+      projectPath(projectId, `domains/dns/zones/${encodeURIComponent(apex)}/records/${encodeURIComponent(recordId)}`), { method: "DELETE" })).pipe(Effect.asVoid)),
     registrationSettings: (projectId) => json<RegistrationSettings>(projectPath(projectId, "auth/registration/settings")),
     authMethodSettings: (projectId) => json(projectPath(projectId, "auth/methods/settings")),
     setAuthMethodSettings: (projectId, input) => json(projectPath(projectId, "auth/methods/settings"), { method: "PUT", body: input }),

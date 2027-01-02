@@ -11,7 +11,7 @@ import { normalizeFirecrackerMigrationPolicy } from "../isolation/firecracker/mi
 import { createZelavisClient, type CreateInvitationInput, type ZelavisTenantBackup, type ZelavisTenantRestoreMode } from "../sdk/fetch.js";
 
 const usage =
-  "zelavis projects <list|recipes|versions|setup|setup-audit|registration-settings|set-registration-settings|auth-method-settings|set-auth-method-settings|passkey-settings|set-passkey-settings|oauth-connections|configure-oauth-connection|remove-oauth-connection|mfa-policy|set-mfa-policy|rotate-auth-keys|email-settings|set-email-settings|send-test-email|email-deliveries|invitations|invite|resend-invitation|revoke-invitation|set-account-access|roles|create-role|update-role|delete-role|domains|hosted-zones|add-domain|verify-domain|remove-domain|get|create|clone|prune-previews|rename|start|stop|restart|upgrade|switch-version|retained-data|remove-retained-data|logs|remove|tenants|system-views|create-tenant|delete-tenant|branch-tenant|merge-branch|recovery-window|workflows|backup-schedules|create-backup-schedule|delete-backup-schedule|run-backup|backup-runs|verify-backup|restore-backup|drill-backup|storage|export-tenant|export-stream|images|create-image|delete-image|verify-image|prune-images|restore-tenant|firecracker-migration|set-firecracker-migration> [id|name] [new-name] [--id ID] [--recipe NAME] [--engine-version EXACT] [--method ID] [--software-version V] [--branch NAME] [--ttl-ms N] [--expires-at ISO] [--mask JSON] [--no-media] [--no-pause-workloads] [--no-start] [--restart] [--async] [--reveal] [--install-host-packages] [--tenant ID] [--table NAME] [--confirm ID] [--to ID] [--view NAME] [--limit N] [--after CURSOR] [--output FILE] [--file BACKUP.json] [--into empty|purge|merge] [--outbox leave|copy] [--as-of CURSOR|--as-of-time ISO] [--dry-run] [--resolve JSON] [--data JSON] [--recovery-key KEY] [--schedule NAME] [--durability crash|power] [--until-consistent] [--storage sqlite|rocksdb] [--keep N] [--tls external|managed] [--dns manual|automatic] [--revision N] [--url URL] [--token TOKEN] [--json]";
+  "zelavis projects <list|recipes|versions|setup|setup-audit|registration-settings|set-registration-settings|auth-method-settings|set-auth-method-settings|passkey-settings|set-passkey-settings|oauth-connections|configure-oauth-connection|remove-oauth-connection|mfa-policy|set-mfa-policy|rotate-auth-keys|email-settings|set-email-settings|send-test-email|email-deliveries|invitations|invite|resend-invitation|revoke-invitation|set-account-access|roles|create-role|update-role|delete-role|domains|hosted-zones|add-domain|verify-domain|remove-domain|assign-default-domain|auto-publish-domain-challenge|dns-providers|dns-connect|dns-disconnect|dns-provider-zones|dns-zones|dns-adopt-zone|dns-release-zone|dns-records|dns-create-record|dns-update-record|dns-delete-record|get|create|clone|prune-previews|rename|start|stop|restart|upgrade|switch-version|retained-data|remove-retained-data|logs|remove|tenants|system-views|create-tenant|delete-tenant|branch-tenant|merge-branch|recovery-window|workflows|backup-schedules|create-backup-schedule|delete-backup-schedule|run-backup|backup-runs|verify-backup|restore-backup|drill-backup|storage|export-tenant|export-stream|images|create-image|delete-image|verify-image|prune-images|restore-tenant|firecracker-migration|set-firecracker-migration> [id|name] [new-name] [--id ID] [--recipe NAME] [--engine-version EXACT] [--method ID] [--software-version V] [--branch NAME] [--ttl-ms N] [--expires-at ISO] [--mask JSON] [--no-media] [--no-pause-workloads] [--no-start] [--restart] [--async] [--reveal] [--install-host-packages] [--tenant ID] [--table NAME] [--confirm ID] [--to ID] [--view NAME] [--limit N] [--after CURSOR] [--cursor C] [--output FILE] [--file BACKUP.json] [--into empty|purge|merge] [--outbox leave|copy] [--as-of CURSOR|--as-of-time ISO] [--dry-run] [--resolve JSON] [--data JSON] [--recovery-key KEY] [--schedule NAME] [--durability crash|power] [--until-consistent] [--storage sqlite|rocksdb] [--keep N] [--tls external|managed] [--dns manual|automatic] [--revision N] [--url URL] [--token TOKEN] [--json]";
 
 /**
  * A backup file read back, checked only for being one.
@@ -61,6 +61,7 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
   let view: string | undefined;
   let limit: number | undefined;
   let after: string | undefined;
+  let cursor: string | undefined;
   let output: string | undefined;
   let file: string | undefined;
   let into: string | undefined;
@@ -107,7 +108,7 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
     if (!arg.startsWith("-")) { positional.push(arg); continue; }
     const separator = arg.indexOf("=");
     const flag = separator === -1 ? arg : arg.slice(0, separator);
-    if (!["--url", "--token", "--id", "--recipe", "--engine-version", "--method", "--software-version", "--branch", "--ttl-ms", "--expires-at", "--mask", "--tenant", "--table", "--confirm", "--view", "--limit", "--after", "--output", "--file", "--into", "--to", "--outbox", "--storage", "--keep", "--as-of", "--as-of-time", "--resolve", "--data", "--recovery-key", "--schedule", "--durability", "--tls", "--dns", "--revision"].includes(flag)) {
+    if (!["--url", "--token", "--id", "--recipe", "--engine-version", "--method", "--software-version", "--branch", "--ttl-ms", "--expires-at", "--mask", "--tenant", "--table", "--confirm", "--view", "--limit", "--after", "--cursor", "--output", "--file", "--into", "--to", "--outbox", "--storage", "--keep", "--as-of", "--as-of-time", "--resolve", "--data", "--recovery-key", "--schedule", "--durability", "--tls", "--dns", "--revision"].includes(flag)) {
       throw new Error(`Unknown projects option "${arg}".`);
     }
     const value = separator === -1 ? args[++index] : arg.slice(separator + 1);
@@ -140,6 +141,7 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
     if (flag === "--confirm") confirm = value;
     if (flag === "--view") view = value;
     if (flag === "--after") after = value;
+    if (flag === "--cursor") cursor = value;
     if (flag === "--limit") {
       limit = Number(value);
       if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("--limit requires a positive integer.");
@@ -168,8 +170,8 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
     console.log(usage);
     return;
   }
-  const extra = ["verify-backup", "restore-backup", "drill-backup"].includes(action) ? 2
-    : ["clone", "rename", "resend-invitation", "revoke-invitation", "set-account-access", "update-role", "delete-role", "send-test-email", "create-image", "delete-image", "verify-image", "delete-backup-schedule", "run-backup", "remove-retained-data", "add-domain", "verify-domain", "remove-domain"].includes(action) ? 1 : 0;
+  const extra = ["verify-backup", "restore-backup", "drill-backup", "dns-update-record", "dns-delete-record"].includes(action) ? 2
+    : ["clone", "rename", "resend-invitation", "revoke-invitation", "set-account-access", "update-role", "delete-role", "send-test-email", "create-image", "delete-image", "verify-image", "delete-backup-schedule", "run-backup", "remove-retained-data", "add-domain", "verify-domain", "remove-domain", "auto-publish-domain-challenge", "dns-connect", "dns-disconnect", "dns-provider-zones", "dns-adopt-zone", "dns-release-zone", "dns-records", "dns-create-record"].includes(action) ? 1 : 0;
   if (rest.length > extra) throw new Error(`Unexpected argument "${rest[extra]}". ${usage}`);
   if (tls !== undefined && action !== "add-domain") throw new Error("--tls is only supported by projects add-domain.");
   if (dnsMode !== undefined && action !== "add-domain") throw new Error("--dns is only supported by projects add-domain.");
@@ -195,8 +197,9 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
   if (after !== undefined && untilConsistent) throw new Error("--until-consistent starts an export; it takes no --after.");
   if (confirm !== undefined && !["delete-tenant", "delete-image", "delete-backup-schedule"].includes(action)) throw new Error("--confirm is only supported by projects delete-tenant, delete-image and delete-backup-schedule.");
   if (durability !== undefined && action !== "storage") throw new Error("--durability is only supported by projects storage.");
-  const dataActions = ["create-backup-schedule", "set-registration-settings", "set-auth-method-settings", "set-passkey-settings", "configure-oauth-connection", "set-mfa-policy", "set-email-settings", "set-account-access", "invite", "create-role", "update-role", "set-update-policy", "set-firecracker-migration"];
+  const dataActions = ["create-backup-schedule", "set-registration-settings", "set-auth-method-settings", "set-passkey-settings", "configure-oauth-connection", "set-mfa-policy", "set-email-settings", "set-account-access", "invite", "create-role", "update-role", "set-update-policy", "set-firecracker-migration", "dns-connect", "dns-adopt-zone", "dns-create-record", "dns-update-record"];
   if (data !== undefined && !dataActions.includes(action)) throw new Error(`--data is only supported by projects ${dataActions.join(", ")}.`);
+  if (cursor !== undefined && !["dns-provider-zones", "dns-records"].includes(action)) throw new Error("--cursor is only supported by projects dns-provider-zones and dns-records.");
   if (recoveryKey !== undefined && action !== "restore-backup") throw new Error("--recovery-key is only supported by projects restore-backup.");
   if (scheduleFilter !== undefined && action !== "backup-runs") throw new Error("--schedule is only supported by projects backup-runs.");
   if (keep !== undefined && action !== "prune-images") throw new Error("--keep is only supported by projects prune-images.");
@@ -323,6 +326,95 @@ const projectsCommand = Effect.fn("ProjectsCLI.command")(function* (args: readon
         const result = yield* integration(() => client.projects.removeDomain(projectId, hostname, expectedRevision));
         print(result, () => result.pending ? "Domain withdrawal is pending." : result.removed ? "Domain removed." : "Domain already absent.");
       }
+      return;
+    }
+    case "assign-default-domain": {
+      const result = yield* integration(() => client.projects.assignDefaultDomain(requireTarget("id")));
+      print(result, () => result.domain
+        ? `${result.domain.hostname} ${result.domain.state} (revision ${result.domain.revision}).`
+        : "No default hosted zone is configured.");
+      return;
+    }
+    case "auto-publish-domain-challenge": {
+      const [hostname] = rest;
+      if (!hostname) throw new Error("projects auto-publish-domain-challenge requires <projectId> <hostname>.");
+      const result = yield* integration(() => client.projects.autoPublishDomainChallenge(requireTarget("id"), hostname));
+      print(result, () => result.published
+        ? `Published TXT challenge in ${result.apex ?? "zone"} via ${result.provider ?? "provider"}.`
+        : "No matching linked Project DNS zone found.");
+      return;
+    }
+    case "dns-providers": {
+      const result = yield* integration(() => client.projects.dnsProviders(requireTarget("id")));
+      print(result, () => result.providers.map(provider => `${provider.name}\t${provider.connected ? "connected" : "available"}\t${provider.title}`).join("\n") || "No DNS providers.");
+      return;
+    }
+    case "dns-connect": {
+      const [provider] = rest;
+      if (!provider || data === undefined) throw new Error("projects dns-connect requires <projectId> <provider> --data JSON.");
+      const result = yield* integration(() => client.projects.connectDnsProvider(requireTarget("id"), provider, JSON.parse(data)));
+      print(result, () => `Connected ${result.provider} (revision ${result.revision}).`);
+      return;
+    }
+    case "dns-disconnect": {
+      const [provider] = rest;
+      if (!provider) throw new Error("projects dns-disconnect requires <projectId> <provider>.");
+      yield* integration(() => client.projects.disconnectDnsProvider(requireTarget("id"), provider));
+      print({ provider, disconnected: true }, () => `Disconnected ${provider}.`);
+      return;
+    }
+    case "dns-provider-zones": {
+      const [provider] = rest;
+      if (!provider) throw new Error("projects dns-provider-zones requires <projectId> <provider>.");
+      const result = yield* integration(() => client.projects.dnsProviderZones(requireTarget("id"), provider, cursor));
+      print(result, () => result.zones.map(zone => `${zone.apex}\t${zone.id}`).join("\n") || "No zones.");
+      return;
+    }
+    case "dns-zones": {
+      const result = yield* integration(() => client.projects.dnsZones(requireTarget("id")));
+      print(result, () => result.zones.map(zone => `${zone.apex}\t${zone.provider}\t${zone.zoneId}`).join("\n") || "No linked DNS zones.");
+      return;
+    }
+    case "dns-adopt-zone": {
+      const [apex] = rest;
+      if (!apex || data === undefined) throw new Error("projects dns-adopt-zone requires <projectId> <apex> --data JSON.");
+      const result = yield* integration(() => client.projects.adoptDnsZone(requireTarget("id"), apex, JSON.parse(data)));
+      print(result, () => `Linked ${result.apex} via ${result.provider} (revision ${result.revision}).`);
+      return;
+    }
+    case "dns-release-zone": {
+      const [apex] = rest;
+      if (!apex) throw new Error("projects dns-release-zone requires <projectId> <apex>.");
+      yield* integration(() => client.projects.releaseDnsZone(requireTarget("id"), apex));
+      print({ apex, released: true }, () => `Released ${apex}.`);
+      return;
+    }
+    case "dns-records": {
+      const [apex] = rest;
+      if (!apex) throw new Error("projects dns-records requires <projectId> <apex>.");
+      const result = yield* integration(() => client.projects.dnsRecords(requireTarget("id"), apex, cursor === undefined ? undefined : { cursor }));
+      print(result, () => result.records.map(record => `${record.id}\t${record.type}\t${record.name}\t${record.content}\t${record.ttl}`).join("\n") || "No DNS records.");
+      return;
+    }
+    case "dns-create-record": {
+      const [apex] = rest;
+      if (!apex || data === undefined) throw new Error("projects dns-create-record requires <projectId> <apex> --data JSON.");
+      const result = yield* integration(() => client.projects.createDnsRecord(requireTarget("id"), apex, JSON.parse(data)));
+      print(result, () => `Created ${result.record.type} ${result.record.name} -> ${result.record.content} (${result.record.id}).`);
+      return;
+    }
+    case "dns-update-record": {
+      const [apex, recordId] = rest;
+      if (!apex || !recordId || data === undefined) throw new Error("projects dns-update-record requires <projectId> <apex> <recordId> --data JSON.");
+      const result = yield* integration(() => client.projects.updateDnsRecord(requireTarget("id"), apex, recordId, JSON.parse(data)));
+      print(result, () => `Updated ${result.record.type} ${result.record.name} -> ${result.record.content} (${result.record.id}).`);
+      return;
+    }
+    case "dns-delete-record": {
+      const [apex, recordId] = rest;
+      if (!apex || !recordId) throw new Error("projects dns-delete-record requires <projectId> <apex> <recordId>.");
+      yield* integration(() => client.projects.deleteDnsRecord(requireTarget("id"), apex, recordId));
+      print({ apex, recordId, deleted: true }, () => `Deleted record ${recordId} from ${apex}.`);
       return;
     }
     case "registration-settings":

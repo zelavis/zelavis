@@ -8,6 +8,8 @@ import { createNamecheapDnsProvider } from "../dist/adapters/providers/_dns-name
 import { createGoDaddyRegistrar } from "../dist/adapters/providers/_registrar-godaddy.js";
 import { createOpenSrsRegistrar } from "../dist/adapters/providers/_registrar-opensrs.js";
 import { applyResaleMarkup } from "../dist/edge/dns-connections.js";
+import { deriveProjectSubdomainLabel } from "../dist/edge/project-domains.js";
+import { createZelavisClient } from "../dist/sdk/fetch.js";
 import { fakeDnsProvider, FAKE_TOKEN, pluginEntry } from "./_dns-provider-fake.mjs";
 import { platform } from "./_runtime.mjs";
 
@@ -410,4 +412,95 @@ test("HTTP end-to-end: zone record editor, Vercel-style auto-subdomains, domain 
   assert.equal(blockedCustom.status, 400);
   const blockedByo = await api("/runtime/projects/lootbattles/domains/dns/connections/projdns", "PUT", { credentials: { token: FAKE_TOKEN } });
   assert.equal(blockedByo.status, 400);
+});
+
+test("deriveProjectSubdomainLabel rewrites arbitrary names cleanly into valid RFC 1123 labels", () => {
+  assert.equal(deriveProjectSubdomainLabel("Café Lööt! 2027"), "cafe-loot-2027");
+  assert.equal(deriveProjectSubdomainLabel("  My___Cool   App!! "), "my-cool-app");
+  assert.equal(deriveProjectSubdomainLabel("xn--punycode-test"), "xn-punycode-test");
+  assert.equal(deriveProjectSubdomainLabel("---!!!---"), "project");
+  assert.equal(deriveProjectSubdomainLabel(`${"a".repeat(49)}-rest`, 50), "a".repeat(49));
+});
+
+test("auto-subdomain assignment rewrites accented names, avoids reserved labels and existing DNS records, and works through the JS SDK", async (t) => {
+  const opFake = fakeDnsProvider({ zones: [{ id: "z-zelavis", apex: "zelavis.example.com" }] });
+  const projFake = fakeDnsProvider({ name: "projdns", title: "Project DNS", zones: [{ id: "z-mygame", apex: "mygame.example.org" }] });
+  const p = await platform(t, {
+    serviceRegistry: {
+      catalog: [
+        pluginEntry(opFake.plugin("@test/op-dns")),
+        pluginEntry(projFake.plugin("@test/proj-dns")),
+        { service: { name: "@test/app", version: "1.0.0", kind: "app", project: { runtimeKinds: ["native"] } }, source: "official", status: "installed", specifier: "@test/app" },
+      ],
+    },
+    projectDomainIngress: { dns: { resolveTxt: async () => [] }, probe: async () => true, preflight: async () => true, probeWithdrawal: async () => true },
+    projectRuntime: {
+      name: "test", runtimeKinds: ["native"], capabilities: () => ({ statelessRuntimeReplicas: false }),
+      prepare: () => undefined, start: () => ({ status: "running", url: "http://127.0.0.1:41234" }),
+      status: () => ({ status: "running", url: "http://127.0.0.1:41234" }), stop: () => ({ status: "stopped" }),
+      destroy: () => undefined, logs: () => [], close: () => undefined,
+    },
+  });
+
+  const api = async (path, method = "GET", body) => {
+    const res = await p.runtime.fetch(new Request(`http://localhost/zelavis/api/v1${path}`, {
+      method,
+      ...(body !== undefined ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+    }), { principal: OWNER });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : undefined };
+  };
+
+  assert.equal((await api("/runtime/edge/dns/connections/fakedns", "PUT", { credentials: { token: FAKE_TOKEN } })).status, 200);
+  assert.equal((await api("/runtime/edge/dns/zones/zelavis.example.com", "PUT", {
+    provider: "fakedns", zoneId: "z-zelavis", hostedSubdomains: true, defaultForProjects: true,
+    targets: { a: ["138.199.147.126"], aaaa: [] },
+  })).status, 200);
+
+  // Pre-existing external CNAME in the DNS zone (not in Zelavis Edge routes).
+  assert.equal((await api("/runtime/edge/dns/zones/zelavis.example.com/records", "POST", {
+    name: "mirror", type: "CNAME", content: "public.r2.dev", ttl: 300,
+  })).status, 201);
+
+  // 1. Accented/spaced display name without explicit id -> transliterated & hyphenated automatically.
+  const cafe = await api("/runtime/projects", "POST", { name: "Café Lööt!", recipeName: "@test/app", start: true });
+  assert.equal(cafe.status, 201);
+  assert.equal(cafe.body.project.id, "cafe-loot");
+  assert.equal(cafe.body.defaultDomain?.hostname, "cafe-loot.zelavis.example.com");
+
+  // 2. Reserved label `www` skips bare `www.<apex>` and gets a suffixed subdomain.
+  const www = await api("/runtime/projects", "POST", { id: "www", name: "WWW", recipeName: "@test/app", start: true });
+  assert.equal(www.status, 201);
+  assert.match(www.body.defaultDomain?.hostname ?? "", /^www-[0-9a-f]{4}\.zelavis\.example\.com$/);
+
+  // 3. Existing external DNS record `mirror.zelavis.example.com` is NOT clobbered; project gets suffixed subdomain.
+  const mirror = await api("/runtime/projects", "POST", { id: "mirror", name: "Mirror", recipeName: "@test/app", start: true });
+  assert.equal(mirror.status, 201);
+  assert.match(mirror.body.defaultDomain?.hostname ?? "", /^mirror-[0-9a-f]{4}\.zelavis\.example\.com$/);
+
+  // 4. Verify JS SDK parity for Project DNS + default-subdomain methods against the live runtime.
+  const client = createZelavisClient({
+    baseUrl: "http://localhost",
+    rootPath: "/zelavis",
+    fetch: (input, init) => p.runtime.fetch(new Request(input, init), { principal: OWNER }),
+  });
+  const def = await client.projects.assignDefaultDomain("cafe-loot");
+  assert.equal(def.domain?.hostname, "cafe-loot.zelavis.example.com");
+  const provs = await client.projects.dnsProviders("cafe-loot");
+  assert.equal(provs.enabled, true);
+  assert.equal((await client.projects.connectDnsProvider("cafe-loot", "projdns", { credentials: { token: FAKE_TOKEN } })).connected, true);
+  assert.equal((await client.projects.dnsProviderZones("cafe-loot", "projdns")).zones[0]?.apex, "mygame.example.org");
+  assert.equal((await client.projects.adoptDnsZone("cafe-loot", "mygame.example.org", { provider: "projdns", zoneId: "z-mygame" })).apex, "mygame.example.org");
+  assert.equal((await client.projects.dnsZones("cafe-loot")).zones.length, 1);
+  const rec = await client.projects.createDnsRecord("cafe-loot", "mygame.example.org", { name: "app", type: "A", content: "138.199.147.126", ttl: 300 });
+  assert.equal(rec.record.name, "app.mygame.example.org");
+  assert.equal((await client.projects.dnsRecords("cafe-loot", "mygame.example.org", { name: "app.mygame.example.org" })).records.length, 1);
+  const upd = await client.projects.updateDnsRecord("cafe-loot", "mygame.example.org", rec.record.id, { name: "app", type: "A", content: "203.0.113.10", ttl: 600 });
+  assert.equal(upd.record.content, "203.0.113.10");
+  await client.projects.deleteDnsRecord("cafe-loot", "mygame.example.org", upd.record.id);
+  const custom = await client.projects.addDomain("cafe-loot", { hostname: "app.mygame.example.org", tlsMode: "managed" });
+  assert.ok(custom.challenge?.value);
+  assert.equal((await client.projects.autoPublishDomainChallenge("cafe-loot", "app.mygame.example.org")).published, true);
+  await client.projects.releaseDnsZone("cafe-loot", "mygame.example.org");
+  await client.projects.disconnectDnsProvider("cafe-loot", "projdns");
 });

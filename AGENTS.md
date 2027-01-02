@@ -131,6 +131,7 @@ repository-relative unless a package or runtime context is specified.
 - Keep the core self-hostable and replaceable.
 - Favor explicit contracts over hidden magic.
 - Keep core platform concerns split cleanly across auth, data, transport, and UI.
+- Headless / CLI-first: everything in Zelavis must work completely without the UI via the HTTP API, JS SDK, and CLI. Put all validation, normalization/rewriting, defaults, and business logic in core runtime APIs — never only in `@zelavis/ui`.
 - Avoid app-specific assumptions in shared packages.
 - Favor composition and adapters over inheritance.
 - Do not introduce heavy dependencies without a clear reason.

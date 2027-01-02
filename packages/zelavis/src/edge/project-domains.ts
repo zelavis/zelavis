@@ -27,6 +27,38 @@ export function isProjectDomainLoopbackTarget(target: string): boolean {
 const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const reservedSuffixes = new Set(["local", "localhost", "internal", "lan", "localdomain", "home", "onion", "invalid", "test"]);
 
+/** Infrastructure labels never claimed as a bare default Project subdomain (they fall through to `<label>-<suffix>`). */
+export const RESERVED_DEFAULT_SUBDOMAIN_LABELS = new Set([
+  "www", "mail", "mx", "ns1", "ns2", "ns3", "ns4", "smtp", "imap", "pop", "ftp",
+  "autodiscover", "autoconfig", "localhost",
+]);
+
+function trimHyphens(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 45) start += 1;
+  while (end > start && value.charCodeAt(end - 1) === 45) end -= 1;
+  return value.slice(start, end);
+}
+
+/**
+ * Rewrites an arbitrary Project name or id into a valid RFC 1123 DNS subdomain label:
+ * transliterates accents, lowercases, collapses invalid runs into single hyphens (which
+ * also prevents `xn--` punycode prefixes), strips leading/trailing hyphens, clamps cleanly
+ * without leaving a trailing hyphen, and falls back to `"project"` when empty.
+ */
+export function deriveProjectSubdomainLabel(raw: string, maxLength = 50): string {
+  const limit = Math.max(1, Math.min(63, Math.floor(maxLength)));
+  const slug = trimHyphens(
+    raw
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/gu, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gu, "-"),
+  );
+  return trimHyphens(slug.slice(0, limit)) || "project";
+}
+
 export function normalizeProjectDomainHostname(raw: string): string | undefined {
   if (raw.length > 254 || !/^[a-z0-9.-]+$/i.test(raw)) return undefined;
   const host = raw.toLowerCase().replace(/\.$/, "");
@@ -632,13 +664,17 @@ export function createProjectDomainController(options: {
     const existing = yield* read(projectId);
     const already = existing.entries.find(row => row.state !== "removing" && (row.defaultSubdomain || row.hostname.endsWith(`.${defaultZone.apex}`)));
     if (already) return presentDomain(projectId, already);
-    const baseLabel = projectId.toLowerCase().replace(/[^a-z0-9-]/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 50) || "project";
+    // Reserve room for `_zelavis-challenge.<label>-<6hex>.<apex>` <= 253 and label <= 63.
+    const maxHostLabel = 253 - "_zelavis-challenge.".length - 1 - defaultZone.apex.length;
+    const maxBase = Math.max(1, Math.min(50, maxHostLabel - 7));
+    const baseLabel = deriveProjectSubdomainLabel(projectId, maxBase);
     const candidates = [
-      `${baseLabel}.${defaultZone.apex}`,
+      ...(RESERVED_DEFAULT_SUBDOMAIN_LABELS.has(baseLabel) ? [] : [`${baseLabel}.${defaultZone.apex}`]),
       `${baseLabel}-${crypto.randomUUID().slice(0, 4)}.${defaultZone.apex}`,
       `${baseLabel}-${crypto.randomUUID().slice(0, 6)}.${defaultZone.apex}`,
     ];
     for (const candidate of candidates) {
+      if (dns.hasExistingRecords && (yield* dns.hasExistingRecords(defaultZone, candidate))) continue;
       const result = yield* Effect.result(integration(() => addHosted(projectId, { hostname: candidate, tlsMode: "managed", dns: "automatic" }, { defaultSubdomain: true })));
       if (result._tag === "Success") return result.success.domain;
       const err = unwrapFailure(result.failure);

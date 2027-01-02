@@ -934,7 +934,12 @@ function normalizeProjectId(value: string): string {
     );
   }
 
-  const slug = value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const slug = value
+    .trim()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-");
 
   // Trim separators by scanning rather than with `/^-+|-+$/`: that alternation
   // backtracks quadratically on a long run of separators, and this value comes

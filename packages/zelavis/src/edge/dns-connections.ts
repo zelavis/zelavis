@@ -247,6 +247,8 @@ export interface EdgeDnsAccess {
   /** Removes the records at `name` holding exactly `content`: cleanup for a create whose id was never recorded. */
   removeMatching(target: { readonly provider: string; readonly zoneId: string; readonly apex: string },
     record: { readonly name: string; readonly type: DnsProviderRecordType; readonly content: string }): Effect.Effect<number, TaggedFailure>;
+  /** True when the live DNS zone already has an address/alias record (`A`, `AAAA`, or `CNAME`) at `hostname`. */
+  hasExistingRecords?(zone: EdgeDnsZone, hostname: string): Effect.Effect<boolean, TaggedFailure>;
   setWildcardCertificate(apex: string, ref: string): Effect.Effect<void, TaggedFailure>;
   hostedApexes(): Effect.Effect<readonly string[], TaggedFailure>;
 }
@@ -422,6 +424,21 @@ export function createEdgeDnsController(options: {
       const matching = (Array.isArray(found) ? found : []).filter(row => row?.content === record.content && typeof row.id === "string").slice(0, 16);
       for (const row of matching) yield* call(target.provider, "remove", target.apex, client => client.remove(target.zoneId, row.id));
       return matching.length;
+    }),
+    hasExistingRecords: Effect.fn("EdgeDns.hasExistingRecords")(function* (zone, hostname) {
+      const targetName = hostname.toLowerCase().replace(/\.$/u, "");
+      const conflictTypes: readonly DnsProviderRecordType[] = ["A", "AAAA", "CNAME"];
+      const matchesTarget = (rows: readonly DnsProviderRecord[]) =>
+        rows.some(row => row && conflictTypes.includes(row.type) && row.name.toLowerCase().replace(/\.$/u, "") === targetName);
+      const page = yield* Effect.result(call(zone.provider, "listRecords", zone.apex, client =>
+        client.listRecords?.(zone.zoneId, { name: targetName }) ?? Promise.resolve(undefined)));
+      if (page._tag === "Success" && page.success) {
+        return matchesTarget(Array.isArray(page.success.records) ? page.success.records : []);
+      }
+      const rows = yield* Effect.result(Effect.forEach(conflictTypes, type =>
+        call(zone.provider, "records", zone.apex, client => client.records(zone.zoneId, { name: targetName, type }))));
+      if (rows._tag === "Failure") return false;
+      return matchesTarget(rows.success.flat());
     }),
     setWildcardCertificate: Effect.fn("EdgeDns.setWildcardCertificate")(function* (apex: string, ref: string) {
       for (let round = 0; round < 4; round++) {
